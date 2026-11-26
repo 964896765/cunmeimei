@@ -10,7 +10,7 @@ function accountField(parent, label, control) {
 }
 
 function accountEditor(account, actorId) {
-  const form=cell('form');
+  const form=cell('form',null,'editor-form');
   const name=accountField(form,'显示姓名',cell('input'));
   name.required=true;name.minLength=2;name.maxLength=80;name.value=account?.displayName||'';
   const username=account?null:accountField(form,'管理员账号',cell('input'));
@@ -52,7 +52,7 @@ function accountEditor(account, actorId) {
 async function loadAdminAccounts(actorId) {
   const {items}=await api('/admin/api/accounts');
   const root=el('admin-accounts-body');
-  if(el('admin-accounts').hidden)return;
+  if(el('admin-accounts').hidden||currentAdminAccount?.id!==actorId)return;
   root.replaceChildren();
   const create=cell('details',null,'card');
   create.append(cell('summary','新增管理员'),accountEditor(null,actorId));

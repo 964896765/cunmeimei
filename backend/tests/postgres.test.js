@@ -121,8 +121,8 @@ test('real PostgreSQL: migration, concurrent slot claim, expiry and schema check
    assert.equal(await repo.cancelBooking(second,again.id),false,'expired holds cannot be cancelled');
    const third=await repo.createBooking(first,{serviceId:s,requestedAt,remark:'过期后重新预约'});assert.ok(third.id);
    assert.equal((await pool.query('SELECT status FROM booking_requests WHERE id=$1',[again.id])).rows[0].status,'expired');
-   // V0.20: a revoked merchant staff account must not mutate a booking after
-   // a PostgreSQL worker has rechecked and locked its membership in the TX.
+   // Legacy staff records remain in the database, but only an active owner
+   // can mutate a booking after the transaction locks its membership.
    // V0.23: multiple simultaneous submissions by the same resident must
    // create one pending application in the database, even across pool clients.
    const concurrentApplications=await Promise.all(Array.from({length:12},()=>
@@ -140,7 +140,7 @@ test('real PostgreSQL: migration, concurrent slot claim, expiry and schema check
    const verified=await repo.approveMerchantApplication(reqMerchant.id,'测试环境模拟人工核验',true);
    assert.ok(verified?.id);
    const worker=await repo.upsertIdentity('dev_local','v20-worker');
-   assert.ok(await repo.addMerchantMember(first,verified.id,worker,'staff'));
+   await pool.query("INSERT INTO merchant_members(merchant_id,user_id,role) VALUES($1,$2,'staff')",[verified.id,worker]);
    const merchantService=await repo.createMerchantService(first,verified.id,{publicationConsent:acceptedConsent(),title:'V20维修服务',description:'测试商家员工权限撤销后的订单安全性',price:'50'});
    assert.ok(merchantService?.id);
    assert.equal(await repo.reviewService(merchantService.id,'published'),true);
@@ -148,7 +148,7 @@ test('real PostgreSQL: migration, concurrent slot claim, expiry and schema check
      serviceId:merchantService.id,requestedAt:'2099-11-03T02:00:00.000Z',remark:'employee-revocation-test'
    });
    assert.ok(staffSlot?.id);
-   assert.equal(await repo.removeMerchantMember(first,verified.id,worker),true);
+   assert.equal(await repo.myMerchantBookings(worker,verified.id),null);
    assert.equal(await repo.actOnMerchantBooking(worker,verified.id,staffSlot.id,'confirm'),null);
    assert.equal((await repo.actOnMerchantBooking(first,verified.id,staffSlot.id,'confirm')).status,'confirmed');
    assert.equal(await repo.actOnMerchantBooking(worker,verified.id,staffSlot.id,'complete'),null);
@@ -166,12 +166,10 @@ test('real PostgreSQL: migration, concurrent slot claim, expiry and schema check
    assert.ok(simultaneous[0]===null || !!simultaneous[0].id,
      'booking may precede the pause or be blocked by it');
    assert.equal(await repo.createBooking(first,{serviceId:pausedService.id,requestedAt:'2099-11-04T03:00:00.000Z',remark:'after-pause'}),null);
-   // V0.21: revoking a manager must block resubmission, and the service
-   // must remain paused until an authorized operator explicitly resubmits.
-   const revokedManager=await repo.upsertIdentity('dev_local','v21-revoked-manager');
-   assert.ok(await repo.addMerchantMember(first,verified.id,revokedManager,'manager'));
-   assert.equal(await repo.removeMerchantMember(first,verified.id,revokedManager),true);
-   assert.equal(await repo.changeMerchantServiceStatus(revokedManager,verified.id,pausedService.id,'resubmit'),null);
+   // A historical manager cannot resubmit a paused service.
+   const previousManager=await repo.upsertIdentity('dev_local','v21-revoked-manager');
+   await pool.query("INSERT INTO merchant_members(merchant_id,user_id,role) VALUES($1,$2,'manager')",[verified.id,previousManager]);
+   assert.equal(await repo.changeMerchantServiceStatus(previousManager,verified.id,pausedService.id,'resubmit'),null);
    assert.equal((await pool.query('SELECT status FROM service_catalog WHERE id=$1',[pausedService.id])).rows[0].status,'draft');
    assert.equal((await repo.changeMerchantServiceStatus(first,verified.id,pausedService.id,'resubmit',acceptedConsent())).status,'pending_review');
    assert.equal(await repo.changeMerchantServiceStatus(revokedManager,verified.id,pausedService.id,'pause'),null);

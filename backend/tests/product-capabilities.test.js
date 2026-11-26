@@ -148,11 +148,11 @@ test('real PostgreSQL product capabilities: media, saved items, notifications, c
    assert.equal((await req('/api/v1/merchants/'+mid+'/services','POST',{...value,imageIds:[photo.id,photo.id]},owner)).status,400);
    assert.equal((await req('/api/v1/merchants/'+mid+'/services','POST',{...value,imageIds:Array(7).fill(photo.id)},owner)).status,400);
    await pool.query("INSERT INTO merchant_members(merchant_id,user_id,role) VALUES($1,$2,'manager')",[mid,buyer.userId]);
-   assert.equal((await req('/api/v1/merchants/'+mid+'/services','POST',value,buyer)).status,400);
+   assert.equal((await req('/api/v1/merchants/'+mid+'/services','POST',value,buyer)).status,403);
    const created=await req('/api/v1/merchants/'+mid+'/services','POST',value,owner);assert.equal(created.status,201);const sid=created.data.service.id;
    assert.deepEqual(created.data.service.imageIds,[photo.id]);
    assert.equal((await fetch(base+photo.url)).status,404);
-   assert.equal((await fetch(base+photo.url,{headers:{Authorization:'Bearer '+buyer.token}})).status,200);
+   assert.equal((await fetch(base+photo.url,{headers:{Authorization:'Bearer '+buyer.token}})).status,404);
    assert.equal((await fetch(base+photo.url,{headers:{Authorization:'Bearer '+other.token}})).status,404);
    const queue=(await req('/admin/api/queue','GET',undefined,admin)).data;assert.deepEqual(queue.services.find(x=>x.id===sid).imageIds,[photo.id]);
    assert.equal((await req('/api/v1/me/media/'+photo.id,'DELETE',{},owner)).status,409);
@@ -160,9 +160,11 @@ test('real PostgreSQL product capabilities: media, saved items, notifications, c
    assert.equal((await fetch(base+photo.url+'?size=thumb')).status,200);
    assert.deepEqual((await req('/api/v1/items/'+sid)).data.item.images,[photo.url]);
    assert.deepEqual((await req('/api/v1/feed?type=service')).data.items.find(x=>x.id===sid).imageIds,[photo.id]);
-   // A manager can retain this gallery, but cannot attach another owner's unrelated upload.
-   assert.equal((await req('/api/v1/merchants/'+mid+'/services/'+sid,'PUT',{...value,imageIds:[image.id]},buyer)).status,400);
-   assert.equal((await req('/api/v1/merchants/'+mid+'/services/'+sid,'PUT',value,buyer)).status,200);
+   // A historical manager cannot edit the gallery. Even the owner can only attach their own uploads.
+   const unrelated=await repo.uploadContentImage(other.userId,bytes);
+   assert.equal((await req('/api/v1/merchants/'+mid+'/services/'+sid,'PUT',{...value,imageIds:[unrelated.id]},owner)).status,400);
+   assert.equal((await req('/api/v1/merchants/'+mid+'/services/'+sid,'PUT',value,buyer)).status,403);
+   assert.equal((await req('/api/v1/merchants/'+mid+'/services/'+sid,'PUT',value,owner)).status,200);
    assert.equal((await fetch(base+photo.url)).status,404);
    await pool.query("UPDATE merchant_members SET status='removed' WHERE merchant_id=$1 AND user_id=$2",[mid,buyer.userId]);
    assert.equal((await fetch(base+photo.url,{headers:{Authorization:'Bearer '+buyer.token}})).status,404);

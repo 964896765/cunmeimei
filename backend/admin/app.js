@@ -96,7 +96,7 @@ function row(root,title,subtitle,details){const card=cell('div','','item');card.
 function renderItems(rootId,entries,render){const root=el(rootId);root.replaceChildren();if(!entries.length){root.append(cell('p','暂无待处理记录','muted'));return;}entries.forEach(x=>render(root,x));}
 async function process(url,data,description){if(!await adminConfirm('确定执行“'+description+'”？'))return;await api(url,'POST',data);notify('处理成功');await reload();}
 function offlineEvidenceEditor(merchant,onSaved){
- const details=cell('details'),form=cell('form');
+ const details=cell('details'),form=cell('form',null,'editor-form');
  details.append(cell('summary',merchant.offlineEvidenceId?'更新线下核验记录':'登记线下核验结果'),form);
  const fields=[
   ['registrationCode','经营主体登记编号',merchant.registrationCode,40],
