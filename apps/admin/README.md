@@ -12,4 +12,6 @@
 
 管理域名配置参考 `infrastructure/nginx/dgqfl-admin.conf.example`。静态目录、TLS 证书和 API 上游端口需要与部署环境一致。API 的 `ADMIN_ORIGIN` 必须等于管理站 HTTPS 源，反向代理应覆盖 `Host` 和 `X-Real-IP`。生产环境使用个人管理员账号，API 启动前需通过 `npm run preflight --prefix backend` 与迁移校验。
 
-上线验收包括运营和核验账号的权限边界、启停后旧会话失效、审核写请求的 CSRF 校验和个人审计。在隔离环境备份并演练 036 迁移后再申请生产变更。
+上线验收包括运营和核验账号的权限边界、启停后旧会话失效、审核写请求的 CSRF 校验和个人审计。先在隔离环境验证新增迁移和备份恢复。
+
+数据库权限参见 `infrastructure/postgres/production-role-grants.sql`。迁移使用数据库所有者账号，API 使用运行账号，备份使用只读账号。三个账号各用独立凭据，生产秘密通过服务环境注入。

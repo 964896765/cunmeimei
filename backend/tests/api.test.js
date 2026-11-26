@@ -5,13 +5,18 @@ const legalConfig={operatorName:'Isolated operator',contactEmail:'privacy@exampl
 const test=require('node:test');const assert=require('node:assert/strict');
 const {createApp}=require('../src/server');const {createMemoryRepository}=require('../src/memory-repository');
 async function setup(t){const repo=createMemoryRepository();const server=createApp({legalConfig,repo,areas:['中心街道','北城区'],allowDevLogin:true,adminPassword:'super-secret-admin-password',wechatAppId:'test-appid',wechatSecret:'only-server-secret',fetchWechat:async()=>({ok:true,json:async()=>({openid:'openid-12345678'})})});await new Promise(ok=>server.listen(0,'127.0.0.1',ok));t.after(()=>new Promise(ok=>server.close(ok)));const url='http://127.0.0.1:'+server.address().port;
- const http=async(p,method='GET',body,token='',cookie='',csrf='')=>{const res=await fetch(url+p,{method,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{}),...(cookie?{Cookie:cookie}:{}),...(csrf?{'X-CSRF-Token':csrf}:{})},body:body?JSON.stringify(acceptedFixtureRequest(p,method,body)):undefined});return {status:res.status,data:await res.json(),cookie:res.headers.get('set-cookie')?.split(';')[0]||''};};
+ const http=async(p,method='GET',body,token='',cookie='',csrf='')=>{const res=await fetch(url+p,{method,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{}),...(cookie?{Cookie:cookie}:{}),...(csrf?{'X-CSRF-Token':csrf}:{})},body:body?JSON.stringify(acceptedFixtureRequest(p,method,body)):undefined});return {status:res.status,data:await res.json(),requestId:res.headers.get('x-request-id'),cookie:res.headers.get('set-cookie')?.split(';')[0]||''};};
  return {repo,http};}
 test('health, auth, moderation isolation, merchant and booking security',async t=>{
  const {repo,http}=await setup(t);
- assert.equal((await http('/api/v1/health')).status,200);
+ const health=await http('/api/v1/health');
+ assert.equal(health.status,200);
+ assert.match(health.requestId,/^[0-9a-f-]{36}$/);
  const config=await http('/api/v1/config');assert.deepEqual(config.data.areas,['中心街道','北城区']);
- assert.equal((await http('/api/v1/publications','POST',{...residentFields(),type:'used'})).status,401);
+ const unauthorized=await http('/api/v1/publications','POST',{...residentFields(),type:'used'});
+ assert.equal(unauthorized.status,401);
+ assert.match(unauthorized.requestId,/^[0-9a-f-]{36}$/);
+ assert.notEqual(unauthorized.requestId,health.requestId);
  const signin=await http('/api/v1/auth/wechat','POST',{...accepted,code:'we-chat-temporary-code'});assert.equal(signin.status,200);const token=signin.data.token;
  assert.ok(token.length>=32);assert.equal((await http('/api/v1/me','GET',null,token)).status,200);
  const illegal=await http('/api/v1/publications','POST',{type:'job',title:'合法工作',detail:'这是招聘内容测试，不允许通过',district:'中心街道'},token);assert.equal(illegal.status,400);assert.equal(illegal.data.error,'CATEGORY_CLOSED');

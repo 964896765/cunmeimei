@@ -7,6 +7,7 @@ const {createMemoryRepository}=require('./memory-repository');
 const {validRegionName}=require('./taxonomy');
 const {createAdminLoginLimiter,pruneExpired}=require('./admin-login-limiter');
 const {makeClientAddress}=require('./client-address');
+const {traceRequest}=require('./request-trace');
 const adminPolicy=require('./admin-permissions');
 const {hasRole}=adminPolicy;
 const sha256=s=>crypto.createHash('sha256').update(s).digest('hex');
@@ -68,7 +69,9 @@ function createApp({repo,areas,allowDevLogin=false,adminPassword='',superAdminPa
  }
  function adminHtml(res){const file=path.join(__dirname,'../admin/index.html');res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'"});res.end(fs.readFileSync(file));}
  function adminScript(res){res.writeHead(200,{'Content-Type':'application/javascript; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(fs.readFileSync(path.join(__dirname,'../admin/app.js')));}
- async function handler(req,res){try{
+ async function handler(req,res){
+ const requestId=traceRequest(req,res,production?event=>console.info(JSON.stringify(event)):null);
+ try{
   const url=new URL(req.url||'/',`http://${req.headers.host||'localhost'}`),p=url.pathname,m=req.method;
   if((p==='/admin'||p.startsWith('/admin/'))&&adminHost){
    if(req.headers.host?.toLowerCase()!==adminHost||req.headers.origin&&req.headers.origin!==adminOrigin)fail(404,'NOT_FOUND','接口不存在');
@@ -519,7 +522,7 @@ function createApp({repo,areas,allowDevLogin=false,adminPassword='',superAdminPa
    else fail(400,'INVALID_STATUS','审核动作不允许');if(!ok)fail(409,'STALE_REVIEW','审核状态已变化或记录不存在');return json(res,200,{ok:true});
   }
   fail(404,'NOT_FOUND','接口不存在');
- }catch(err){if(err.code==='P0001'&&err.message==='MEMORIAL_PORTRAIT_RESERVED')err=new ApiError(400,'MEMORIAL_PORTRAIT_RESERVED','纪念照片请通过纪念馆资料管理');if(err.code==='P0001'&&['ACCOUNT_INACTIVE','ACCOUNT_CLOSED'].includes(err.message))err=new ApiError(403,err.message,'账号已关闭或受限，请重新登录确认状态');if(!res.headersSent){if(!(err instanceof ApiError))console.error('[api-error]',{name:err.name,code:/^[A-Z0-9_]{1,40}$/.test(err.code||'')?err.code:'INTERNAL_ERROR'});json(res,err.status||500,{error:err.code||'SERVER_ERROR',message:err instanceof ApiError?err.message:'服务器内部错误'});}else res.end();}}
+ }catch(err){if(err.code==='P0001'&&err.message==='MEMORIAL_PORTRAIT_RESERVED')err=new ApiError(400,'MEMORIAL_PORTRAIT_RESERVED','纪念照片请通过纪念馆资料管理');if(err.code==='P0001'&&['ACCOUNT_INACTIVE','ACCOUNT_CLOSED'].includes(err.message))err=new ApiError(403,err.message,'账号已关闭或受限，请重新登录确认状态');if(!res.headersSent){if(!(err instanceof ApiError))console.error('[api-error]',{requestId,name:err.name,code:/^[A-Z0-9_]{1,40}$/.test(err.code||'')?err.code:'INTERNAL_ERROR'});json(res,err.status||500,{error:err.code||'SERVER_ERROR',message:err instanceof ApiError?err.message:'服务器内部错误'});}else res.end();}}
  const server=http.createServer(handler);
  // Bound slow connections; a reverse proxy should enforce its own upload and IP limits.
  server.requestTimeout=15000;server.headersTimeout=20000;server.keepAliveTimeout=5000;
