@@ -11,6 +11,7 @@ function fakePool({authorized=true,hasService=true,auditFailure=false}={}){
  const client={async query(sql,args){
   calls.push({sql,args});
   if(sql.includes('SELECT mm.role'))return {rows:authorized?[{role:'owner'}]:[]};
+  if(sql.includes('SELECT merchant_subject_current'))return {rows:[{current:true}]};
   if(sql.includes('coalesce(max(content_revision)'))return {rows:[{revision:1}]};
   if(sql.includes('UPDATE service_catalog'))return {rows:hasService?[{id:'service-id',merchant_id:'shop',status:args[2]}]:[]};
   if(auditFailure&&sql.includes('INSERT INTO admin_audit_events'))throw new Error('audit unavailable');
@@ -44,6 +45,9 @@ test('V0.21: owner locks membership before changing service state',async()=>{
   const updateIndex=calls.findIndex(c=>c.sql.includes('UPDATE service_catalog'));
   const auditIndex=calls.findIndex(c=>c.sql.includes('INSERT INTO admin_audit_events'));
   assert.ok(lockIndex>0 && updateIndex>lockIndex && auditIndex>updateIndex);
+  const qualificationIndex=calls.findIndex(c=>c.sql.includes('SELECT merchant_subject_current'));
+  if(action==='resubmit')assert.ok(qualificationIndex>lockIndex && qualificationIndex<updateIndex);
+  else assert.equal(qualificationIndex,-1);
   assert.equal(calls[updateIndex].args[3],expectedOrigin);
   assert.equal(calls[updateIndex].args[2],expectedStatus);
   assert.ok(calls.some(c=>c.sql==='COMMIT'));

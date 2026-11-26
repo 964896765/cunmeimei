@@ -56,6 +56,7 @@ function fakePool(rights){
  const conn={async query(sql,args){
   calls.push({sql,args});
   if(sql.includes('SELECT mm.role'))return {rows:rights?[{role:'owner'}]:[]};
+  if(sql.includes('SELECT merchant_subject_current'))return {rows:[{current:true}]};
   if(sql.includes('RETURNING b.*'))return {rows:[{id:'sample-booking',status:'confirmed',user_id:'customer'}]};
   if(sql.includes('RETURNING *')&&sql.includes('INSERT INTO service_catalog'))return {rows:[{id:'service',merchant_id:'merchant',status:'pending_review'}]};
   return {rows:[]};
@@ -83,7 +84,8 @@ test('V0.20 PostgreSQL transaction contract: owner checks permission before book
  assert.equal(calls[0].sql,'BEGIN');
  assert.match(calls[1].sql,/FOR SHARE OF mm, vm/);
  const firstUpdate=calls.findIndex(x=>x.sql.includes('UPDATE booking_requests'));
- assert.ok(firstUpdate>1);
+ const qualificationCheck=calls.findIndex(x=>x.sql.includes('SELECT merchant_subject_current'));
+ assert.ok(qualificationCheck>1 && firstUpdate>qualificationCheck);
  assert.ok(calls.slice(0,firstUpdate).some(x=>x.sql.includes('mm.status=\'active\'')));
  assert.ok(calls.some(x=>x.sql==='COMMIT'));
 });

@@ -82,6 +82,6 @@ test('V0.17 PostgreSQL implementation contains database-time final gate, safe re
  const ops=fs.readFileSync(path.join(__dirname,'../src/operations-pg.js'),'utf8');
  assert.match(pg,/\$3::timestamptz > clock_timestamp\(\)\+interval '10 minutes'/);
  assert.match(pg,/b\.hold_expires_at>clock_timestamp\(\)/);
- assert.match(ops,/\$4<>'confirmed' OR b\.requested_at>clock_timestamp\(\)/);
+ assert.match(ops,/\$4<>'confirmed' OR \(b\.requested_at>clock_timestamp\(\) AND merchant_subject_current\(\$2\)\)/);
  assert.ok(require('../src/schema-migrations').manifest().length>=5);
 });
