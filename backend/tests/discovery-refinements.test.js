@@ -38,12 +38,13 @@ test('business refinements reject malformed, cross-channel and unrecognized valu
  assert.deepEqual(definitions.normalize({}, 'all', true), {});
 });
 
-test('funnel panels match the real fields of every channel and include a common date limit', () => {
+test('funnel panels show each channel’s business filters and shared date and image filters', () => {
  for (const channel of channels.definitions) {
   const expected=[...definitions.configurations[channel.id].fields];
   if(!expected.includes('days'))expected.push('days');
-  assert.deepEqual(definitions.panel(channel.id).map(field=>field.key),expected);
   assert.ok(!expected.includes('images'));
+  expected.push('images');
+  assert.deepEqual(definitions.panel(channel.id).map(field=>field.key),expected);
  }
  const housing=definitions.panel('housing',{intent:'出售',price:'500k_1m'});
  assert.ok(housing.find(field=>field.key==='price').options.some(option=>option.value==='500k_1m'&&option.selected));

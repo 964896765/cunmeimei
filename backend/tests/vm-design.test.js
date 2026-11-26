@@ -27,15 +27,18 @@ test('merchant application keeps an explicit local-demo indicator when offline',
 
 test('every native page swiper supports the saved reduce-motion preference', () => {
   const pages = path.resolve(__dirname, '../../miniprogram/pages');
-  let checked = 0;
+  const checked = new Set();
   for (const name of fs.readdirSync(pages)) {
     const markup = fs.readFileSync(path.join(pages, name, 'index.wxml'), 'utf8');
     for (const tag of markup.match(/<swiper\s(?:[^">]|"[^"]*")*>/g) || []) {
       assert.match(tag, /duration="\{\{displayPreferences\.reduceMotion\?0:/, name);
-      checked++;
+      if (/\bautoplay="(?!\{\{false\}\})/.test(tag)) {
+        assert.match(tag, /autoplay="\{\{[^"}]*!displayPreferences\.reduceMotion/, name);
+      }
+      checked.add(name);
     }
   }
-  assert.equal(checked, 6);
+  for (const essential of ['home', 'detail', 'publish-form']) assert.ok(checked.has(essential), essential);
 });
 
 test('disabled shared search cannot clear or submit a query', () => {

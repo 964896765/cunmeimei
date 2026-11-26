@@ -241,7 +241,7 @@ test('funeral services contain the memorial entry even when public browsing is c
  const projectColumn=markup.indexOf('<view class="project-column"');
  assert.ok(projectColumn>0);
  assert.doesNotMatch(markup.slice(0,projectColumn),/class="memorial-access"/);
- assert.match(markup.slice(projectColumn),/class="project-group-section"[\s\S]+<button wx:if="{{selectedCategory==='C23'}}" class="memorial-access" bindtap="openMemorial"[\s\S]+?<\/button>\s*<\/scroll-view>/);
+ assert.match(markup.slice(projectColumn),/class="project-group-section"[\s\S]+<button\b(?=[^>]*wx:if="{{selectedCategory==='C23'}}")(?=[^>]*class="memorial-access")(?=[^>]*bindtap="openMemorial")[^>]*>[\s\S]+?<\/button>\s*<\/scroll-view>/);
 });
 
 test('time memories reads only the signed-in account list and omits deleted halls',async()=>{
