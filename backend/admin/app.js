@@ -234,6 +234,7 @@ async function connected(){
  catch(error){
   csrf='';adminRole='';adminPermissions=[];currentAdminAccount=null;taskGeneration++;
   for(const id of ['dashboard','refresh','logout','current-admin','admin-accounts'])el(id).hidden=true;
+  await loadMerchantRenewals();
   el('admin-accounts-body').replaceChildren();
   el('current-admin').textContent='';
   el('login').hidden=false;
