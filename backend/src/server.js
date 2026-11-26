@@ -487,8 +487,15 @@ function createApp({repo,areas,allowDevLogin=false,adminPassword='',superAdminPa
    const updated=await repo.setCategoryEnabled(v.id,v.enabled);if(!updated)fail(409,'CATEGORY_UPDATE_FAILED','分类更新失败');return json(res,200,{category:updated});
   }
   if(m==='GET'&&p==='/admin/api/stats'){admin(req);return json(res,200,await repo.stats());}
-  if(m==='POST'&&/^\/admin\/api\/merchant-applications\/[0-9a-f-]{36}\/offline-evidence$/i.test(p)){
+  if(m==='GET'&&p==='/admin/api/merchant-renewals'){
+   const session=admin(req),pagination=require('./cursor-page');
+   if(!session.accountId||!repo.merchantRenewals)fail(403,'PERSONAL_VERIFIER_REQUIRED','续核资料须由个人核验账号查看');
+   const opts=pagination.options(url);
+   return json(res,200,pagination.pack(await repo.merchantRenewals(opts),opts));
+  }
+  if(m==='POST'&&/^\/admin\/api\/merchant-applications\/[0-9a-f-]{36}\/(?:offline-evidence|renewal)$/i.test(p)){
    const session=admin(req,true),id=p.split('/')[4],v=await body(req),policy=require('./trust-policy');
+   const renewal=p.toLowerCase().endsWith('/renewal');
    if(!session.accountId||!repo.recordMerchantOfflineEvidence)fail(403,'PERSONAL_VERIFIER_REQUIRED','线下收件须由个人核验账号登记');
    if(!uuid(id)||v.verified!==true||!['original_document','official_registry','issuer_confirmation'].includes(v.source)||
      (v.previousEvidenceId!==null&&!uuid(v.previousEvidenceId)))fail(400,'VERIFICATION_REQUIRED','请提交实际核验的材料、来源和当前版本');
@@ -496,8 +503,8 @@ function createApp({repo,areas,allowDevLogin=false,adminPassword='',superAdminPa
    if(!/^[A-Z0-9-]{15,40}$/i.test(materials.registrationCode)||policy.redact(materials.registrationCode)!==materials.registrationCode||
      policy.redact(materials.licenseHolder)!==materials.licenseHolder)fail(400,'INVALID_MERCHANT_REGISTRATION','仅填写经营主体登记信息，请勿填写个人身份证号或手机号');
    const application=await repo.recordMerchantOfflineEvidence(id,{...materials,source:v.source,previousEvidenceId:v.previousEvidenceId,
-    evidenceReference:policy.reference(v.evidenceReference),summary:policy.note(v.summary),validUntil:policy.future(v.validUntil)},session);
-   if(!application)fail(409,'APPLICATION_STALE','申请或材料版本已变化，请刷新待办后重试');
+    evidenceReference:policy.reference(v.evidenceReference),summary:policy.note(v.summary),validUntil:policy.future(v.validUntil)},session,{renewal});
+   if(!application)fail(409,'APPLICATION_STALE','商家状态或材料版本已变化，请刷新后重试');
    return json(res,201,{application});
   }
   if(m==='POST'&&p==='/admin/api/approve-merchant'){

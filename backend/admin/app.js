@@ -95,18 +95,19 @@ function button(label,callback,danger=false){const b=cell('button',label,danger?
 function row(root,title,subtitle,details){const card=cell('div','','item');card.append(cell('strong',title));card.append(cell('p',subtitle,'muted'));if(details)card.append(cell('p',details));root.append(card);return card;}
 function renderItems(rootId,entries,render){const root=el(rootId);root.replaceChildren();if(!entries.length){root.append(cell('p','暂无待处理记录','muted'));return;}entries.forEach(x=>render(root,x));}
 async function process(url,data,description){if(!await adminConfirm('确定执行“'+description+'”？'))return;await api(url,'POST',data);notify('处理成功');await reload();}
-function offlineEvidenceEditor(merchant,onSaved){
+function offlineEvidenceEditor(merchant,onSaved,{renewal=false}={}){
  const details=cell('details'),form=cell('form',null,'editor-form');
- details.append(cell('summary',merchant.offlineEvidenceId?'更新线下核验记录':'登记线下核验结果'),form);
+ details.append(cell('summary',renewal?'登记续核结果':merchant.offlineEvidenceId?'更新线下核验记录':'登记线下核验结果'),form);
  const fields=[
   ['registrationCode','经营主体登记编号',merchant.registrationCode,40],
   ['licenseHolder','登记主体名称',merchant.licenseHolder,120],
-  ['evidenceReference','外部核验工单编号',merchant.evidenceReference,160],
+  ['evidenceReference','外部核验工单编号',renewal?'':merchant.evidenceReference,160],
   ['summary','已核对的材料范围和结论','',500]
  ];
  const controls=Object.fromEntries(fields.map(([key,label,value,maxLength])=>{
   const control=accountField(form,label,cell('input'));
   control.value=value||'';control.required=true;control.maxLength=maxLength;
+  control.readOnly=renewal&&!!value&&['registrationCode','licenseHolder'].includes(key);
   return [key,control];
  }));
  const source=accountField(form,'核验来源',cell('select'));
@@ -120,19 +121,48 @@ function offlineEvidenceEditor(merchant,onSaved){
   try{
    if(!await adminConfirm('确认已完成线下核验，并已核对主体、材料来源及有效期。'))return;
    const values=Object.fromEntries(Object.entries(controls).map(([key,control])=>[key,control.value.trim()]));
-   await api('/admin/api/merchant-applications/'+merchant.id+'/offline-evidence','POST',{...values,
+   await api('/admin/api/merchant-applications/'+merchant.id+(renewal?'/renewal':'/offline-evidence'),'POST',{...values,
     source:source.value,validUntil:expiry.value+'T23:59:59+08:00',previousEvidenceId:merchant.offlineEvidenceId||null,verified:true});
-   notify('线下核验记录已保存，待确认开通');await reload();
-   if(onSaved)await onSaved();
+   notify(renewal?'商家续核已保存':'线下核验记录已保存，待确认开通');
+   if(renewal)await onSaved();
+   else {await reload();if(onSaved)await onSaved();}
   }catch(error){notify(error.message);}finally{save.disabled=false;}
  });
  return details;
+}
+let merchantRenewalGeneration=0;
+async function loadMerchantRenewals(cursor=''){
+ const section=el('merchant-renewals');
+ if(!section)return;
+ const generation=++merchantRenewalGeneration;
+ const paging=el('merchant-renewal-paging'),list=el('merchant-renewal-list');
+ section.hidden=!(canRole('verifier')&&currentAdminAccount);
+ paging.replaceChildren();list.replaceChildren();
+ if(section.hidden)return;
+ try{
+  const data=await api('/admin/api/merchant-renewals'+(cursor?'?cursor='+encodeURIComponent(cursor):''));
+  if(generation!==merchantRenewalGeneration)return;
+  renderItems('merchant-renewal-list',data.items,(root,item)=>{
+   const expiry=item.validUntil&&new Date(item.validUntil);
+   const date=expiry?expiry.toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai'}):'';
+   const validity=date?(expiry<=new Date()?'已到期 '+date:'有效期至 '+date):'待补录有效期';
+   const card=row(root,item.name,item.district+' · '+validity);
+   card.append(offlineEvidenceEditor(item,()=>loadMerchantRenewals(),{renewal:true}));
+  });
+  if(cursor)paging.append(button('返回第一页',()=>loadMerchantRenewals()));
+  if(data.hasMore)paging.append(button('下一页',()=>loadMerchantRenewals(data.nextCursor)));
+ }catch(error){
+  if(generation!==merchantRenewalGeneration)return;
+  list.append(cell('p',error.message));
+  paging.append(button('重试',()=>loadMerchantRenewals(cursor)));
+ }
 }
 async function reload(){
  if(canAdmin('operations')&&typeof loadHomeConsole==='function')await loadHomeConsole();
  if(typeof loadWorkflowConsole==='function')await loadWorkflowConsole();
  if(typeof loadMemorialConsole==='function')await loadMemorialConsole();
  await loadTasks();
+ await loadMerchantRenewals();
  if(canAdmin('operations'))await loadPointsRules();else el('points-rules').replaceChildren();
  const [stats,queue,config,comments,privacy,trust,projectCatalog]=await Promise.all([api('/admin/api/stats'),api('/admin/api/queue'),api('/admin/api/catalog'),canAdmin('operations')?api('/admin/api/comments'):Promise.resolve({items:[]}),canAdmin('privacy')?api('/admin/api/privacy-requests'):Promise.resolve({items:[]}),api('/admin/api/trust?limit=20'),api('/admin/api/trust/classification')]);
  renderItems('project-catalog',projectCatalog.items||[],(root,x)=>row(root,x.id+' · '+x.name,x.categoryName+' / '+x.group,(x.workflow?'行业业务流程 · '+(x.workflow.credential?'本项目主体/专项核验':'内容及来源审核'):x.publication?.enabled?'居民发布表单':'未开放')+' · '+(x.publication?.businessCodes||[]).join('/')+' · '+x.publication?.reviewPolicy));

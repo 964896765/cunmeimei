@@ -1,5 +1,6 @@
 'use strict';
 const {ApiError,text,uuid}=require('./rules');
+const {requireCurrentMerchantSubject}=require('./operations-pg');
 function publicationExtras(input,{validateForm=true}={}){
  const attributes=input.attributes===undefined?{}:input.attributes;
  if(!attributes||typeof attributes!=='object'||Array.isArray(attributes))throw new ApiError(400,'INVALID_ATTRIBUTES','补充信息格式无效');
@@ -55,7 +56,7 @@ function attachProductRepository(repo,pool){
   return items.map(x=>{const p=map.get(x.id);return {...x,attributes:p?.attributes||{},imageIds:p?.image_ids||[],images:(p?.image_ids||[]).map(id=>'/api/v1/media/'+id),createdAt:p?.created_at||x.createdAt,expiresAt:p?.expires_at||null};});
  }
  repo.listFeed=async args=>decorate(await oldFeed(args));
- repo.getItem=async(id,{includeTest=false}={})=>{const marker=await one('SELECT is_test FROM publications WHERE id=$1 UNION ALL SELECT is_test FROM service_catalog WHERE id=$1 UNION ALL SELECT is_test FROM verified_merchants WHERE id=$1',[id]);if(marker?.is_test&&!includeTest)return null;let item=await oldItem(id);if(!item){const m=await one("SELECT m.* FROM verified_merchants m JOIN service_regions r ON r.name=m.district AND r.enabled WHERE m.id=$1 AND m.status='active'",[id]);if(m){item={id:m.id,type:'merchant',kind:'merchant',title:m.name,description:m.category,desc:m.category,detail:m.category,district:m.district,category:'本地商家',price:'',createdAt:m.created_at,services:(await query("SELECT id,title,price FROM service_catalog WHERE merchant_id=$1 AND status='published' AND public_service_source_ok(id) ORDER BY created_at DESC",[id])).rows};}}return item?(await decorate([item]))[0]:null;};
+ repo.getItem=async(id,{includeTest=false}={})=>{const marker=await one('SELECT is_test FROM publications WHERE id=$1 UNION ALL SELECT is_test FROM service_catalog WHERE id=$1 UNION ALL SELECT is_test FROM verified_merchants WHERE id=$1',[id]);if(marker?.is_test&&!includeTest)return null;let item=await oldItem(id);if(!item){const m=await one("SELECT m.* FROM verified_merchants m JOIN service_regions r ON r.name=m.district AND r.enabled WHERE m.id=$1 AND merchant_subject_current(m.id)",[id]);if(m){item={id:m.id,type:'merchant',kind:'merchant',title:m.name,description:m.category,desc:m.category,detail:m.category,district:m.district,category:'本地商家',price:'',createdAt:m.created_at,services:(await query("SELECT id,title,price FROM service_catalog WHERE merchant_id=$1 AND status='published' AND public_service_source_ok(id) ORDER BY created_at DESC",[id])).rows};}}return item?(await decorate([item]))[0]:null;};
  repo.createPublication=async(uid,v)=>tx(async c=>{
   require('./publication-notice').validate(v.publicationConsent);
   await c.query('SELECT pg_advisory_xact_lock(hashtext($1))',['draft:'+uid]);
@@ -109,13 +110,14 @@ function attachProductRepository(repo,pool){
  repo.editMerchantService=async(uid,mid,id,v)=>tx(async c=>{
   const rights=await c.query("SELECT mm.role FROM merchant_members mm JOIN verified_merchants vm ON vm.id=mm.merchant_id WHERE mm.user_id=$1 AND mm.merchant_id=$2 AND mm.status='active' AND mm.role='owner' AND vm.status='active' FOR SHARE OF mm,vm",[uid,mid]);
   if(!rights.rows.length)return null;
+  await requireCurrentMerchantSubject(c,mid);
   const current=(await c.query("SELECT image_ids FROM service_catalog WHERE id=$1 AND merchant_id=$2 AND status IN ('published','draft','pending_review') FOR UPDATE",[id,mid])).rows[0];
   if(!current)return false;
   const ids=v.imageIds===undefined?current.image_ids:v.imageIds;
-  // Managers may retain this service's existing gallery, but cannot attach arbitrary foreign uploads.
+  // Owners may keep the existing gallery and attach their own uploads.
   const photos=await c.query('SELECT id FROM content_images WHERE id=ANY($2::uuid[]) AND (user_id=$1 OR id=ANY($3::uuid[])) FOR SHARE',[uid,ids,current.image_ids]);
   if(photos.rows.length!==ids.length)throw new ApiError(400,'IMAGE_NOT_OWNED','图片无效或不属于当前服务');
-  const row=(await c.query("UPDATE service_catalog SET title=$3,description=$4,price=$5,image_ids=$6,status='pending_review' WHERE id=$1 AND merchant_id=$2 RETURNING *",[id,mid,v.title,v.description,v.price,ids])).rows[0];
+  const row=(await c.query("UPDATE service_catalog SET title=$3,description=$4,price=$5,image_ids=$6,status='pending_review' WHERE id=$1 AND merchant_id=$2 AND merchant_subject_current($2) RETURNING *",[id,mid,v.title,v.description,v.price,ids])).rows[0];
   if(row)await require('./publication-records').persist(c,uid,row,v.publicationConsent,{kind:'service'});
   if(!row)return false;await c.query("INSERT INTO admin_audit_events(action,target_type,target_id,notes) VALUES('service_edit_resubmitted','service',$1,'商家编辑后重新审核')",[id]);return row;
  });
@@ -184,7 +186,7 @@ function attachProductRepository(repo,pool){
  repo.summary=async(uid)=>one(`SELECT
   (SELECT count(*)::int FROM publications WHERE user_id=$1) AS publications,
   (SELECT count(*)::int FROM booking_requests WHERE user_id=$1) AS bookings,
-  (SELECT count(*)::int FROM saved_items f WHERE f.user_id=$1 AND (EXISTS(SELECT 1 FROM publications p WHERE p.id=f.target_id AND ${visible}) OR EXISTS(SELECT 1 FROM service_catalog s JOIN service_regions r ON r.name=s.district AND r.enabled WHERE s.id=f.target_id AND s.status='published' AND public_service_source_ok(s.id)) OR EXISTS(SELECT 1 FROM verified_merchants m JOIN service_regions r ON r.name=m.district AND r.enabled WHERE m.id=f.target_id AND m.status='active'))) AS saved,
+  (SELECT count(*)::int FROM saved_items f WHERE f.user_id=$1 AND (EXISTS(SELECT 1 FROM publications p WHERE p.id=f.target_id AND ${visible}) OR EXISTS(SELECT 1 FROM service_catalog s JOIN service_regions r ON r.name=s.district AND r.enabled WHERE s.id=f.target_id AND s.status='published' AND public_service_source_ok(s.id)) OR EXISTS(SELECT 1 FROM verified_merchants m JOIN service_regions r ON r.name=m.district AND r.enabled WHERE m.id=f.target_id AND merchant_subject_current(m.id)))) AS saved,
   (SELECT count(*)::int FROM user_notifications WHERE user_id=$1 AND read_at IS NULL) AS unread`,[uid]);
  repo.notifications=async(uid,offset)=>{const rows=(await query('SELECT id,title,body,target_kind AS "targetKind",target_id AS "targetId",read_at AS "readAt",created_at AS "createdAt" FROM user_notifications WHERE user_id=$1 ORDER BY created_at DESC,id DESC LIMIT 21 OFFSET $2',[uid,offset])).rows;return {items:rows.slice(0,20),hasMore:rows.length>20,unread:(await one('SELECT count(*)::int AS n FROM user_notifications WHERE user_id=$1 AND read_at IS NULL',[uid])).n};};
  repo.readNotification=async(uid,id)=>!!(await query('UPDATE user_notifications SET read_at=coalesce(read_at,now()) WHERE user_id=$1 AND ($2::uuid IS NULL OR id=$2) RETURNING id',[uid,id])).rowCount;

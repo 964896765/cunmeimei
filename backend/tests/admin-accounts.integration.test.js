@@ -111,11 +111,85 @@ test('personal administration and offline merchant review use PostgreSQL, role g
   }
   assert.equal(services.rows.length,105);
 
+  const operator = await request('/admin/api/accounts',{method:'POST',auth:administrator,
+    data:{...create,username:'field-operator',displayName:'测试运营',role:'operator'}});
+  assert.equal(operator.status,201);
+  const operatorAuth = await login('field-operator');
+  const renewalQueue = '/admin/api/merchant-renewals';
+  const renewalRoute = '/admin/api/merchant-applications/'+merchant.id+'/renewal';
+  assert.equal((await request(renewalQueue,{auth:operatorAuth})).status,403);
+  assert.equal((await request(renewalRoute,{method:'POST',auth:operatorAuth,data:sample})).status,403);
+  const due = await request(renewalQueue,{auth:verifier});
+  assert.equal(due.status,200);
+  assert.equal(due.data.items[0].offlineEvidenceId,evidenceId);
+
+  const [published,pendingReview] = services.rows.map(x=>x.id);
+  await pool.query("UPDATE service_catalog SET status='published' WHERE id=$1",[published]);
+  await pool.query("UPDATE service_catalog SET status='pending_review' WHERE id=$1",[pendingReview]);
+  const customerToken = crypto.randomBytes(32).toString('base64url');
+  await repo.newSession(historicalUser,crypto.createHash('sha256').update(customerToken).digest('hex'),new Date(Date.now()+3600000).toISOString());
+  const customer = {bearer:customerToken};
+  const date = new Date(Date.now()+2*86400000).toISOString().slice(0,10);
+  const claim = hour=>({serviceId:published,date,time:hour+':00',remark:'隔离续核预约记录'});
+  const claimBooking = data=>request('/api/v1/bookings',{method:'POST',auth:customer,data});
+  const bookingAction = (id,action)=>request('/api/v1/merchants/'+merchantId+'/bookings/'+id+'/action',{
+    method:'POST',auth:{bearer:ownerToken},data:{action}
+  });
+  const confirmedBooking = await claimBooking(claim('09'));
+  const pendingBooking = await claimBooking(claim('10'));
+  assert.equal(confirmedBooking.status,201,JSON.stringify(confirmedBooking.data));
+  assert.equal(pendingBooking.status,201,JSON.stringify(pendingBooking.data));
+  assert.equal((await bookingAction(confirmedBooking.data.booking.id,'confirm')).status,200);
+  const storefront = '/api/v1/items/'+merchantId;
+  const publicService = '/api/v1/items/'+published;
+  const slots = '/api/v1/services/'+published+'/slots?date='+date;
+  await repo.setPublicLocation(merchantId,{kind:'merchant',cityCode:'441900',districtCode:'441900003',
+    latitude:23.02,longitude:113.75,precision:'approximate',approved:true,verificationNote:'隔离地图坐标测试夹具'});
+  const visibleInListings = async expected=>{
+    const [feed,map] = await Promise.all([
+      repo.listFeed({q:'隔离测试服务商家'}),
+      repo.listPublicLocations({cityCode:'441900',west:113.7,east:113.8,south:23,north:23.1,sort:'latest'})
+    ]);
+    assert.equal(feed.some(x=>x.id===merchantId),expected);
+    assert.equal(map.some(x=>x.id===merchantId),expected);
+  };
+  for(const route of [storefront,publicService,slots])assert.equal((await request(route)).status,200);
+  await visibleInListings(true);
+
+  await pool.query("UPDATE merchant_offline_evidence SET valid_until=now()-interval '1 minute' WHERE id=$1",[evidenceId]);
+  for(const route of [storefront,publicService,slots])assert.equal((await request(route)).status,404);
+  await visibleInListings(false);
+  assert.equal((await claimBooking(claim('11'))).status,404);
+  assert.equal((await claimBooking({...claim('11'),clientKey:'renewal_test_booking_11'})).status,404);
+  assert.equal(await repo.reviewService(pendingReview,'published'),false);
+  assert.equal((await repo.myManagedMerchants(user))[0].qualificationCurrent,false);
+  assert.equal((await request('/api/v1/merchants/'+merchantId+'/bookings',{auth:{bearer:ownerToken}})).status,200);
+  assert.equal((await bookingAction(pendingBooking.data.booking.id,'confirm')).data.error,'MERCHANT_RENEWAL_REQUIRED');
+  assert.equal((await bookingAction(pendingBooking.data.booking.id,'decline')).status,200);
+  assert.equal((await bookingAction(confirmedBooking.data.booking.id,'complete')).status,200);
+  await assert.rejects(repo.createMerchantService(user,merchantId,{}),{code:'MERCHANT_RENEWAL_REQUIRED'});
+  await assert.rejects(repo.editMerchantService(user,merchantId,published,{}),{code:'MERCHANT_RENEWAL_REQUIRED'});
+
+  const renewed = {...sample,evidenceReference:'fixture:renewed-registration',previousEvidenceId:evidenceId,
+    validUntil:new Date(Date.now()+45*86400000).toISOString()};
+  assert.equal((await request(renewalRoute,{method:'POST',auth:verifier,data:{...renewed,licenseHolder:'未经核验的新经营主体'}})).data.error,'MERCHANT_SUBJECT_CHANGED');
+  const concurrentRenewals = await Promise.all([1,2].map(()=>request(renewalRoute,{method:'POST',auth:verifier,data:renewed})));
+  assert.deepEqual(concurrentRenewals.map(x=>x.status).sort(),[201,409]);
+  const renewedApplication = concurrentRenewals.find(x=>x.status===201).data.application;
+  assert.equal(renewedApplication.status,'approved');
+  assert.notEqual(renewedApplication.offlineEvidenceId,evidenceId);
+  assert.equal((await pool.query('SELECT id FROM merchant_offline_evidence WHERE application_id=$1',[merchant.id])).rows.length,2);
+  assert.equal((await request(renewalQueue,{auth:verifier})).data.items.length,0);
+  for(const route of [storefront,publicService,slots])assert.equal((await request(route)).status,200);
+  await visibleInListings(true);
+  assert.equal((await claimBooking({...claim('11'),clientKey:'renewal_test_booking_after'})).status,201);
+
   const disabled = {...created.data.item,active:false,currentPassword:password};
   assert.equal((await request('/admin/api/accounts/'+verifierId,{method:'PUT',auth:administrator,data:disabled})).status,200);
   assert.equal((await request('/admin/api/session',{auth:verifier})).status,401);
   assert.equal((await request('/admin/api/accounts/'+verifierId,{method:'PUT',auth:administrator,data:disabled})).status,409);
   const trail = (await pool.query("SELECT action,admin_account_id FROM admin_audit_events WHERE target_id=ANY($1::uuid[])",[[merchant.id,verifierId]])).rows;
   assert.ok(trail.some(event => event.action==='merchant_approved' && event.admin_account_id===verifierId));
+  assert.equal(trail.filter(event=>event.action==='merchant_qualification_renewed'&&event.admin_account_id===verifierId).length,1);
   assert.ok(trail.some(event => event.action==='admin_account_disabled' && event.admin_account_id===first.id));
 });
