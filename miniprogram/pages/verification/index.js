@@ -33,6 +33,16 @@ Page({
  },
  finish(){if(!this.data.status.phoneVerified)return;if(this._permissionResume){require('../../utils/auth-intent').finishPhone();return;}const project=require('../../utils/classification').find(this._categoryId);if(project)wx.redirectTo({url:'/pages/publish-form/index?categoryId='+encodeURIComponent(project.id)});else wx.navigateBack();},
  goBack(){if(!this.data.busy)wx.navigateBack({delta:1,fail:()=>wx.switchTab({url:'/pages/me/index'})});},
- revoke(){if(this.data.busy)return;const owner=tabs.context();wx.showModal({title:'解除手机号验证？',content:'解除后，已有信息上的公开电话将同步关闭；发布与联系需要重新验证。',success:async r=>{if(!r.confirm||owner!==tabs.context())return;try{await api.request('DELETE','/api/v1/me/phone',null,true);this.refresh();}catch(e){api.showError(e);}}});},
+ revoke(){
+  if(this.data.busy)return;
+  const owner=tabs.context(),active=()=>!this._disposed&&owner===tabs.context();
+  wx.showModal({title:'解除手机号验证？',content:'解除后将关闭已公开的手机号，其他设备需要重新登录。',success:async r=>{
+   if(!r.confirm||!active()||this.data.busy)return;
+   this.setData({busy:true,error:''});
+   try{await api.revokeVerifiedPhone(this.data.status.phoneReauthRequired);if(active())await this.refresh();}
+   catch(e){if(active())this.setData({error:e.message});}
+   finally{if(active())this.setData({busy:false});}
+  }});
+ },
  appeal(e){const id=e.currentTarget.dataset.id,owner=tabs.context();wx.showModal({title:'提交处置申诉',editable:true,placeholderText:'说明申诉理由，请勿填写证件或手机号',success:async r=>{if(!r.confirm||owner!==tabs.context())return;try{await api.request('POST','/api/v1/me/trust/appeals',{actionId:id,reason:r.content||''},true);wx.showToast({title:'申诉已提交'});this.refresh();}catch(e){api.showError(e);}}});}
 });

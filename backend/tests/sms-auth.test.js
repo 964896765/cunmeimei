@@ -99,23 +99,25 @@ test('PostgreSQL SMS registration, login, rate limits, expiry, binding and chang
   await repo.seedRegions(['中心街道']);
   const sent=new Map(),fetched=new Set();
   let delivery='sent';
+  const phoneEncryptionKey=randomBytes(32).toString('base64');
+  const fetchWechat=async url=>{
+    const code=new URL(url).searchParams.get('js_code');
+    const result=fetched.has(code)?{errcode:40163}:{openid:'fixture_'+code.split(':')[0]};
+    fetched.add(code);
+    return {ok:true,json:async()=>result};
+  };
   app=createApp({
     repo,areas:['中心街道'],wechatAppId:'wx1234567890abcdef',wechatSecret:'isolated-test-wechat',
-    phoneEncryptionKey:randomBytes(32).toString('base64'),
+    phoneEncryptionKey,trustedProxyIps:['127.0.0.1'],
     legalConfig:{contactEmail:'privacy@example.test'},
-    fetchWechat:async url=>{
-      const code=new URL(url).searchParams.get('js_code');
-      const result=fetched.has(code)?{errcode:40163}:{openid:'fixture_'+code.split(':')[0]};
-      fetched.add(code);
-      return {ok:true,json:async()=>result};
-    },
+    fetchWechat,
     smsOptions:{pepper:randomBytes(32).toString('base64'),send:async data=>{sent.set(data.id,data.code);return delivery;}},
   });
   await new Promise(resolve=>app.listen(0,'127.0.0.1',resolve));
   const origin='http://127.0.0.1:'+app.address().port;
-  const request=async(path,body,token)=>{
+  const request=async(path,body,token,address)=>{
     const result=await fetch(origin+path,{
-      method:body?'POST':'GET',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},
+      method:body?'POST':'GET',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{}),...(address?{'X-Real-IP':address}:{})},
       ...(body?{body:JSON.stringify(body)}:{}),
     });
     return {status:result.status,data:await result.json()};
@@ -128,8 +130,8 @@ test('PostgreSQL SMS registration, login, rate limits, expiry, binding and chang
   const wxCode=(name='one')=>name+':code-'+(++sequence);
   const signin=(phone,name='one')=>({...consent,purpose:'signin',phone,deviceId,wechatCode:wxCode(name)});
   const bind=(phone,purpose='bind')=>({purpose,phone,deviceId,phoneConsent:true});
-  const send=(data,token)=>request('/api/auth/sms/send',data,token);
-  const verify=(data,token)=>request('/api/v1/auth/sms/verify',data,token);
+  const send=(data,token,address)=>request('/api/auth/sms/send',data,token,address);
+  const verify=(data,token,address)=>request('/api/v1/auth/sms/verify',data,token,address);
   const codeFor=result=>({challengeId:result.data.challengeId,code:sent.get(result.data.challengeId)});
   const uncapPhone=async id=>pool.query("UPDATE sms_challenges SET created_at=now()-interval '65 seconds' WHERE id=$1",[id]);
   const phone='13800138000';
@@ -190,6 +192,7 @@ test('PostgreSQL SMS registration, login, rate limits, expiry, binding and chang
     const different=await request('/api/v1/auth/wechat',{...consent,code:wxCode()});
     assert.equal((await verify(input,different.data.token)).data.error,'SMS_CODE_INVALID');
     assert.equal((await verify(input,account.token)).status,200);
+    assert.equal((await request('/api/v1/me/trust',null,different.data.token)).status,401);
     assert.equal((await request('/api/v1/me/trust',null,account.token)).data.maskedPhone,'136****6000');
     await uncapPhone(next.data.challengeId);
     const claim=await send(signin(nextPhone,'other'));
@@ -242,5 +245,52 @@ test('PostgreSQL SMS registration, login, rate limits, expiry, binding and chang
     await repo.finishSms(winner.id,'unknown');
     await repo.reserveSms(third,budget);
     await assert.rejects(repo.reserveSms(create(4),budget),{code:'SMS_GLOBAL_BUDGET'});
+  });
+
+  await t.test('phone withdrawal invalidates earlier SMS proofs and sessions, and production requires the original WeChat account',async()=>{
+    const identity='phone-withdrawal';
+    const address='192.0.2.110';
+    const primary=(await request('/api/v1/auth/wechat',{...consent,code:wxCode(identity)})).data;
+    const secondary=(await request('/api/v1/auth/wechat',{...consent,code:wxCode(identity)})).data;
+    const priorPhone='19900139000',replacement='19800139000';
+    const signinProof=()=>({...signin(priorPhone,identity),deviceId:'isolated-withdrawal-device-key'});
+    const boundProof=()=>({...bind(replacement),deviceId:'isolated-withdrawal-device-key'});
+    await repo.verifyPhone(primary.userId,priorPhone,'wechat_phone','isolated-test');
+    const oldSignin=await send(signinProof(),undefined,address);
+    const oldBind=await send(boundProof(),primary.token,address);
+    assert.equal(oldSignin.status,200);
+    assert.equal(oldBind.status,200);
+    await assert.rejects(repo.verifyPhone(primary.userId,replacement,'wechat_phone','isolated-test',{disallowReplacement:true}),{code:'PHONE_CHANGE_REQUIRES_REAUTH'});
+
+    const production=createApp({repo,areas:['中心街道'],production:true,wechatAppId:'wx1234567890abcdef',wechatSecret:'isolated-test-wechat',
+      phoneEncryptionKey,legalConfig:{contactEmail:'privacy@example.test'},fetchWechat});
+    await new Promise(resolve=>production.listen(0,'127.0.0.1',resolve));
+    try {
+      const unbind=wechatCode=>fetch('http://127.0.0.1:'+production.address().port+'/api/v1/me/phone',{
+        method:'DELETE',headers:{Authorization:'Bearer '+primary.token,'Content-Type':'application/json'},
+        body:JSON.stringify({wechatCode})
+      });
+      assert.equal((await (await unbind()).json()).error,'PHONE_REAUTH_REQUIRED');
+      assert.equal((await (await unbind(wxCode('wrong-wechat'))).json()).error,'PHONE_ACCOUNT_MISMATCH');
+      assert.equal((await unbind(wxCode(identity))).status,200);
+    } finally { await new Promise(resolve=>production.close(resolve)); }
+    assert.equal((await request('/api/v1/me/trust',null,secondary.token)).status,401);
+    const trust=await request('/api/v1/me/trust',null,primary.token);
+    assert.equal(trust.status,200);
+    assert.equal(trust.data.phoneVerified,false);
+    assert.equal((await verify({...signinProof(),...codeFor(oldSignin)},undefined,address)).data.error,'SMS_CODE_STALE');
+    assert.equal((await verify({...boundProof(),...codeFor(oldBind)},primary.token,address)).data.error,'SMS_CODE_STALE');
+
+    // Seed a legacy conflict directly without weakening any current writer.
+    const legacyUser=await repo.upsertIdentity('wechat_miniapp','legacy-phone-conflict');
+    await repo.verifyPhone(primary.userId,priorPhone,'wechat_phone','isolated-test');
+    await pool.query(`INSERT INTO verified_phones(user_id,encrypted_number,number_hmac,masked_number,method,verified_until)
+      SELECT $2,encrypted_number,number_hmac,masked_number,'wechat_phone',verified_until FROM verified_phones WHERE user_id=$1`,
+      [primary.userId,legacyUser]);
+    repo.configureTrust({...repo.trustOptions,contactApproved:true});
+    await assert.rejects(repo.assertTrust(primary.userId,'contact'),{code:'PHONE_OWNERSHIP_REVIEW_REQUIRED'});
+    assert.equal((await repo.trustStatus(primary.userId)).phoneBindingConflict,true);
+    assert.deepEqual(await require('../src/phone-ownership-audit').summarize(pool),
+      {conflictingGroups:1,affectedAccounts:2,currentlyVerifiedAccounts:2});
   });
 });

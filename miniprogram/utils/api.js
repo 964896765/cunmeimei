@@ -95,6 +95,14 @@ function showError(e){wx.showToast({title:e.message||'请求失败',icon:'none',
 module.exports={online,request,login,completeLogin,logout,hasSession,uploadLicense,uploadMemorialProof,showError};
 module.exports.sendSmsCode=input=>smsRequest('send',input);
 module.exports.verifySmsPhone=input=>smsRequest('verify',{...input,purpose:'bind',phoneConsent:true});
+module.exports.revokeVerifiedPhone=async (reauth)=>{
+ const started=identity(),version=sessionVersion;
+ if(!hasSession())throw authError('SESSION_EXPIRED','请重新登录后解除手机号验证');
+ const data=reauth?{wechatCode:await wechatCode()}:null;
+ const current=identity();
+ if(version!==sessionVersion||started.owner!==current.owner||started.token!==current.token)throw authError('ACCOUNT_CHANGED','账号已切换，请重新确认解除手机号验证');
+ return raw('DELETE','/api/v1/me/phone',data,started.token);
+};
 
 async function uploadImage(filePath,expectedOwner){
  if(!online())throw Error('仅服务端模式允许上传');

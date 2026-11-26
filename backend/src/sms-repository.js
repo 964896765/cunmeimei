@@ -6,7 +6,7 @@ const {defaults} = require('./sms-limits');
 
 function attachSmsRepository(repo, pool) {
   const tx = fn => transaction(pool, fn);
-  repo.reserveSms = (challenge, budget=defaults) => tx(async client => {
+  repo.reserveSms = (challenge, budget=defaults, {session,openid}={}) => tx(async client => {
     // Count committed reservations across all API instances, even if provider delivery is unknown.
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended('sms:global:'||current_schema(),0))");
     const capacity = await client.query(
@@ -45,11 +45,21 @@ function attachSmsRepository(repo, pool) {
          AND state IN ('sending','sent','unknown')`,
       [challenge.phone, challenge.purpose, challenge.session, challenge.device],
     );
+    let account;
+    if(session){
+      account=(await client.query(`SELECT u.phone_binding_revision FROM app_users u
+        JOIN app_sessions s ON s.user_id=u.id WHERE u.id=$1 AND s.token_sha256=$2 AND s.expires_at>now() AND u.status='active'`,
+        [session.uid,session.hash])).rows[0];
+      if(!account)throw new ApiError(401,'SESSION_EXPIRED','登录已过期，请重新登录后获取验证码');
+    } else if(openid) {
+      account=(await client.query(`SELECT u.phone_binding_revision FROM app_identities i
+        JOIN app_users u ON u.id=i.user_id WHERE i.provider='wechat_miniapp' AND i.provider_id=$1`,[openid])).rows[0];
+    }
     await client.query(
       `INSERT INTO sms_challenges(id,purpose,phone_digest,device_digest,network_digest,
-        account_digest,session_digest,code_digest,state) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'sending')`,
-      [challenge.id, challenge.purpose, challenge.phone, challenge.device, challenge.network,
-        challenge.account, challenge.session, challenge.codeDigest],
+        account_digest,session_digest,code_digest,state,account_phone_revision) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'sending',$9)`,
+      [challenge.id,challenge.purpose,challenge.phone,challenge.device,challenge.network,
+        challenge.account,challenge.session,challenge.codeDigest,account?.phone_binding_revision??0],
     );
   });
 
@@ -63,6 +73,8 @@ function attachSmsRepository(repo, pool) {
       `SELECT *,expires_at>clock_timestamp() AS valid_time FROM sms_challenges
        WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE`, [checks.map(check => check.id)],
     )).rows;
+    const accountRevision=rows[0]?.account_phone_revision;
+    if(!Number.isInteger(accountRevision)||rows.some(row=>row.account_phone_revision!==accountRevision))return false;
     for (const check of checks) {
       const row = rows.find(value => value.id === check.id);
       if (!row || !row.valid_time || !['sending','sent','unknown'].includes(row.state)
@@ -83,7 +95,7 @@ function attachSmsRepository(repo, pool) {
       `UPDATE sms_challenges SET state='consumed',code_digest=NULL WHERE id=ANY($1::uuid[])`,
       [checks.map(check => check.id)],
     );
-    return apply(client);
+    return apply(client,accountRevision);
   });
 
   repo.purgeSms = async () => tx(async client => {

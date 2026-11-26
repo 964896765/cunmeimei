@@ -48,13 +48,14 @@ function createSmsAuth({ repo, send, pepper, phoneKey, legalDocs, wechatAuthenti
   }
 
   async function sendCode(input, session, address) {
-    const context = scope(input, session, address, await wechatIdentity(input));
+    const openid = await wechatIdentity(input);
+    const context = scope(input, session, address, openid);
     if (input.purpose === 'change_old' && !await repo.smsMatchesPhone(session.uid, input.phone)) {
       fail(400, 'SMS_OLD_PHONE_MISMATCH', '请输入当前账号绑定的手机号');
     }
     const id = randomUUID();
     const code = String(randomInt(1000000)).padStart(6, '0');
-    await repo.reserveSms({ ...context, id, codeDigest: digest('code', id, code) },budget);
+    await repo.reserveSms({ ...context, id, codeDigest: digest('code', id, code) },budget,{session,openid});
     let state;
     try { state = await send({ phone: input.phone, code, id }); }
     catch { state = 'unknown'; }
@@ -74,11 +75,11 @@ function createSmsAuth({ repo, send, pepper, phoneKey, legalDocs, wechatAuthenti
       }
       checks.push(check({ ...input.previous, deviceId: input.deviceId, phoneConsent: true, purpose: 'change_old' }, session, address));
     }
-    const result = await repo.consumeSms(checks, async client => {
+    const result = await repo.consumeSms(checks, async (client,expectedPhoneRevision) => {
       if (input.purpose === 'signin') {
-        return repo.completeSmsSignIn(client, openid, input.phone, consent(input, legalDocs));
+        return repo.completeSmsSignIn(client, openid, input.phone, consent(input, legalDocs),expectedPhoneRevision);
       }
-      await repo.completeSmsBind(client, session, input.phone, input.previous?.phone);
+      await repo.completeSmsBind(client, session, input.phone, input.previous?.phone,expectedPhoneRevision);
       return { ok: true };
     });
     if (!result) fail(400,'SMS_CODE_INVALID','验证码错误、失效或已使用，请核对后重试');

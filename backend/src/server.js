@@ -99,6 +99,7 @@ function createApp({repo,areas,allowDevLogin=false,adminPassword='',superAdminPa
   if(m==='GET'&&p==='/admin/home-content.js'){res.writeHead(200,{'Content-Type':'application/javascript; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});return res.end(fs.readFileSync(path.join(__dirname,'../admin/home-content.js')));}
   if(m==='GET'&&p==='/admin/app.css'){res.writeHead(200,{'Content-Type':'text/css; charset=utf-8','Cache-Control':'no-store'});return res.end(fs.readFileSync(path.join(__dirname,'../admin/app.css')));}
   if(m==='POST'&&p==='/api/v1/me/phone/wechat')limitLogin(req,'phone');
+  if(m==='DELETE'&&p==='/api/v1/me/phone'&&production)limitLogin(req,'phone-reauth');
   if(m==='POST'&&/^\/api\/(?:v1\/)?auth\/sms\/(send|verify)$/.test(p)){
    if(!smsAuth)fail(503,'SMS_NOT_CONFIGURED','短信验证暂不可用，可使用微信登录或继续浏览');
    const verify=p.endsWith('/verify');
@@ -110,7 +111,7 @@ function createApp({repo,areas,allowDevLogin=false,adminPassword='',superAdminPa
    if(session&&!await repo.hasWechatIdentity(session.uid))fail(403,'WECHAT_IDENTITY_REQUIRED','请使用微信账号登录后再绑定手机号');
    return json(res,200,await (verify?smsAuth.verify:smsAuth.sendCode)(input,session,clientAddress(req)));
   }
-  if(repo.trustStatus&&await require('./trust-routes').trustRoutes({req,res,p,m,url,repo,user,admin,body,json,phoneVerifier,phoneConfigured,smsConfigured:!!smsAuth}))return;
+  if(repo.trustStatus&&await require('./trust-routes').trustRoutes({req,res,p,m,url,repo,user,admin,body,json,phoneVerifier,wechatAuthenticate,phoneConfigured,smsConfigured:!!smsAuth,production}))return;
   if(await require('./points-routes').pointsRoutes({req,res,p,m,url,repo,user,admin,body,json}))return;
   if(await require('./home-content-routes').homeContentRoutes({req,res,p,m,url,repo,user,admin,body,json}))return;
   if(await require('./industry-services').industryServiceRoutes({req,res,p,m,url,repo,user,admin,body,json}))return;

@@ -168,15 +168,12 @@ function createPgRepository(connectionString, options={}){
   const {hmac}=require('./trust-policy').sealPhone(number,trusted.trustOptions.phoneKey);
   return !!await one('SELECT 1 FROM verified_phones WHERE user_id=$1 AND number_hmac=$2',[uid,hmac]);
  };
- trusted.completeSmsBind=async(c,session,number,previousPhone)=>{
-  await c.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE',[session.uid]);
-  const active=await c.query('SELECT 1 FROM app_sessions WHERE user_id=$1 AND token_sha256=$2 AND expires_at>now() FOR SHARE',[session.uid,session.hash]);
-  if(!active.rowCount)throw new ApiError(401,'SESSION_EXPIRED','登录已过期，请重新登录后验证');
-  await trusted.verifyPhoneInTransaction(c,session.uid,number,'sms_otp','sms-code',{previousPhone});
+ trusted.completeSmsBind=async(c,session,number,previousPhone,expectedPhoneRevision)=>{
+  await trusted.verifyPhoneInTransaction(c,session.uid,number,'sms_otp','sms-code',{previousPhone,expectedPhoneRevision,sessionHash:session.hash});
  };
- trusted.completeSmsSignIn=async(c,openid,number,consent)=>{
+ trusted.completeSmsSignIn=async(c,openid,number,consent,expectedPhoneRevision)=>{
   const userId=await findOrCreateIdentity(c,'wechat_miniapp',openid);
-  await trusted.verifyPhoneInTransaction(c,userId,number,'sms_otp','sms-code',{keepVerified:true});
+  await trusted.verifyPhoneInTransaction(c,userId,number,'sms_otp','sms-code',{keepVerified:true,expectedPhoneRevision});
   const token=randomBytes(32).toString('base64url'),expiresIn=604800;
   await insertSession(c,userId,createHash('sha256').update(token).digest('hex'),new Date(Date.now()+expiresIn*1000),consent,'sms_otp');
   return {token,expiresIn,userId};

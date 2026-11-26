@@ -1,11 +1,30 @@
 'use strict';
 const {ApiError,text,uuid}=require('./rules'),policy=require('./trust-policy');
+const {createHash}=require('node:crypto');
 const fail=(code,message,status=400)=>{throw new ApiError(status,code,message);};
-async function trustRoutes({req,res,p,m,url,repo,user,admin,body,json,phoneVerifier,phoneConfigured,smsConfigured=false}){
- if(p==='/api/v1/me/trust'&&m==='GET'){const uid=await user(req);return json(res,200,{...await repo.trustStatus(uid),phoneProviderAvailable:phoneConfigured,smsAvailable:smsConfigured,identityMode:'unavailable_pending_compliant_provider'}),true;}
+const tokenHash=req=>createHash('sha256').update(req.headers.authorization.slice(7)).digest('hex');
+async function trustRoutes({req,res,p,m,url,repo,user,admin,body,json,phoneVerifier,wechatAuthenticate,phoneConfigured,smsConfigured=false,production=false}){
+ if(p==='/api/v1/me/trust'&&m==='GET'){const uid=await user(req);return json(res,200,{...await repo.trustStatus(uid),phoneProviderAvailable:phoneConfigured,smsAvailable:smsConfigured,phoneReauthRequired:production,identityMode:'unavailable_pending_compliant_provider'}),true;}
  if(p==='/api/v1/me/trust/request'&&m==='POST'){await repo.requestIdentity(await user(req));return json(res,200,{ok:true}),true;}
- if(p==='/api/v1/me/phone'&&m==='DELETE'){await repo.revokePhone(await user(req));return json(res,200,{ok:true}),true;}
- if(p==='/api/v1/me/phone/wechat'&&m==='POST'){const uid=await user(req),v=await body(req);if(!phoneConfigured)fail('PHONE_PROVIDER_NOT_READY','微信手机号验证尚未配置',503);if(!await repo.hasWechatIdentity(uid))fail('WECHAT_IDENTITY_REQUIRED','需要微信登录身份',403);const number=await phoneVerifier(text(v.code,512,4));await repo.verifyPhone(uid,number,'wechat_phone','wechat-phone-api');return json(res,200,{ok:true}),true;}
+ if(p==='/api/v1/me/phone'&&m==='DELETE'){
+  const uid=await user(req);
+  if(production){
+   const {wechatCode}=await body(req);
+   if(typeof wechatCode!=='string'||!wechatCode.trim())fail('PHONE_REAUTH_REQUIRED','请用原微信账号再次确认解除手机号验证');
+   const openid=await wechatAuthenticate(text(wechatCode,512,4));
+   if(!await repo.matchesWechatIdentity(uid,openid))fail('PHONE_ACCOUNT_MISMATCH','请切回绑定手机号的原微信账号',403);
+  }
+  await repo.revokePhone(uid,{sessionHash:tokenHash(req)});
+  return json(res,200,{ok:true}),true;
+ }
+ if(p==='/api/v1/me/phone/wechat'&&m==='POST'){
+  const uid=await user(req),v=await body(req);
+  if(!phoneConfigured)fail('PHONE_PROVIDER_NOT_READY','微信手机号验证尚未配置',503);
+  if(!await repo.hasWechatIdentity(uid))fail('WECHAT_IDENTITY_REQUIRED','需要微信登录身份',403);
+  const number=await phoneVerifier(text(v.code,512,4));
+  await repo.verifyPhone(uid,number,'wechat_phone','wechat-phone-api',{sessionHash:tokenHash(req),disallowReplacement:production});
+  return json(res,200,{ok:true}),true;
+ }
  if(p==='/api/v1/me/trust/appeals'&&m==='POST'){const uid=await user(req),v=await body(req);if(!uuid(v.actionId))fail('INVALID_ACTION','处置编号无效');return json(res,201,{appeal:await repo.appeal(uid,v.actionId,v.reason)}),true;}
  if(/^\/api\/v1\/me\/publications\/[0-9a-f-]{36}\/contact-settings$/i.test(p)&&['GET','PUT'].includes(m)){const uid=await user(req);return json(res,200,m==='GET'?await repo.ownContactSettings(uid,p.split('/')[5]):await repo.saveContactSettings(uid,p.split('/')[5],await body(req))),true;}
  if(/^\/api\/v1\/items\/[0-9a-f-]{36}\/phone$/i.test(p)&&m==='POST'){const uid=await user(req);const phone=await repo.accessPhone(uid,p.split('/')[4]);return json(res,200,{phone}),true;}

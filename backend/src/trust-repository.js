@@ -2,6 +2,8 @@
 const {hasRole}=require('./admin-permissions');
 const {ApiError}=require('./rules'),policy=require('./trust-policy');
 const fail=(status,code,message)=>{throw new ApiError(status,code,message);};
+const conflictingPhone=alias=>`EXISTS(SELECT 1 FROM verified_phones other
+ WHERE other.number_hmac=${alias}.number_hmac AND other.user_id<>${alias}.user_id)`;
 async function guard(c,uid,action,value={},options={}){
  // Status changes still serialize, while notification foreign-key checks can proceed.
  const account=(await c.query('SELECT status,created_at FROM app_users WHERE id=$1 FOR NO KEY UPDATE',[uid])).rows[0];if(!account||account.status!=='active')fail(403,'ACCOUNT_RESTRICTED','账号目前不能执行此操作');
@@ -9,17 +11,18 @@ async function guard(c,uid,action,value={},options={}){
  if(activeRisk&&(action==='publish'?t.restrict_publish:t.restrict_contact))fail(403,'ACTION_RESTRICTED','此操作受到限制，可在个人中心查看原因并申诉');
  const local=(options.enabled!==true)||options.allowLocalTest&&(await c.query("SELECT 1 FROM app_identities WHERE user_id=$1 AND provider='dev_local' AND NOT EXISTS(SELECT 1 FROM app_identities WHERE user_id=$1 AND provider='wechat_miniapp')",[uid])).rows.length>0;
  if(!local){
+  if(options.production&&action==='publish'&&!options.publishApproved)fail(503,'PLATFORM_PUBLISH_NOT_APPROVED','当前平台发布服务资格尚未确认');
+  if(options.production&&action!=='publish'&&!options.contactApproved)fail(503,'PLATFORM_CONTACT_NOT_APPROVED','当前平台联系服务资格尚未确认');
+  const phone=(await c.query(`SELECT ph.verified_until>now() AS active,
+   $2::boolean AND ${conflictingPhone('ph')} AS conflict FROM verified_phones ph WHERE ph.user_id=$1`,[uid,options.production===true])).rows[0];
+  if(phone?.conflict)fail(403,'PHONE_OWNERSHIP_REVIEW_REQUIRED','该手机号的历史归属需人工核验，已暂停使用此号码授权的功能');
+  if(!phone?.active)fail(403,'PHONE_VERIFICATION_REQUIRED',action==='publish'?'发布前请先验证并绑定手机号':'联系或聊天前需要验证手机号');
   if(action==='publish'){
-   if(options.production&&!options.publishApproved)fail(503,'PLATFORM_PUBLISH_NOT_APPROVED','当前平台发布服务资格尚未确认');
-   if(!(await c.query('SELECT 1 FROM verified_phones WHERE user_id=$1 AND verified_until>now()',[uid])).rows.length)fail(403,'PHONE_VERIFICATION_REQUIRED','发布前请先验证并绑定手机号');
    if(value.newSubmission&&!require('../../miniprogram/utils/classification-contract').validateReference(value.attributes?.categoryId,value.attributes?.categoryVersion,value.type))fail(400,'CATEGORY_REQUIRED','请选择已开放的具体发布项目，不能省略分类绕过准入');
    if(value.type==='housing'){
     const qualified=await c.query("SELECT 1 FROM qualification_checks WHERE user_id=$1 AND scope IN ('housing',$2) AND status='verified' AND valid_until>now()",[uid,value.attributes?.categoryId||'']);
     if(!qualified.rows.length)fail(403,'QUALIFICATION_REQUIRED','此房源需要有效的房源证明或发布授权核验');
    }
-  }else{
-   if(options.production&&!options.contactApproved)fail(503,'PLATFORM_CONTACT_NOT_APPROVED','当前平台联系服务资格尚未确认');
-   if(!(await c.query('SELECT 1 FROM verified_phones WHERE user_id=$1 AND verified_until>now()',[uid])).rows.length)fail(403,'PHONE_VERIFICATION_REQUIRED','联系或聊天前需要验证手机号');
   }
  }
  return {risk,newUser:new Date(account.created_at).valueOf()>Date.now()-7*86400e3,localTest:local};
@@ -29,21 +32,43 @@ function attachTrustRepository(repo,pool){require('./trust-pagination').attachTr
  repo.qualificationFor=async(uid,scope)=>(await pool.query('SELECT id,user_id AS "userId",scope,status,revision,valid_until AS "validUntil" FROM qualification_checks WHERE user_id=$1 AND scope=$2',[uid,scope])).rows[0]||null;
  const tx=async fn=>{const c=await pool.connect();try{await c.query('BEGIN');const result=await fn(c);await c.query('COMMIT');return result;}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}};
  repo.hasWechatIdentity=async uid=>!!(await pool.query("SELECT 1 FROM app_identities WHERE user_id=$1 AND provider='wechat_miniapp'",[uid])).rows.length;
+ repo.matchesWechatIdentity=async(uid,openid)=>!!(await pool.query(
+  "SELECT 1 FROM app_identities WHERE user_id=$1 AND provider='wechat_miniapp' AND provider_id=$2",[uid,openid])).rows.length;
  repo.trustOptions={};repo.configureTrust=options=>{repo.trustOptions={...options};};
  repo.assertTrust=(uid,action,value)=>tx(c=>guard(c,uid,action,value,repo.trustOptions));
  repo.trustStatus=async uid=>{
-  const t=(await pool.query('SELECT * FROM account_trust WHERE user_id=$1',[uid])).rows[0]||{},p=(await pool.query('SELECT masked_number,verified_until,revision,method FROM verified_phones WHERE user_id=$1',[uid])).rows[0],active=t.risk_until&&new Date(t.risk_until)>new Date();
-  return {localTestOnly:!!repo.trustOptions.allowLocalTest&&!!(await pool.query("SELECT 1 FROM app_identities WHERE user_id=$1 AND provider='dev_local' AND NOT EXISTS(SELECT 1 FROM app_identities WHERE user_id=$1 AND provider='wechat_miniapp')",[uid])).rows.length,wechatLinked:await repo.hasWechatIdentity(uid),identityProviderAvailable:false,identityStatus:t.identity_status==='verified'&&new Date(t.identity_until)<=new Date()?'expired':t.identity_status||'unverified',identityMethod:t.identity_method||'',identityUntil:t.identity_until||null,revision:t.revision||0,phoneVerified:!!p&&new Date(p.verified_until)>new Date(),maskedPhone:p?.masked_number||'',phoneMethod:p?.method||'',phoneUntil:p?.verified_until||null,qualifications:(await pool.query('SELECT scope,status,valid_until AS "validUntil" FROM qualification_checks WHERE user_id=$1 ORDER BY scope',[uid])).rows,validQualificationCount:(await pool.query("SELECT count(*)::int n FROM qualification_checks WHERE user_id=$1 AND status='verified' AND valid_until>now()",[uid])).rows[0].n,restriction:active?{publish:!!t.restrict_publish,contact:!!t.restrict_contact,until:t.risk_until}:null,actions:(await pool.query('SELECT id,action,reason,created_at AS "createdAt" FROM trust_actions WHERE user_id=$1 ORDER BY created_at DESC LIMIT 30',[uid])).rows,appeals:(await pool.query('SELECT id,action_id AS "actionId",reason,status,response,created_at AS "createdAt" FROM trust_appeals WHERE user_id=$1 ORDER BY created_at DESC LIMIT 30',[uid])).rows};
+  const t=(await pool.query('SELECT * FROM account_trust WHERE user_id=$1',[uid])).rows[0]||{},
+   p=(await pool.query(`SELECT masked_number,verified_until,revision,method,$2::boolean AND ${conflictingPhone('ph')} AS conflict
+      FROM verified_phones ph WHERE user_id=$1`,[uid,repo.trustOptions.production===true])).rows[0],active=t.risk_until&&new Date(t.risk_until)>new Date();
+  return {localTestOnly:!!repo.trustOptions.allowLocalTest&&!!(await pool.query("SELECT 1 FROM app_identities WHERE user_id=$1 AND provider='dev_local' AND NOT EXISTS(SELECT 1 FROM app_identities WHERE user_id=$1 AND provider='wechat_miniapp')",[uid])).rows.length,wechatLinked:await repo.hasWechatIdentity(uid),identityProviderAvailable:false,identityStatus:t.identity_status==='verified'&&new Date(t.identity_until)<=new Date()?'expired':t.identity_status||'unverified',identityMethod:t.identity_method||'',identityUntil:t.identity_until||null,revision:t.revision||0,phoneVerified:!!p&&!p.conflict&&new Date(p.verified_until)>new Date(),phoneBindingConflict:!!p?.conflict,maskedPhone:p?.masked_number||'',phoneMethod:p?.method||'',phoneUntil:p?.verified_until||null,qualifications:(await pool.query('SELECT scope,status,valid_until AS "validUntil" FROM qualification_checks WHERE user_id=$1 ORDER BY scope',[uid])).rows,validQualificationCount:(await pool.query("SELECT count(*)::int n FROM qualification_checks WHERE user_id=$1 AND status='verified' AND valid_until>now()",[uid])).rows[0].n,restriction:active?{publish:!!t.restrict_publish,contact:!!t.restrict_contact,until:t.risk_until}:null,actions:(await pool.query('SELECT id,action,reason,created_at AS "createdAt" FROM trust_actions WHERE user_id=$1 ORDER BY created_at DESC LIMIT 30',[uid])).rows,appeals:(await pool.query('SELECT id,action_id AS "actionId",reason,status,response,created_at AS "createdAt" FROM trust_appeals WHERE user_id=$1 ORDER BY created_at DESC LIMIT 30',[uid])).rows};
  };
  // Identity-provider integration is deliberately unavailable. Manual business review
  // never creates an identity attestation, even for the verification administrator.
  repo.requestIdentity=async()=>fail(503,'IDENTITY_PROVIDER_NOT_CONFIGURED','合规身份核验服务尚未开通，请勿提交姓名或身份证号');
  repo.reviewIdentity=async()=>fail(503,'IDENTITY_PROVIDER_NOT_CONFIGURED','人工业务材料审核不能签发实名身份认证');
- repo.verifyPhoneInTransaction=async(c,uid,number,method,reference,options={})=>{
-  const account=(await c.query('SELECT status FROM app_users WHERE id=$1 FOR UPDATE',[uid])).rows[0];
+ async function lockPhoneAccount(c,uid,sessionHash){
+  const account=(await c.query('SELECT status,phone_binding_revision FROM app_users WHERE id=$1 FOR UPDATE',[uid])).rows[0];
   if(account?.status!=='active')fail(403,'ACCOUNT_INACTIVE','账号已关闭或受限');
+  if(sessionHash&&!(await c.query('SELECT 1 FROM app_sessions WHERE user_id=$1 AND token_sha256=$2 AND expires_at>now() FOR SHARE',[uid,sessionHash])).rowCount){
+   fail(401,'SESSION_EXPIRED','登录已过期，请重新登录后验证');
+  }
+  return account;
+ }
+ async function phoneBindingChanged(c,uid,{sessionHash,revokeOtherSessions}){
+  await c.query('UPDATE app_users SET phone_binding_revision=phone_binding_revision+1 WHERE id=$1',[uid]);
+  if(revokeOtherSessions)await c.query('DELETE FROM app_sessions WHERE user_id=$1 AND ($2::text IS NULL OR token_sha256<>$2)',[uid,sessionHash||null]);
+ }
+ repo.verifyPhoneInTransaction=async(c,uid,number,method,reference,options={})=>{
+  const account=await lockPhoneAccount(c,uid,options.sessionHash);
+  if(options.expectedPhoneRevision!==undefined&&account.phone_binding_revision!==options.expectedPhoneRevision){
+   fail(409,'SMS_CODE_STALE','手机号状态已变化，请重新获取验证码');
+  }
   const previous=(await c.query('SELECT number_hmac,revision,verified_until>now() AS active FROM verified_phones WHERE user_id=$1',[uid])).rows[0];
   const sealed=policy.sealPhone(number,repo.trustOptions.phoneKey);
+  const bindingChanged=previous?.number_hmac!==sealed.hmac;
+  if(previous&&bindingChanged&&options.disallowReplacement){
+   fail(409,'PHONE_CHANGE_REQUIRES_REAUTH','请使用旧号码和新号码的短信验证，或通过原微信账号确认解除后重新绑定');
+  }
   if(method==='sms_otp'){
    const previousHmac=options.previousPhone&&policy.sealPhone(options.previousPhone,repo.trustOptions.phoneKey).hmac;
    if((previousHmac&&previous?.number_hmac!==previousHmac)||(previous&&previous.number_hmac!==sealed.hmac&&!previousHmac)){
@@ -62,11 +87,21 @@ function attachTrustRepository(repo,pool){require('./trust-pagination').attachTr
   await c.query('INSERT INTO phone_binding_history(user_id,number_hmac) VALUES($1,$2) ON CONFLICT(user_id,number_hmac) DO UPDATE SET bound_at=now()',[uid,sealed.hmac]);
   await c.query("INSERT INTO verified_phones(user_id,encrypted_number,number_hmac,masked_number,method,evidence_reference,verified_until) VALUES($1,$2,$3,$4,$5,$6,now()+interval '180 days') ON CONFLICT(user_id) DO UPDATE SET encrypted_number=$2,number_hmac=$3,masked_number=$4,method=$5,evidence_reference=$6,verified_until=now()+interval '180 days',revision=verified_phones.revision+1,updated_at=now()",[uid,sealed.encrypted,sealed.hmac,sealed.masked,method,reference]);
   await c.query('UPDATE publication_contact_settings SET public_phone=false,phone_revision=NULL,consent_at=NULL,updated_at=now() WHERE publication_id IN (SELECT id FROM publications WHERE user_id=$1)',[uid]);
+  if(bindingChanged)await phoneBindingChanged(c,uid,{sessionHash:options.sessionHash,revokeOtherSessions:!!previous});
   const revision=(await c.query('SELECT revision FROM verified_phones WHERE user_id=$1',[uid])).rows[0].revision;await c.query('INSERT INTO phone_authorization_events(user_id,action,phone_revision,privacy_version) VALUES($1,$2,$3,$4)',[uid,previous&&previous.number_hmac!==sealed.hmac?'rebound':'authorized',revision,require('./legal-documents').documents().privacyVersion]);
   await audit(c,uid,'phone_usage_verified','手机号使用权已核验，身份状态未自动变更',method==='wechat_phone'?'wechat_provider':method==='sms_otp'?'sms_provider':'verifier');
  };
- repo.verifyPhone=(uid,number,method,reference)=>tx(c=>repo.verifyPhoneInTransaction(c,uid,number,method,reference));
- repo.revokePhone=uid=>tx(async c=>{await c.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE',[uid]);const previous=(await c.query('DELETE FROM verified_phones WHERE user_id=$1 RETURNING revision',[uid])).rows[0];if(previous){await c.query("INSERT INTO phone_authorization_events(user_id,action,phone_revision,privacy_version) VALUES($1,'withdrawn',$2,$3)",[uid,previous.revision,require('./legal-documents').documents().privacyVersion]);await audit(c,uid,'phone_withdrawn','本人撤回手机号验证并关闭原公开电话','owner');}await c.query('UPDATE publication_contact_settings SET public_phone=false,phone_revision=NULL,consent_at=NULL WHERE publication_id IN (SELECT id FROM publications WHERE user_id=$1)',[uid]);});
+ repo.verifyPhone=(uid,number,method,reference,options)=>tx(c=>repo.verifyPhoneInTransaction(c,uid,number,method,reference,options));
+ repo.revokePhone=(uid,{sessionHash}={})=>tx(async c=>{
+  await lockPhoneAccount(c,uid,sessionHash);
+  const previous=(await c.query('DELETE FROM verified_phones WHERE user_id=$1 RETURNING revision',[uid])).rows[0];
+  if(previous){
+   await phoneBindingChanged(c,uid,{sessionHash,revokeOtherSessions:true});
+   await c.query("INSERT INTO phone_authorization_events(user_id,action,phone_revision,privacy_version) VALUES($1,'withdrawn',$2,$3)",[uid,previous.revision,require('./legal-documents').documents().privacyVersion]);
+   await audit(c,uid,'phone_withdrawn','本人撤回手机号验证并关闭原公开电话','owner');
+  }
+  await c.query('UPDATE publication_contact_settings SET public_phone=false,phone_revision=NULL,consent_at=NULL WHERE publication_id IN (SELECT id FROM publications WHERE user_id=$1)',[uid]);
+ });
  repo.qualify=(uid,v,role)=>tx(async c=>{if(!hasRole(role,'verifier'))fail(403,'VERIFIER_REQUIRED','需要资质核验权限');await c.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE',[uid]);if(v.manuallyVerified!==true)fail(400,'VERIFICATION_CONFIRMATION_REQUIRED','必须完成材料核查');let publicationRevision=null;if(v.scope.startsWith('publication:')){const p=(await c.query('SELECT revision FROM publications WHERE id=$1 AND user_id=$2 FOR SHARE',[v.scope.slice(12),uid])).rows[0];if(!p)fail(400,'QUALIFICATION_SCOPE_MISMATCH','材料核验必须绑定该账号的对应信息');publicationRevision=p.revision;}const old=(await c.query('SELECT revision FROM qualification_checks WHERE user_id=$1 AND scope=$2',[uid,v.scope])).rows[0];if((old?.revision||0)!==v.revision)fail(409,'QUALIFICATION_CHANGED','材料核验状态已变化');await c.query("INSERT INTO qualification_checks(user_id,scope,reference,status,valid_until,publication_revision) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(user_id,scope) DO UPDATE SET reference=$3,status=$4,valid_until=$5,publication_revision=$6,revision=qualification_checks.revision+1",[uid,v.scope,policy.reference(v.reference),v.status,policy.future(v.validUntil),publicationRevision]);await audit(c,uid,'qualification_'+v.status,policy.note(v.reason),role);});
  repo.changeRisk=(uid,v,role)=>tx(async c=>{await c.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE',[uid]);const old=(await c.query('SELECT revision FROM account_trust WHERE user_id=$1',[uid])).rows[0];if((old?.revision||0)!==v.revision)fail(409,'TRUST_CHANGED','状态已更新');const until=v.level==='normal'?null:policy.future(v.until,90);if(v.level==='severe'&&v.confirmed!==true)fail(400,'HUMAN_REVIEW_REQUIRED','严重处置须人工核实');await c.query('INSERT INTO account_trust(user_id,risk_level,risk_until,restrict_publish,restrict_contact) VALUES($1,$2,$3,$4,$5) ON CONFLICT(user_id) DO UPDATE SET risk_level=$2,risk_until=$3,restrict_publish=$4,restrict_contact=$5,revision=account_trust.revision+1,updated_at=now()',[uid,v.level,until,v.level==='severe'&&v.restrictPublish===true,v.level==='severe'&&v.restrictContact===true]);const id=await audit(c,uid,'risk_'+v.level,policy.note(v.reason),role);await c.query('UPDATE account_trust SET last_risk_action=$2 WHERE user_id=$1',[uid,id]);if(v.level==='severe'&&v.removePublished===true)await c.query("UPDATE publications SET status='closed' WHERE user_id=$1 AND status='published'",[uid]);return {id};});
  repo.appeal=(uid,actionId,reason)=>tx(async c=>{if(!(await c.query("SELECT 1 FROM trust_actions WHERE id=$1 AND user_id=$2 AND action IN ('risk_severe','risk_suspicious','identity_revoked','qualification_revoked')",[actionId,uid])).rows.length)fail(404,'ACTION_UNAVAILABLE','处置记录不属于当前账号');return (await c.query("INSERT INTO trust_appeals(user_id,action_id,reason) VALUES($1,$2,$3) ON CONFLICT(user_id,action_id) WHERE status='pending' DO UPDATE SET reason=EXCLUDED.reason RETURNING id,status",[uid,actionId,policy.note(reason)])).rows[0];});
@@ -80,9 +115,10 @@ function attachTrustRepository(repo,pool){require('./trust-pagination').attachTr
  repo.riskEvidence=(id,role)=>tx(async c=>{const r=(await c.query('SELECT target_type,target_id FROM risk_cases WHERE id=$1',[id])).rows[0];if(!r)fail(404,'NOT_FOUND','风险记录不存在');await c.query('INSERT INTO admin_audit_events(action,target_type,target_id,notes) VALUES($1,$2,$3,$4)',['risk_evidence_read','risk',id,role]);if(r.target_type==='message')return (await c.query('SELECT body,status FROM contact_messages WHERE id=$1',[r.target_id])).rows[0]||{};if(r.target_type==='publication')return (await c.query('SELECT title,description AS body,image_ids AS "imageIds" FROM publications WHERE id=$1',[r.target_id])).rows[0]||{};return {};});
  repo.resolveRisk=(id,reason,role,release=false)=>tx(async c=>{const r=await c.query("UPDATE risk_cases SET status='resolved',resolution=$2 WHERE id=$1 AND status='pending' RETURNING user_id,target_type,target_id",[id,policy.note(reason)]);if(!r.rowCount)fail(409,'RISK_CHANGED','风险记录已处理');if(release&&r.rows[0].target_type==='message'){const x=r.rows[0];await guard(c,x.user_id,'contact',{},repo.trustOptions);await c.query("UPDATE contact_messages m SET status='visible' FROM contact_requests c WHERE m.id=$1 AND m.contact_id=c.id AND c.status='accepted' AND c.ended_at IS NULL AND m.status='held' AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.user_id=c.owner_id AND b.blocked_user_id=c.requester_id) OR (b.user_id=c.requester_id AND b.blocked_user_id=c.owner_id))",[x.target_id]);}await audit(c,r.rows[0].user_id,'risk_case_reviewed',policy.note(reason),role);});
  repo.publicTrust=async(item)=>{
-  if(!item)return item;const row=(await pool.query('SELECT p.user_id,p.revision,p.status,p.title,p.description,p.price,p.district,s.public_phone,s.allow_messages,s.phone_revision,ph.encrypted_number,ph.revision AS current_phone_revision,ph.verified_until,t.identity_status,t.identity_until,u.display_name FROM publications p JOIN app_users u ON u.id=p.user_id LEFT JOIN publication_contact_settings s ON s.publication_id=p.id LEFT JOIN verified_phones ph ON ph.user_id=p.user_id LEFT JOIN account_trust t ON t.user_id=p.user_id WHERE p.id=$1',[item.id])).rows[0];if(!row)return item;
-  const phoneAvailable=!!(row.public_phone&&row.phone_revision===row.current_phone_revision&&new Date(row.verified_until)>new Date());
-  return {...item,attributes:item.attributes?Object.fromEntries(Object.entries(item.attributes).map(([k,v])=>[k,typeof v==='string'?policy.redact(v):v])):{},title:policy.redact(item.title),description:policy.redact(item.description),desc:policy.redact(item.desc),detail:policy.redact(item.detail),publisher:{name:policy.redact(row.display_name||'附近的街坊'),identityVerified:false,phoneVerified:!!row.verified_until&&new Date(row.verified_until)>new Date(),qualificationVerified:!!(await pool.query("SELECT 1 FROM qualification_checks WHERE user_id=$1 AND scope=$2 AND status='verified' AND valid_until>now() AND publication_revision=$3",[row.user_id,'publication:'+item.id,row.revision])).rows.length},contact:{allowMessages:row.allow_messages!==false,publicPhone:'',phoneAvailable},contentReview:'approved'};
+  if(!item)return item;const row=(await pool.query(`SELECT p.user_id,p.revision,p.status,p.title,p.description,p.price,p.district,s.public_phone,s.allow_messages,s.phone_revision,ph.revision AS current_phone_revision,ph.verified_until,t.identity_status,t.identity_until,u.display_name, $2::boolean AND ${conflictingPhone('ph')} AS phone_conflict FROM publications p JOIN app_users u ON u.id=p.user_id LEFT JOIN publication_contact_settings s ON s.publication_id=p.id LEFT JOIN verified_phones ph ON ph.user_id=p.user_id LEFT JOIN account_trust t ON t.user_id=p.user_id WHERE p.id=$1`,[item.id,repo.trustOptions.production===true])).rows[0];if(!row)return item;
+  const phoneVerified=!!row.verified_until&&!row.phone_conflict&&new Date(row.verified_until)>new Date();
+  const phoneAvailable=!!(phoneVerified&&row.public_phone&&row.phone_revision===row.current_phone_revision);
+  return {...item,attributes:item.attributes?Object.fromEntries(Object.entries(item.attributes).map(([k,v])=>[k,typeof v==='string'?policy.redact(v):v])):{},title:policy.redact(item.title),description:policy.redact(item.description),desc:policy.redact(item.desc),detail:policy.redact(item.detail),publisher:{name:policy.redact(row.display_name||'附近的街坊'),identityVerified:false,phoneVerified,qualificationVerified:!!(await pool.query("SELECT 1 FROM qualification_checks WHERE user_id=$1 AND scope=$2 AND status='verified' AND valid_until>now() AND publication_revision=$3",[row.user_id,'publication:'+item.id,row.revision])).rows.length},contact:{allowMessages:row.allow_messages!==false,publicPhone:'',phoneAvailable},contentReview:'approved'};
  };
  repo.accessPhone=(uid,id)=>tx(async c=>{
   await guard(c,uid,'contact',{},repo.trustOptions);
@@ -93,7 +129,8 @@ function attachTrustRepository(repo,pool){require('./trust-pagination').attachTr
    JOIN publication_contact_settings s ON s.publication_id=p.id AND s.public_phone
    JOIN verified_phones ph ON ph.user_id=p.user_id AND ph.revision=s.phone_revision AND ph.verified_until>now()
    WHERE p.id=$1 AND p.status='published' AND (p.expires_at IS NULL OR p.expires_at>now()) AND NOT p.is_test
-   FOR SHARE OF p,s,ph`,[id])).rows[0];
+   AND (NOT $2::boolean OR NOT ${conflictingPhone('ph')})
+   FOR SHARE OF p,s,ph`,[id,repo.trustOptions.production===true])).rows[0];
   if(!row)fail(404,'PHONE_NOT_PUBLIC','号码不可用或信息已失效');
   if((await c.query('SELECT 1 FROM user_blocks WHERE (user_id=$1 AND blocked_user_id=$2) OR (user_id=$2 AND blocked_user_id=$1)',[uid,row.user_id])).rows.length)fail(403,'CONTACT_BLOCKED','当前不能联系此发布者');
   const n=(await c.query("SELECT count(*)::int n FROM phone_access_events WHERE viewer_id=$1 AND created_at>now()-interval '1 hour'",[uid])).rows[0].n;
