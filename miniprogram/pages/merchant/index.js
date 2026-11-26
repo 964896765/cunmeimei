@@ -57,7 +57,7 @@ Page({
    },fail:()=>{if(live(this,uid)){this.setData({uploading:false});wx.showToast({title:'图片读取失败',icon:'none'});}}});
   }});
  },
- goPanel(e){const mid=e.currentTarget.dataset.id,kind=e.currentTarget.dataset.kind;wx.navigateTo({url:'/pages/merchant-'+kind+'/index?merchantId='+encodeURIComponent(mid)});},
+ goPanel(e){const mid=e.currentTarget.dataset.id,kind=e.currentTarget.dataset.kind;if(!['services','bookings'].includes(kind))return;wx.navigateTo({url:'/pages/merchant-'+kind+'/index?merchantId='+encodeURIComponent(mid)});},
  demo(){if(api.online())return;this.setData({mode:'demo'});},back(){this.setData({mode:this.data.request?'status':'apply'});},
  saveNotice(){if(api.online())return;db.saveMerchantNotice(this.data.notice);wx.showToast({title:'已本地保存',icon:'success'});}
 });

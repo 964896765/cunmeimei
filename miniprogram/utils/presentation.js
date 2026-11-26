@@ -5,6 +5,6 @@ function media(url,thumb=false){return url?(url.startsWith('/')?runtime.apiBaseU
 function item(x){const a=x.attributes||{},category=x.kind==='service'?'生活服务':labels[x.type]||x.category||'同城信息';
  const facts=display.describe(x.type,a,x.price,x.district);
  const date=x.createdAt?new Date(x.createdAt):null;const dateText=date&&!isNaN(date)?(date.getMonth()+1)+'月'+date.getDate()+'日':'';
- return {...x,...facts,category,dateText,images:(x.images||[]).map(u=>media(u)),cover:media(x.images?.[0],true),icon:'/assets/icons/type-'+(['used','housing','community','service','merchant','job'].includes(x.type)?x.type:'service')+'.png',meta:[a.condition,a.area?a.area+'㎡':'',a.layout,a.topic].filter(Boolean).join(' · ')};
+ return {...x,...facts,category,dateText,images:(x.images||[]).map(u=>media(u)),cover:media(x.images?.[0],true),icon:'/assets/icons/type-'+(['used','housing','community','service','merchant','job'].includes(x.type)?x.type:'service')+'.png',meta:[a.goodsIntent,a.condition,a.area?a.area+'㎡':'',a.layout,a.topic].filter(Boolean).join(' · ')};
 }
 module.exports={item,media,labels};

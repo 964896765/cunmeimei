@@ -1,0 +1,24 @@
+[Unit]
+Description=Cunmeimei application API
+After=network.target
+
+[Service]
+Type=simple
+User=cunmeimei
+Group=cunmeimei
+WorkingDirectory=/srv/cunmeimei/current/backend
+EnvironmentFile=/etc/cunmeimei/api.env
+ExecStartPre=/usr/bin/node src/preflight.js
+ExecStart=/usr/bin/node src/server.js --production
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/cunmeimei
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

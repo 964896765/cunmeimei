@@ -37,10 +37,11 @@ function createPgRepository(connectionString, options={}){
  const one=async(sql,args=[])=> (await pool.query(sql,args)).rows[0]||null;
  const many=async(sql,args=[])=> (await pool.query(sql,args)).rows;
  function pub(x){return x&&{...(x._cursorTime?{_cursorTime:x._cursorTime}:{}),id:x.id,userId:x.user_id,type:x.type,title:x.title,detail:x.description,description:x.description,price:x.price,district:x.district,status:x.status,moderationReason:x.moderation_reason,createdAt:x.created_at,updatedAt:x.updated_at,revision:x.revision,attributes:x.attributes||{},imageIds:x.image_ids||[],expiresAt:x.expires_at};}
- function application(x){return x&&{id:x.id,userId:x.user_id,name:x.name,category:x.category,district:x.district,status:x.status,registrationCode:x.registration_code,licenseHolder:x.license_holder,evidenceReference:x.evidence_reference,reviewerNote:x.reviewer_note,createdAt:x.created_at,licenseFileId:x.license_file_id};}
+ function application(x){return x&&{id:x.id,userId:x.user_id,name:x.name,category:x.category,district:x.district,status:x.status,registrationCode:x.registration_code,licenseHolder:x.license_holder,evidenceReference:x.evidence_reference,offlineEvidenceId:x.current_offline_evidence_id,reviewerNote:x.reviewer_note,createdAt:x.created_at,licenseFileId:x.license_file_id};}
  function book(x){return x&&{...(x._cursorTime?{_cursorTime:x._cursorTime}:{}),id:x.id,userId:x.user_id,serviceId:x.service_id,serviceTitle:x.service_title,requestedAt:x.requested_at,status:x.status,cancellationReason:x.system_cancellation_reason||'',remark:x.remark,holdExpiresAt:x.hold_expires_at,createdAt:x.created_at};}
  const repository = {
- async recordAdminAccess(event){await pool.query("INSERT INTO admin_audit_events(action,target_type,target_id,notes) VALUES('admin_access','admin_session',$1,$2)",[event.sessionId,JSON.stringify(event)]);},
+ adminDirectory:require('./admin-accounts').adminDirectory(pool),
+ async recordAdminAccess(event){await pool.query("INSERT INTO admin_audit_events(action,target_type,target_id,notes,admin_account_id) VALUES('admin_access','admin_session',$1,$2,$3)",[event.sessionId,JSON.stringify(event),event.accountId||null]);},
  ...require('./search-popularity').pgSearchPopularity(pool),
  ...pgOperations(pool),
  // Bootstrap once only on an empty region table; later edits persist independently of env changes.

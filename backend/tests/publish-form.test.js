@@ -2,6 +2,20 @@
 const test=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
 const schemas=require('../../miniprogram/utils/publication-schemas'),{publicationExtras}=require('../src/product-repository'),{validateDraft}=require('../src/account-drafts');
 const attrs={categoryId:'C04G01S01',categoryVersion:'2.0-audit',templateCode:'GOODS',templateVersion:'2',cityCode:'310100',districtCode:'310101',priceMode:'amount',condition:'正常使用',brand:'Apple',model:'iPhone 15 Pro'};
+
+test('goods intents change required photos, condition and exchange fields without altering old templates',()=>{
+ const sale=sample();
+ sale.attributes={...sale.attributes,templateVersion:'4',goodsIntent:'出售'};
+ assert.doesNotThrow(()=>publicationExtras(sale));
+ assert.throws(()=>publicationExtras({...sale,imageIds:[]}),{code:'INVALID_FORM'});
+ const purchase={...sale,imageIds:[],attributes:{...sale.attributes,goodsIntent:'求购',condition:''}};
+ assert.equal(publicationExtras(purchase).attributes.goodsIntent,'求购');
+ assert.throws(()=>publicationExtras({...purchase,attributes:{...purchase.attributes,templateVersion:'3'}}),{code:'INVALID_TEMPLATE_VERSION'});
+ const exchange={...sale,price:'',attributes:{...sale.attributes,goodsIntent:'交换',exchangeFor:'同等成色的平板电脑'}};
+ assert.doesNotThrow(()=>publicationExtras(exchange));
+ assert.throws(()=>publicationExtras({...exchange,attributes:{...exchange.attributes,exchangeFor:''}}),{code:'INVALID_FORM'});
+ assert.doesNotThrow(()=>publicationExtras(sample()));
+});
 const sample=()=>({type:'used',title:'二手手机完整测试',detail:'真实描述使用情况与配件和瑕疵，请核实。',price:'80.50',attributes:{...attrs},imageIds:['00000000-0000-4000-8000-000000000001']});
 test('version 2 requires appropriate phone fields, amount, photos and a city/district pair on the server',()=>{
  assert.deepEqual(publicationExtras(sample()).attributes,attrs);
@@ -67,7 +81,7 @@ test('new phone version shows only condition, optional legacy attributes still v
 test('late photo reads never restore removed images or save the buffer',async()=>{const c=client();let finish;c.api.privateImage=()=>new Promise(r=>finish=r);const reading=c.page.retryPhotos();c.page.setData({photos:[{id:'new-photo',path:'new-path'}]});finish('old-photo-path');await reading;assert.deepEqual(c.page.data.photos,[{id:'new-photo',path:'new-path'}]);assert.equal(Object.keys(c.store).length,0);});
 test('offline local drafts can still open; starting a new item ignores existing drafts without a restore prompt',async()=>{
  const c=client();await c.page.saveDraft();c.page._options={restore:'local'};c.api.request=async()=>{throw Error('offline');};await c.page.initialize();assert.equal(c.page.data.loadFailed,false);assert.equal(c.page.data.showForm,true);
- const fresh=client();fresh.store['city_life_draft_owner-a']={...sample(),kind:'used',title:'不应被自动恢复',clientKey:'old_legacy_draft_1234',photos:[]};fresh.page._options={categoryId:'C04G01S01'};fresh.page.setData({title:'',detail:'',price:'',photos:[]});await fresh.page.initialize();assert.equal(fresh.page.data.title,'');assert.equal(fresh.page.data.fromDraft,false);assert.equal(fresh.page.data.attributes.templateVersion,'3');assert.equal(fresh.drafts.list('owner-a').length,1);
+ const fresh=client();fresh.store['city_life_draft_owner-a']={...sample(),kind:'used',title:'不应被自动恢复',clientKey:'old_legacy_draft_1234',photos:[]};fresh.page._options={categoryId:'C04G01S01'};fresh.page.setData({title:'',detail:'',price:'',photos:[]});await fresh.page.initialize();assert.equal(fresh.page.data.title,'');assert.equal(fresh.page.data.fromDraft,false);assert.equal(fresh.page.data.attributes.templateVersion,'4');assert.equal(fresh.page.data.attributes.goodsIntent,'出售');assert.equal(fresh.drafts.list('owner-a').length,1);
 });
 
 test('saving a new form returns to categories; saving an opened draft returns to the draft box',async()=>{const fresh=client();await fresh.page.saveAndExit();assert.ok(fresh.calls.includes('back'));const editing=client();await editing.page.saveDraft();await editing.page.applyDraft(editing.drafts.list('owner-a')[0],{source:'local',clientKey:editing.page.data.clientKey,revision:1});editing.page.setField({currentTarget:{dataset:{field:'title'}},detail:{value:'主动保存后的草稿修改'}});await editing.page.saveAndExit();assert.ok(editing.calls.includes('/pages/drafts/index'));assert.equal(editing.drafts.list('owner-a')[0].title,'主动保存后的草稿修改');});

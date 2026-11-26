@@ -43,5 +43,7 @@ jobs:
       - run: npm test --prefix backend
       - run: npm run verify:pg --prefix backend
       - run: npm test --prefix apps/website
+      - run: npm run build --prefix apps/admin
+      - run: node scripts/export_category_contracts.js
       - run: python3 scripts/check_wxml.py
       - run: npm audit --prefix backend --audit-level=high

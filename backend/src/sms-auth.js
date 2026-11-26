@@ -11,7 +11,7 @@ const number = value => {
   return value;
 };
 
-function createSmsAuth({ repo, send, pepper, phoneKey, legalDocs, wechatAuthenticate, enabled }) {
+function createSmsAuth({ repo, send, pepper, phoneKey, legalDocs, wechatAuthenticate, enabled, budget }) {
   const secret = Buffer.from(pepper || '', 'base64');
   if (!enabled || typeof send !== 'function' || secret.length !== 32 || !repo.reserveSms || !repo.completeSmsSignIn
       || Buffer.from(phoneKey || '', 'base64').length !== 32 || !legalDocs.configured) return null;
@@ -54,7 +54,7 @@ function createSmsAuth({ repo, send, pepper, phoneKey, legalDocs, wechatAuthenti
     }
     const id = randomUUID();
     const code = String(randomInt(1000000)).padStart(6, '0');
-    await repo.reserveSms({ ...context, id, codeDigest: digest('code', id, code) });
+    await repo.reserveSms({ ...context, id, codeDigest: digest('code', id, code) },budget);
     let state;
     try { state = await send({ phone: input.phone, code, id }); }
     catch { state = 'unknown'; }

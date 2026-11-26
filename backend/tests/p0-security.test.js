@@ -271,14 +271,14 @@ test('P0 production gate rejects missing modes, development launch, invalid flag
     ALLOW_DEV_LOGIN: 'false',
     WECHAT_APPID: 'wx1234567890abcdef',
     WECHAT_SECRET: 'isolated-wechat-secret',
-    ADMIN_PASSWORD: passwords.operator,
-    SUPER_ADMIN_PASSWORD: passwords.superadmin,
-    VERIFICATION_ADMIN_PASSWORD: passwords.verifier,
+    ADMIN_ORIGIN: 'https://admin.example.org',
     PHONE_ENCRYPTION_KEY: crypto.randomBytes(32).toString('base64'),
     SERVICE_AREAS: '中心街道',
     PRIVATE_UPLOAD_DIR: path.resolve('C:/citylife-private'),
     PLATFORM_OPERATOR_NAME: '隔离测试运营主体',
-    PRIVACY_CONTACT_EMAIL: 'privacy@example.test'
+    PRIVACY_CONTACT_EMAIL: 'privacy@example.test',
+    PLATFORM_CONTACT_ADDRESS: '隔离测试地址样例',
+    PLATFORM_CONTACT_PHONE: '000-00000000'
   };
   assert.equal(validateDeployment(safe, undefined, { requireProduction: true }).ok, true);
   for (const NODE_ENV of [undefined, '', 'prod', 'Production', 'development', 'test'])
@@ -291,8 +291,10 @@ test('P0 production gate rejects missing modes, development launch, invalid flag
     { DATA_DRIVER: 'memory' },
     { PHONE_ENCRYPTION_KEY: '' },
     { SUPER_ADMIN_PASSWORD: passwords.operator },
-    { SUPER_ADMIN_PASSWORD: '' },
-    { VERIFICATION_ADMIN_PASSWORD: '' },
+    { VERIFICATION_ADMIN_PASSWORD: passwords.verifier },
+    { PLATFORM_CONTACT_ADDRESS: '【填写运营主体有效联系地址】' },
+    { PLATFORM_CONTACT_PHONE: '' },
+    { ADMIN_ORIGIN: 'http://admin.example.org' },
     { OPERATOR_ADMIN_PERMISSIONS: 'all' }
   ])
     assert.equal(validateDeployment({ ...safe, ...patch }).ok, false);

@@ -51,8 +51,13 @@ Page({returnToMe(){require('../../utils/navigation').personalCenter();},
    catch(e){if(active())api.showError(e);}finally{if(active())this.setData({busy:false});}
   }});
  },removePhoto(e){if(this.data.busy||!this.data.editForm)return;require('../../utils/publication-consent').reset(this);this.setData({'editForm.photos':this.data.editForm.photos.filter((_,i)=>i!==+e.currentTarget.dataset.index)});},
- editTemplateField(e){if(this.data.busy||!require('../../utils/publication-schemas').keys(this.data.editForm.type).includes(e.detail.field))return;this.setData({['editForm.attributes.'+e.detail.field]:e.detail.value});},
- changeEdit(e){require('../../utils/publication-consent').reset(this);if(this.data.busy)return;const key=e.currentTarget.dataset.field;if(!['title','detail','price'].includes(key))return;this.setData({['editForm.'+key]:e.detail.value});if(key==='price'&&this.data.editForm.attributes.templateVersion==='2')this.setData({'editForm.attributes.priceMode':e.detail.value==='面议'?'negotiable':'amount'});},
+ editTemplateField(e){
+  if(this.data.busy||!require('../../utils/publication-schemas').keys(this.data.editForm.type).includes(e.detail.field))return;
+  require('../../utils/publication-consent').reset(this);
+  this.setData({['editForm.attributes.'+e.detail.field]:e.detail.value,
+   ...(e.detail.field==='goodsIntent'&&e.detail.value!=='交换'?{'editForm.attributes.exchangeFor':''}:{})});
+ },
+ changeEdit(e){require('../../utils/publication-consent').reset(this);if(this.data.busy)return;const key=e.currentTarget.dataset.field;if(!['title','detail','price'].includes(key))return;this.setData({['editForm.'+key]:e.detail.value});if(key==='price'&&['2','3','4'].includes(this.data.editForm.attributes.templateVersion))this.setData({'editForm.attributes.priceMode':e.detail.value.trim()==='面议'?'negotiable':'amount'});},
  changeEditDistrict(e){require('../../utils/publication-consent').reset(this);this.setData({'editForm.district':this.data.editDistricts[Number(e.detail.value)]});},
  cancelEdit(){if(!this.data.busy){this._editorVersion=(this._editorVersion||0)+1;this.setData({editing:false,editForm:null});}},
  publicationConsentChanged(e){require('../../utils/publication-consent').changed(this,e);},

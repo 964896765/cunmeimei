@@ -16,7 +16,7 @@ function client(name, request, session = true) {
  const sandbox = {
   Page(value) { definition = value; }, getApp: () => app,
   setTimeout(fn) { timers.set(++timerId, fn); return timerId; }, clearTimeout(id) { timers.delete(id); },
-  wx: {navigateTo:options=>routes.push(options.url),getLocation:options=>{locationRequest=options;},getStorageSync: key => storage.get(key) || '',setStorageSync:(key,value)=>storage.set(key,value),removeStorageSync:key=>storage.delete(key), setNavigationBarTitle() {}, showToast() {}, stopPullDownRefresh() {}},
+  wx: {redirectTo:options=>routes.push(options.url),navigateTo:options=>routes.push(options.url),getLocation:options=>{locationRequest=options;},getStorageSync: key => storage.get(key) || '',setStorageSync:(key,value)=>storage.set(key,value),removeStorageSync:key=>storage.delete(key), setNavigationBarTitle() {}, showToast() {}, stopPullDownRefresh() {}},
   require(name) {
    if (name.endsWith('/discovery-channels')) return require('../../miniprogram/utils/discovery-channels');
    if (name.endsWith('/discovery-refinements')) return require('../../miniprogram/utils/discovery-refinements');
@@ -155,19 +155,14 @@ test('a missing native map callback ends loading and exposes the list fallback',
  assert.match(page.data.error, /地图范围读取/);
 });
 
-test('merchant team account switch clears a previous write lock and ignores stale member responses', async () => {
- const pending=[];
- const {page,storage}=client('merchant-team',()=>new Promise(resolve=>pending.push(resolve)));
- storage.set('city_life_user_id','owner-a');page.onLoad({merchantId:'merchant'});page.onShow();
- page.setData({busy:true,targetUser:'previous-user',error:'previous error',canManage:true});
- storage.set('city_life_user_id','owner-b');page.onShow();
- assert.equal(page.data.busy,false);assert.equal(page.data.targetUser,'');assert.equal(page.data.error,'');assert.equal(page.data.canManage,false);
- pending[0]({items:[{userId:'owner-a',role:'owner',status:'active'}]});
- await new Promise(resolve=>setImmediate(resolve));
- assert.equal(page.data.items.length,0);
- pending[1]({items:[{userId:'owner-b',role:'owner',status:'active'}]});
- await new Promise(resolve=>setImmediate(resolve));
- assert.equal(page.data.canManage,true);assert.equal(page.data.loading,false);
+test('the retired merchant team page neither exposes member controls nor requests private data', () => {
+ const {page,routes}=client('merchant-team',()=>assert.fail('team requests are retired'));
+ page.onShow();
+ page.openMerchant();
+ assert.deepEqual(routes,['/pages/merchant/index']);
+ const markup=fs.readFileSync(path.resolve(__dirname,'../../miniprogram/pages/merchant-team/index.wxml'),'utf8');
+ assert.match(markup,/团队授权已停用/);
+ assert.doesNotMatch(markup,/<input|bindtap="(?:add|remove)"/);
 });
 
 test('map drawer accepts vertical drags, bounds its three states and ignores short movements',()=>{

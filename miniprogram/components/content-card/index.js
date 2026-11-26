@@ -12,7 +12,7 @@ Component({
   const benefits=item?.type==='job'&&typeof fields.benefits==='string'
    ? fields.benefits.split(/[、，,；;]+/).map(value=>value.trim()).filter(value=>value&&value.length<=12)
    : [];
-  const listingTags=[...new Set([...benefits,fields.employment,attributes.intent,attributes.layout,attributes.condition,attributes.brand].filter(Boolean))].slice(0,3);
+  const listingTags=[...new Set([attributes.goodsIntent,...benefits,fields.employment,attributes.intent,attributes.layout,attributes.condition,attributes.brand].filter(Boolean))].slice(0,3);
   const min=Number(fields.salaryMin),max=Number(fields.salaryMax);
   const salary=item?.type==='job'&&min>0&&max>=min ? '¥'+(min===max?min:min+'–'+max)+'/月' : '';
   const published=Date.parse(item?.createdAt);

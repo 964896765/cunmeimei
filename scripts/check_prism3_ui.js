@@ -697,8 +697,8 @@ async function main() {
       await mini.callWxMethod('setStorageSync', 'city_life_user_id', reader.userId);
       await mini.callWxMethod('setStorageSync', 'city_life_v2_auth_token', reader.token);
       page = await routeTo('/pages/merchant-team/index?merchantId=' + merchant.id);
-      assert.ok((await page.data()).error);
-      assert.equal((await page.data()).canManage, false);
+      assert.equal(await page.$('.staff-item'), null);
+      assert.ok(await page.$('[bindtap="openMerchant"]'));
       await capture('merchant-team', page.path, 'permission');
       await mini.callWxMethod('removeStorageSync', 'city_life_v2_auth_token');
       await mini.callWxMethod('removeStorageSync', 'city_life_user_id');

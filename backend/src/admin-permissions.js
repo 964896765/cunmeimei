@@ -28,6 +28,10 @@ function taskPermission(kind) {
 }
 // Every admin route must have an explicit method and path entry. New routes fail closed.
 const routes = [
+  ['GET', /^\/admin\/api\/accounts$/, 'administrator-management'],
+  ['GET', /^\/admin\/api\/trust\/classification\/C\d{2}G\d{2}S\d{2}$/, 'session'],
+  ['POST', /^\/admin\/api\/accounts$/, 'administrator-management'],
+  ['PUT', /^\/admin\/api\/accounts\/[0-9a-f-]{36}$/i, 'administrator-management'],
   ['GET', /^\/admin\/api\/trust\/users\/[0-9a-f-]{36}\/qualification$/i, 'qualification'],
   ['GET', /^\/admin\/api\/memorial\/queue$/, 'qualification-or-operations'],
   ['GET', /^\/admin\/api\/memorial\/(?:authorizations|proofs)\/[0-9a-f-]{36}$/i, 'qualification'],
@@ -47,6 +51,7 @@ const routes = [
   ['GET', /^\/admin\/api\/(?:reports|trust\/risks)\/[0-9a-f-]{36}\/evidence$/i, 'evidence'],
   ['GET', /^\/admin\/api\/licenses\/[0-9a-f-]{36}$/i, 'qualification'],
   ['POST', /^\/admin\/api\/approve-merchant$/, 'qualification'],
+  ['POST', /^\/admin\/api\/merchant-applications\/[0-9a-f-]{36}\/offline-evidence$/i, 'qualification'],
   [
     'POST',
     /^\/admin\/api\/trust\/users\/[0-9a-f-]{36}\/(?:identity|phone|qualification)$/i,
@@ -102,6 +107,12 @@ function authorizeRoute(session, method, pathname) {
   const rule = routes.find(([verb, pattern]) => verb === method && pattern.test(pathname));
   if (!rule) throw new ApiError(403, 'ADMIN_ROUTE_DENIED', '后台接口尚未授权');
   let permission = rule[2];
+  if (permission === 'administrator-management') {
+    if (session.role !== 'superadmin' || !session.accountId) {
+      throw new ApiError(403, 'ADMIN_FORBIDDEN', '需要有效的个人超级管理员账号');
+    }
+    return permission;
+  }
   if (permission === 'task') permission = taskPermission(pathname.split('/')[4]);
   if (permission === 'qualification-or-operations') {
     if (!session.permissions.some((x) => ['qualification', 'operations'].includes(x)))

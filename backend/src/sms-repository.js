@@ -2,10 +2,24 @@
 const { timingSafeEqual } = require('node:crypto');
 const { transaction } = require('./points-repository');
 const { ApiError } = require('./rules');
+const {defaults} = require('./sms-limits');
 
 function attachSmsRepository(repo, pool) {
   const tx = fn => transaction(pool, fn);
-  repo.reserveSms = challenge => tx(async client => {
+  repo.reserveSms = (challenge, budget=defaults) => tx(async client => {
+    // Count committed reservations across all API instances, even if provider delivery is unknown.
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended('sms:global:'||current_schema(),0))");
+    const capacity = await client.query(
+      `SELECT
+        EXISTS(SELECT 1 FROM sms_challenges WHERE created_at>now()-interval '1 hour' LIMIT 1 OFFSET $1) AS hourly,
+        EXISTS(SELECT 1 FROM sms_challenges WHERE created_at>now()-interval '24 hours' LIMIT 1 OFFSET $2) AS daily,
+        EXISTS(SELECT 1 FROM sms_challenges WHERE state='sending' AND created_at>now()-interval '30 seconds'
+          LIMIT 1 OFFSET $3) AS busy`, [budget.hourly-1,budget.daily-1,budget.parallel-1],
+    );
+    if (capacity.rows[0].hourly || capacity.rows[0].daily) {
+      throw new ApiError(429,'SMS_GLOBAL_BUDGET','短信服务暂达发送上限，请稍后重试或使用微信登录');
+    }
+    if (capacity.rows[0].busy) throw new ApiError(429,'SMS_SEND_BUSY','短信服务繁忙，请稍后重试');
     const limits = [
       ['phone_digest', challenge.phone, 60, 1],
       ['phone_digest', challenge.phone, 86400, 5],

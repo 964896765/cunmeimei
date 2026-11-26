@@ -28,8 +28,8 @@
  <view wx:elif="{{mode==='operate'}}">
   <view class="section-head section"><text class="section-title">我的门店</text><text class="more">{{merchants.length}} 家</text></view>
   <view class="card" wx:for="{{merchants}}" wx:key="id">
-   <view class="section-title">{{item.name}}</view><view class="list-desc">{{item.category}} · {{item.district}} · {{item.role==='owner'?'店主':item.role==='manager'?'经理':'员工'}}</view><view class="list-desc">服务 {{item.servicesCount||0}} · 待确认 {{item.pendingBookings||0}} · 已完成 {{item.completedBookings||0}}</view>
-   <view class="merchant-actions"><button wx:if="{{item.role==='owner'||item.role==='manager'}}" class="btn light" data-kind="services" data-id="{{item.id}}" bindtap="goPanel">服务管理</button><button class="btn light" data-kind="bookings" data-id="{{item.id}}" bindtap="goPanel">预约处理</button><button wx:if="{{item.role==='owner'}}" class="btn light" data-kind="team" data-id="{{item.id}}" bindtap="goPanel">员工权限</button></view>
+   <view class="section-title">{{item.name}}</view><view class="list-desc">{{item.category}} · {{item.district}} · 负责人</view><view class="list-desc">服务 {{item.servicesCount||0}} · 待确认 {{item.pendingBookings||0}} · 已完成 {{item.completedBookings||0}}</view>
+   <view class="merchant-actions"><button class="btn light" data-kind="services" data-id="{{item.id}}" bindtap="goPanel">服务管理</button><button class="btn light" data-kind="bookings" data-id="{{item.id}}" bindtap="goPanel">预约处理</button></view>
   </view>
   <view class="notice">服务先提交后台审核，通过后才对外展示。预约只是业务意向，不涉及收款或资金结算。</view>
  </view>

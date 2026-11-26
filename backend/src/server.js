@@ -11,16 +11,24 @@ const adminPolicy=require('./admin-permissions');
 const {hasRole}=adminPolicy;
 const sha256=s=>crypto.createHash('sha256').update(s).digest('hex');
 const enc=body=>JSON.stringify(body);
-function createApp({repo,areas,allowDevLogin=false,adminPassword='',superAdminPassword='',operatorPermissions=[],verifierPermissions=[],wechatAppId='',wechatSecret='',production=false,fetchWechat=global.fetch,privateUploadDir=path.join(__dirname,'../../private-data'),trustedProxyIps=[],tencentMapKey='',fetchGeography=global.fetch,verificationAdminPassword='',phoneEncryptionKey='',platformPublishApproved=false,platformContactApproved=false,legalConfig={},memorialPublicEnabled=false,smsOptions={}}){
+function createApp({repo,areas,allowDevLogin=false,adminPassword='',superAdminPassword='',operatorPermissions=[],verifierPermissions=[],wechatAppId='',wechatSecret='',production=false,fetchWechat=global.fetch,privateUploadDir=path.join(__dirname,'../../private-data'),trustedProxyIps=[],tencentMapKey='',fetchGeography=global.fetch,verificationAdminPassword='',phoneEncryptionKey='',platformPublishApproved=false,platformContactApproved=false,legalConfig={},memorialPublicEnabled=false,smsOptions={},adminOrigin='',personalAdminAccounts=production}){
  if(!repo)throw Error('repository required');if(!Array.isArray(areas)||!areas.length||!areas.every(validRegionName))throw Error('SERVICE_AREAS must contain valid 2–40 character region names');
  const legalDocs=require('./legal-documents').documents(legalConfig),wechatAuthenticate=require('./wechat-login').provider(wechatAppId,wechatSecret,fetchWechat);
  const phoneVerifier=require('./wechat-phone').createPhoneVerifier(wechatAppId,wechatSecret,fetchWechat);
  const phoneConfigured=!!wechatAppId&&!!wechatSecret&&Buffer.from(phoneEncryptionKey,'base64').length===32;
  const smsAuth=require('./sms-auth').createSmsAuth({repo,enabled:phoneConfigured,phoneKey:phoneEncryptionKey,legalDocs,wechatAuthenticate,...smsOptions});
- repo.configureTrust?.({enabled:true,allowLocalTest:!production&&allowDevLogin,production,publishApproved:platformPublishApproved,contactApproved:platformContactApproved,phoneKey:phoneEncryptionKey,uniquePhones:!!smsAuth});
+ repo.configureTrust?.({enabled:true,allowLocalTest:!production&&allowDevLogin,production,publishApproved:platformPublishApproved,contactApproved:platformContactApproved,phoneKey:phoneEncryptionKey,uniquePhones:production||!!smsAuth});
  const roleGrants={operator:operatorPermissions,verifier:verifierPermissions,superadmin:[]};
  for(const role of Object.keys(roleGrants))adminPolicy.permissionsFor(role,roleGrants[role]);
  const adminSessions=new Map();const adminLoginLimiter=createAdminLoginLimiter();const uploadLimits=new Map();
+ const adminHost=adminOrigin?new URL(adminOrigin).host:'';
+ let adminPasswordChecks=0;
+ async function checkAdminPassword(username,password){
+  if(adminPasswordChecks>=4)fail(429,'TOO_MANY_ATTEMPTS','登录验证繁忙，请稍后重试');
+  adminPasswordChecks++;
+  try{return await repo.adminDirectory.authenticate(username,password);}
+  finally{adminPasswordChecks--;}
+ }
  const clientAddress=makeClientAddress(trustedProxyIps);
  const testData=req=>!production&&req.headers['x-development-test-data']==='true';
  const searchCounts=new Map(),searchPolicy=require('./search-popularity');
@@ -62,17 +70,28 @@ function createApp({repo,areas,allowDevLogin=false,adminPassword='',superAdminPa
  function adminScript(res){res.writeHead(200,{'Content-Type':'application/javascript; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(fs.readFileSync(path.join(__dirname,'../admin/app.js')));}
  async function handler(req,res){try{
   const url=new URL(req.url||'/',`http://${req.headers.host||'localhost'}`),p=url.pathname,m=req.method;
+  if((p==='/admin'||p.startsWith('/admin/'))&&adminHost){
+   if(req.headers.host?.toLowerCase()!==adminHost||req.headers.origin&&req.headers.origin!==adminOrigin)fail(404,'NOT_FOUND','接口不存在');
+  }
+  if(m==='GET'&&p==='/admin/api/login-mode')return json(res,200,{personalAccounts:personalAdminAccounts});
   if(p.startsWith('/admin/api/')&&!(m==='POST'&&p==='/admin/api/login')){
    let principal;
-   try{principal=admin(req);}catch(error){
+   try{
+    principal=admin(req);
+    if(principal.accountId){
+     const account=await repo.adminDirectory.find(principal.accountId);
+     if(!account?.active||account.revision!==principal.accountRevision){adminSessions.delete(cookie(req));fail(401,'ADMIN_REQUIRED','管理员权限或密码已变更，请重新登录');}
+    }
+   }catch(error){
     const session=adminSessions.get(cookie(req));
-    if(session&&session.exp>Date.now())await repo.recordAdminAccess({sessionId:session.auditId,role:session.role,method:m,path:p,outcome:'denied',code:error.code});
+    if(session&&session.exp>Date.now())await repo.recordAdminAccess({sessionId:session.auditId,accountId:session.accountId,role:session.role,method:m,path:p,outcome:'denied',code:error.code});
     throw error;
    }
-   await repo.recordAdminAccess({sessionId:principal.auditId,role:principal.role,method:m,path:p,outcome:'authorized'});
+   await repo.recordAdminAccess({sessionId:principal.auditId,accountId:principal.accountId,role:principal.role,method:m,path:p,outcome:'authorized'});
   }
   if(m==='GET'&&p==='/admin'){return adminHtml(res);}
   if(m==='GET'&&p==='/admin/app.js'){return adminScript(res);}
+  if(m==='GET'&&p==='/admin/accounts.js'){res.writeHead(200,{'Content-Type':'application/javascript; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});return res.end(fs.readFileSync(path.join(__dirname,'../admin/accounts.js')));}
   if(m==='GET'&&p==='/admin/review-dialog.js'){res.writeHead(200,{'Content-Type':'application/javascript; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});return res.end(fs.readFileSync(path.join(__dirname,'../admin/review-dialog.js')));}
   if(m==='GET'&&p==='/admin/publication-records.js'){res.writeHead(200,{'Content-Type':'application/javascript; charset=utf-8','Cache-Control':'no-store'});return res.end(fs.readFileSync(path.join(__dirname,'../admin/publication-records.js')));}
   if(m==='GET'&&p==='/admin/memorial.js'){res.writeHead(200,{'Content-Type':'application/javascript; charset=utf-8','Cache-Control':'no-store'});return res.end(fs.readFileSync(path.join(__dirname,'../admin/memorial.js')));}
@@ -322,21 +341,22 @@ function createApp({repo,areas,allowDevLogin=false,adminPassword='',superAdminPa
    return json(res,201,{file:{id:fileId,size:upload.bytes.length,uploaded:true}});
   }
   if(m==='GET'&&p==='/api/v1/me/merchants'){return json(res,200,{items:await repo.myManagedMerchants(await user(req))});}
-  if(/^\/api\/v1\/merchants\/[0-9a-f-]{36}\/(services|bookings|members)$/i.test(p)){
+  if(/^\/api\/v1\/merchants\/[0-9a-f-]{36}\/members(?:\/[0-9a-f-]{36}\/remove)?$/i.test(p)){
+   await user(req);fail(410,'MERCHANT_TEAM_RETIRED','商家由经核验的本人负责人管理，团队授权已停用');
+  }
+  if(/^\/api\/v1\/merchants\/[0-9a-f-]{36}\/(services|bookings)$/i.test(p)){
    const uid=await user(req),parts=p.split('/'),mid=parts[4],resource=parts[5];if(!uuid(mid))fail(400,'INVALID_ID','编号错误');
    if(m==='GET'){
-    const items=resource==='services'?await repo.myMerchantServices(uid,mid):resource==='bookings'?await repo.myMerchantBookings(uid,mid):await repo.merchantMembers(uid,mid);
-    if(items===null)fail(403,'MERCHANT_FORBIDDEN','没有该商家的访问权限');return json(res,200,{items});
+    const page=require('./cursor-page'),opts=url.searchParams.has('limit')||url.searchParams.has('cursor')?page.options(url):null;
+    const items=resource==='services'?await repo.myMerchantServices(uid,mid,opts):await repo.myMerchantBookings(uid,mid,opts);
+    if(items===null)fail(403,'MERCHANT_FORBIDDEN','没有该商家的访问权限');
+    return json(res,200,opts?page.pack(items,opts):{items});
    }
    if(m==='POST'&&resource==='services'){
     await repo.assertTrust?.(uid,'publish',{type:'service'});
     if(!await canSubmit('service'))fail(403,'CATEGORY_CLOSED','服务项目发布已暂停');
     const owned=(await repo.myManagedMerchants(uid)).find(x=>x.id===mid);if(owned&&!(await activeAreas()).includes(owned.district))fail(403,'REGION_CLOSED','此地区暂不接收新的服务项目');
     const input=await body(req);const created=await repo.createMerchantService(uid,mid,{...service(input),publicationConsent:require('./publication-notice').validate(input.publicationConsent)});if(!created)fail(403,'MERCHANT_FORBIDDEN','没有管理服务项目的权限');return json(res,201,{service:created});
-   }
-   if(m==='POST'&&resource==='members'){
-    const v=await body(req);if(!uuid(v.userId)||!['manager','staff'].includes(v.role))fail(400,'INVALID_MEMBER','员工身份或角色无效');
-    const updated=await repo.addMerchantMember(uid,mid,v.userId,v.role);if(updated===null)fail(403,'MERCHANT_FORBIDDEN','只有店主可以管理员工');if(!updated)fail(404,'USER_NOT_FOUND','用户不存在或不可更改店主角色');return json(res,200,{member:updated});
    }
   }
   // Merchant-controlled pause is separate from an administrator's disabled decision.
@@ -348,13 +368,9 @@ function createApp({repo,areas,allowDevLogin=false,adminPassword='',superAdminPa
    if(!['pause','resubmit'].includes(v.action))fail(400,'INVALID_ACTION','服务操作不允许');
    if(v.action==='resubmit'&&!await canSubmit('service'))fail(403,'CATEGORY_CLOSED','服务类目暂不接收重新提交');
    const result=await repo.changeMerchantServiceStatus(uid,mid,sid,v.action,v.publicationConsent);
-   if(result===null)fail(403,'MERCHANT_FORBIDDEN','只有本店店主或经理可以管理服务状态');
+   if(result===null)fail(403,'MERCHANT_FORBIDDEN','只有本人商家负责人可以管理服务状态');
    if(!result)fail(409,'STALE_SERVICE','服务状态已变化，或该服务不属于当前商家');
    return json(res,200,{service:result});
-  }
-  if(m==='POST'&&/^\/api\/v1\/merchants\/[0-9a-f-]{36}\/members\/[0-9a-f-]{36}\/remove$/i.test(p)){
-   const uid=await user(req),parts=p.split('/'),mid=parts[4],target=parts[6];if(!uuid(mid)||!uuid(target))fail(400,'INVALID_ID','编号错误');
-   const result=await repo.removeMerchantMember(uid,mid,target);if(result===null)fail(403,'MERCHANT_FORBIDDEN','只有店主可以管理员工');if(!result)fail(409,'STALE_MEMBER','员工不存在或已移除');return json(res,200,{ok:true});
   }
   if(m==='PUT'&&/^\/api\/v1\/merchants\/[0-9a-f-]{36}\/services\/[0-9a-f-]{36}$/i.test(p)){
    const uid=await user(req),parts=p.split('/'),input=await body(req),result=await repo.editMerchantService?.(uid,parts[4],parts[6],{...service(input),publicationConsent:require('./publication-notice').validate(input.publicationConsent)});
@@ -387,20 +403,50 @@ function createApp({repo,areas,allowDevLogin=false,adminPassword='',superAdminPa
   if(m==='GET'&&p==='/api/v1/me/bookings'){const uid=await user(req),paged=url.searchParams.has('limit')||url.searchParams.has('cursor'),opts=paged?require('./cursor-page').options(url):null,rows=await repo.myBookings(uid,opts);return json(res,200,paged?require('./cursor-page').pack(rows,opts):{items:rows});}
   if(m==='POST'&&/^\/api\/v1\/bookings\/[0-9a-f-]{36}\/cancel$/i.test(p)){const uid=await user(req);const ok=await repo.cancelBooking(uid,p.split('/')[4]);if(!ok)fail(409,'CANNOT_CANCEL','不可取消或记录不存在');return json(res,200,{ok:true});}
   if(m==='POST'&&p==='/admin/api/login'){
-   if(!adminPassword&&!verificationAdminPassword&&!superAdminPassword)fail(503,'ADMIN_NOT_CONFIGURED','未配置后台管理员');const key=clientAddress(req);
+   const key=clientAddress(req);
    if(adminLoginLimiter.blocked(key))fail(429,'TOO_MANY_ATTEMPTS','登录尝试过多');
-   const v=await body(req),submitted=typeof v.password==='string'?v.password:'',role=v.role===undefined?'operator':v.role;
-   if(!Object.hasOwn(adminPolicy.roles,role))fail(400,'INVALID_ADMIN_ROLE','管理角色无效');
-   const password={operator:adminPassword,verifier:verificationAdminPassword,superadmin:superAdminPassword}[role];
-   if(!password)fail(503,'ADMIN_ROLE_NOT_CONFIGURED','该管理角色尚未配置');
-   const actual=crypto.createHash('sha256').update(submitted).digest(),expected=crypto.createHash('sha256').update(password).digest();
-   if(!crypto.timingSafeEqual(actual,expected)){adminLoginLimiter.failure(key);fail(401,'WRONG_PASSWORD','管理员密码错误');}
+   const v=await body(req),submitted=typeof v.password==='string'?v.password:'';
+   let role,permissions,account;
+   if(personalAdminAccounts){
+    if(!repo.adminDirectory)fail(503,'ADMIN_NOT_CONFIGURED','管理员目录尚未配置');
+    account=await checkAdminPassword(v.username,submitted);
+    if(!account){adminLoginLimiter.failure(key);fail(401,'WRONG_PASSWORD','管理员账号或密码有误');}
+    role=account.role;permissions=adminPolicy.permissionsFor(role,account.grants);
+   }else{
+    if(!adminPassword&&!verificationAdminPassword&&!superAdminPassword)fail(503,'ADMIN_NOT_CONFIGURED','未配置后台管理员');
+    role=v.role===undefined?'operator':v.role;
+    if(!Object.hasOwn(adminPolicy.roles,role))fail(400,'INVALID_ADMIN_ROLE','管理角色无效');
+    const password={operator:adminPassword,verifier:verificationAdminPassword,superadmin:superAdminPassword}[role];
+    if(!password)fail(503,'ADMIN_ROLE_NOT_CONFIGURED','该管理角色尚未配置');
+    const actual=crypto.createHash('sha256').update(submitted).digest(),expected=crypto.createHash('sha256').update(password).digest();
+    if(!crypto.timingSafeEqual(actual,expected)){adminLoginLimiter.failure(key);fail(401,'WRONG_PASSWORD','管理员密码错误');}
+    permissions=adminPolicy.permissionsFor(role,roleGrants[role]);
+   }
    // Enforce a bounded session map and prune expired sessions first.
    pruneExpired(adminSessions,'exp');if(adminSessions.size>=2048)fail(429,'TOO_MANY_SESSIONS','管理会话数量已达上限');
-   adminLoginLimiter.success(key);const token=crypto.randomBytes(32).toString('base64url'),csrf=crypto.randomBytes(24).toString('base64url');adminSessions.set(token,{csrf,role,permissions:adminPolicy.permissionsFor(role,roleGrants[role]),auditId:crypto.randomUUID(),exp:Date.now()+2*3600e3});return json(res,200,{ok:true,csrf,role},{'Set-Cookie':`citylife_admin=${token}; HttpOnly; SameSite=Strict; Path=/admin; Max-Age=7200${production?'; Secure':''}`});
+   adminLoginLimiter.success(key);
+   const token=crypto.randomBytes(32).toString('base64url'),csrf=crypto.randomBytes(24).toString('base64url');
+   const session={csrf,role,permissions,auditId:crypto.randomUUID(),exp:Date.now()+2*3600e3};
+   if(account){
+    Object.assign(session,{accountId:account.id,accountRevision:account.revision,username:account.username,displayName:account.displayName});
+    await repo.recordAdminAccess({sessionId:session.auditId,accountId:account.id,role,method:m,path:p,outcome:'authorized'});
+   }
+   adminSessions.delete(cookie(req));
+   adminSessions.set(token,session);
+   return json(res,200,{ok:true,csrf,role},{'Set-Cookie':`citylife_admin=${token}; HttpOnly; SameSite=Strict; Path=/admin; Max-Age=7200${production?'; Secure':''}`});
   }
-  if(m==='GET'&&p==='/admin/api/session'){const s=admin(req);return json(res,200,{ok:true,csrf:s.csrf,role:s.role,permissions:s.permissions});}
+  if(m==='GET'&&p==='/admin/api/session'){const s=admin(req);return json(res,200,{ok:true,csrf:s.csrf,role:s.role,permissions:s.permissions,account:s.accountId?{id:s.accountId,displayName:s.displayName}:null});}
   if(m==='POST'&&p==='/admin/api/logout'){admin(req,true);adminSessions.delete(cookie(req));return json(res,200,{ok:true},{'Set-Cookie':`citylife_admin=; HttpOnly; SameSite=Strict; Path=/admin; Max-Age=0${production?'; Secure':''}`});}
+  if(m==='GET'&&p==='/admin/api/accounts')return json(res,200,{items:await repo.adminDirectory.list()});
+  if(m==='POST'&&p==='/admin/api/accounts'||m==='PUT'&&/^\/admin\/api\/accounts\/[0-9a-f-]{36}$/i.test(p)){
+   const session=admin(req,true),v=await body(req),key=clientAddress(req);
+   if(adminLoginLimiter.blocked(key))fail(429,'TOO_MANY_ATTEMPTS','验证尝试过多');
+   const account=await checkAdminPassword(session.username,v.currentPassword);
+   if(!account||account.revision!==session.accountRevision){adminLoginLimiter.failure(key);fail(403,'ADMIN_REAUTH_REQUIRED','请核对当前超级管理员密码');}
+   const item=m==='POST'?await repo.adminDirectory.create(v,account):await repo.adminDirectory.change(p.split('/').at(-1),v,account);
+   adminLoginLimiter.success(key);
+   return json(res,m==='POST'?201:200,{item});
+  }
   if(m==='GET'&&/^\/admin\/api\/workbench\/[a-z]+\/[0-9a-f-]{36}$/i.test(p)){const session=admin(req);return json(res,200,await repo.reviewTask(p.split('/')[4],p.split('/')[5],session.role,session.permissions));}
   if(m==='POST'&&p==='/admin/api/operations/run'){const session=admin(req,true);if(!hasRole(session.role,'operator'))fail(403,'OPERATOR_REQUIRED','重试维护需要运营审核权限');if(!repo.runMaintenance)fail(503,'DATABASE_REQUIRED','此功能需要持久化数据库');return json(res,200,await repo.runMaintenance());}
   if(m==='GET'&&p==='/admin/api/operations/health'){admin(req);if(!repo.operationsHealth)fail(503,'DATABASE_REQUIRED','此功能需要持久化数据库');return json(res,200,await repo.operationsHealth());}
@@ -437,9 +483,25 @@ function createApp({repo,areas,allowDevLogin=false,adminPassword='',superAdminPa
    const updated=await repo.setCategoryEnabled(v.id,v.enabled);if(!updated)fail(409,'CATEGORY_UPDATE_FAILED','分类更新失败');return json(res,200,{category:updated});
   }
   if(m==='GET'&&p==='/admin/api/stats'){admin(req);return json(res,200,await repo.stats());}
+  if(m==='POST'&&/^\/admin\/api\/merchant-applications\/[0-9a-f-]{36}\/offline-evidence$/i.test(p)){
+   const session=admin(req,true),id=p.split('/')[4],v=await body(req),policy=require('./trust-policy');
+   if(!session.accountId||!repo.recordMerchantOfflineEvidence)fail(403,'PERSONAL_VERIFIER_REQUIRED','线下收件须由个人核验账号登记');
+   if(!uuid(id)||v.verified!==true||!['original_document','official_registry','issuer_confirmation'].includes(v.source)||
+     (v.previousEvidenceId!==null&&!uuid(v.previousEvidenceId)))fail(400,'VERIFICATION_REQUIRED','请提交实际核验的材料、来源和当前版本');
+   const materials=evidence(v);
+   if(!/^[A-Z0-9-]{15,40}$/i.test(materials.registrationCode)||policy.redact(materials.registrationCode)!==materials.registrationCode||
+     policy.redact(materials.licenseHolder)!==materials.licenseHolder)fail(400,'INVALID_MERCHANT_REGISTRATION','仅填写经营主体登记信息，请勿填写个人身份证号或手机号');
+   const application=await repo.recordMerchantOfflineEvidence(id,{...materials,source:v.source,previousEvidenceId:v.previousEvidenceId,
+    evidenceReference:policy.reference(v.evidenceReference),summary:policy.note(v.summary),validUntil:policy.future(v.validUntil)},session);
+   if(!application)fail(409,'APPLICATION_STALE','申请或材料版本已变化，请刷新待办后重试');
+   return json(res,201,{application});
+  }
   if(m==='POST'&&p==='/admin/api/approve-merchant'){
-   admin(req,true);const v=await body(req);if(!uuid(v.id)||v.manuallyVerified!==true)fail(400,'VERIFICATION_REQUIRED','必须先在线下完成主体资质核验');
-   await repo.assertMerchantVerifier?.(v.id,admin(req).role);const note=text(v.note||'',500,8);const activated=await repo.approveMerchantApplication(v.id,note,true);
+   const session=admin(req,true),v=await body(req);
+   if(!uuid(v.id)||v.manuallyVerified!==true||(production&&!uuid(v.evidenceId)))fail(400,'VERIFICATION_REQUIRED','必须先在线下完成主体资质核验');
+   await repo.assertMerchantVerifier?.(v.id,session.role);
+   const note=production?require('./trust-policy').note(v.note):text(v.note||'',500,8);
+   const activated=await repo.approveMerchantApplication(v.id,note,true,{requireOffline:production,evidenceId:v.evidenceId||null,reviewerId:session.accountId||null,reviewerRevision:session.accountRevision||null});
    if(!activated)fail(409,'APPLICATION_NOT_READY','申请尚未补全资料、未进入核验中或已被处理');return json(res,200,{merchant:activated});
   }
   if(m==='POST'&&p==='/admin/api/review-service'){
@@ -471,7 +533,7 @@ if(require.main===module){
  const repo=driver==='memory'?createMemoryRepository():require('./pg-repository').createPgRepository(process.env.DATABASE_URL);
  const areas=(process.env.SERVICE_AREAS||'').split(',').map(x=>x.trim()).filter(Boolean);
  const host=process.env.HOST||'127.0.0.1',port=Number(process.env.PORT||3101);
- const app=createApp({repo,areas,memorialPublicEnabled:process.env.MEMORIAL_PUBLIC_ENABLED==='true',allowDevLogin:process.env.ALLOW_DEV_LOGIN==='true',adminPassword:process.env.ADMIN_PASSWORD||'',wechatAppId:process.env.WECHAT_APPID||'',wechatSecret:process.env.WECHAT_SECRET||'',privateUploadDir:process.env.PRIVATE_UPLOAD_DIR||path.resolve(__dirname,'../../private-data'),verificationAdminPassword:process.env.VERIFICATION_ADMIN_PASSWORD||'',superAdminPassword:process.env.SUPER_ADMIN_PASSWORD||'',operatorPermissions:(process.env.OPERATOR_ADMIN_PERMISSIONS||'').split(',').filter(Boolean),verifierPermissions:(process.env.VERIFIER_ADMIN_PERMISSIONS||'').split(',').filter(Boolean),phoneEncryptionKey:process.env.PHONE_ENCRYPTION_KEY||'',platformPublishApproved:process.env.PLATFORM_PUBLISH_APPROVED==='true',platformContactApproved:process.env.PLATFORM_CONTACT_APPROVED==='true',trustedProxyIps:process.env.TRUSTED_PROXY_IPS||'',tencentMapKey:process.env.TENCENT_MAP_KEY||'',legalConfig:{operatorName:process.env.PLATFORM_OPERATOR_NAME,contactEmail:process.env.PRIVACY_CONTACT_EMAIL},smsOptions,production});
+ const app=createApp({repo,areas,memorialPublicEnabled:process.env.MEMORIAL_PUBLIC_ENABLED==='true',allowDevLogin:process.env.ALLOW_DEV_LOGIN==='true',adminPassword:process.env.ADMIN_PASSWORD||'',wechatAppId:process.env.WECHAT_APPID||'',wechatSecret:process.env.WECHAT_SECRET||'',privateUploadDir:process.env.PRIVATE_UPLOAD_DIR||path.resolve(__dirname,'../../private-data'),verificationAdminPassword:process.env.VERIFICATION_ADMIN_PASSWORD||'',superAdminPassword:process.env.SUPER_ADMIN_PASSWORD||'',operatorPermissions:(process.env.OPERATOR_ADMIN_PERMISSIONS||'').split(',').filter(Boolean),verifierPermissions:(process.env.VERIFIER_ADMIN_PERMISSIONS||'').split(',').filter(Boolean),phoneEncryptionKey:process.env.PHONE_ENCRYPTION_KEY||'',platformPublishApproved:process.env.PLATFORM_PUBLISH_APPROVED==='true',platformContactApproved:process.env.PLATFORM_CONTACT_APPROVED==='true',trustedProxyIps:process.env.TRUSTED_PROXY_IPS||'',tencentMapKey:process.env.TENCENT_MAP_KEY||'',legalConfig:{operatorName:process.env.PLATFORM_OPERATOR_NAME,contactEmail:process.env.PRIVACY_CONTACT_EMAIL,contactAddress:process.env.PLATFORM_CONTACT_ADDRESS,contactPhone:process.env.PLATFORM_CONTACT_PHONE},adminOrigin:process.env.ADMIN_ORIGIN||'',personalAdminAccounts:production||process.env.PERSONAL_ADMIN_ACCOUNTS==='true',smsOptions,production});
  let stopReminders=async()=>{},stopMaintenance=async()=>{};
  (async()=>{if(driver==='postgres')await repo.verifySchema();await repo.seedRegions(areas);
   app.listen(port,host,()=>{

@@ -77,8 +77,9 @@ async function openTask(kind,id){
   else {
    root.append(cell('p','主体：'+(d.licenseHolder||'未提交')+'；登记编号：'+(d.registrationCode||'未提交')+'；材料引用：'+(d.evidenceReference||'未提交')));
    if(d.licenseFileId){const link=cell('a','查看私有证照材料（审计）');link.href='/admin/api/licenses/'+d.licenseFileId;link.target='_blank';link.rel='noopener';root.append(link);}
-   for(const status of ['in_review','needs_documents','rejected'])actions.append(button({in_review:'标记初审',needs_documents:'要求补材料',rejected:'拒绝申请'}[status],async()=>{const reason=await adminPrompt('填写审核说明');if(reason)await finish('/admin/api/review',{target:'merchant',id,status,reason},'处理商家材料');}));
-   if(d.status==='in_review'&&d.registrationCode&&d.licenseHolder&&d.evidenceReference)actions.append(button('人工核验后开通',async()=>{const note=await adminPrompt('记录实际完成的主体与业务资质核验依据');if(note)await finish('/admin/api/approve-merchant',{id,note,manuallyVerified:true},'人工确认开通');}));
+   if(canAdmin('operations'))for(const status of ['in_review','needs_documents','rejected'])actions.append(button({in_review:'标记初审',needs_documents:'要求补材料',rejected:'拒绝申请'}[status],async()=>{const reason=await adminPrompt('填写审核说明');if(reason)await finish('/admin/api/review',{target:'merchant',id,status,reason},'处理商家材料');}));
+   if(currentAdminAccount)root.append(offlineEvidenceEditor({...d,id},()=>openTask(kind,id)));
+   if(d.status==='in_review'&&d.registrationCode&&d.licenseHolder&&d.evidenceReference&&(!currentAdminAccount||d.offlineEvidenceId))actions.append(button('人工核验后开通',async()=>{const note=await adminPrompt('记录实际完成的主体与业务资质核验依据');if(note)await finish('/admin/api/approve-merchant',{id,note,manuallyVerified:true,evidenceId:d.offlineEvidenceId||null},'人工确认开通');}));
   }
  }
  root.scrollIntoView({behavior:'smooth',block:'start'});
@@ -88,12 +89,45 @@ function canRole(role){return adminRole===role||adminRole==='superadmin';}
 function canAdmin(permission){return adminPermissions.includes(permission);}
 const el=id=>document.getElementById(id);
 function notify(s){el('message').textContent=s;}
-async function api(url,method='GET',payload){const r=await fetch(url,{method,headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},credentials:'same-origin',body:payload?JSON.stringify(payload):undefined});const data=await r.json();if(!r.ok)throw Error(data.message||'请求失败');return data;}
+async function api(url,method='GET',payload){const r=await fetch(url,{method,headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},credentials:'same-origin',body:payload?JSON.stringify(payload):undefined});const data=await r.json();if(!r.ok)throw Object.assign(Error(data.message||'请求失败'),{status:r.status});return data;}
 function cell(tag,t,cls){const e=document.createElement(tag);e.textContent=t==null?'':String(t);if(cls)e.className=cls;return e;}
 function button(label,callback,danger=false){const b=cell('button',label,danger?'danger':'secondary');b.type='button';b.addEventListener('click',async()=>{b.disabled=true;try{await callback();}catch(e){notify(e.message);}finally{b.disabled=false;}});return b;}
 function row(root,title,subtitle,details){const card=cell('div','','item');card.append(cell('strong',title));card.append(cell('p',subtitle,'muted'));if(details)card.append(cell('p',details));root.append(card);return card;}
 function renderItems(rootId,entries,render){const root=el(rootId);root.replaceChildren();if(!entries.length){root.append(cell('p','暂无待处理记录','muted'));return;}entries.forEach(x=>render(root,x));}
 async function process(url,data,description){if(!await adminConfirm('确定执行“'+description+'”？'))return;await api(url,'POST',data);notify('处理成功');await reload();}
+function offlineEvidenceEditor(merchant,onSaved){
+ const details=cell('details'),form=cell('form');
+ details.append(cell('summary',merchant.offlineEvidenceId?'更新线下核验记录':'登记线下核验结果'),form);
+ const fields=[
+  ['registrationCode','经营主体登记编号',merchant.registrationCode,40],
+  ['licenseHolder','登记主体名称',merchant.licenseHolder,120],
+  ['evidenceReference','外部核验工单编号',merchant.evidenceReference,160],
+  ['summary','已核对的材料范围和结论','',500]
+ ];
+ const controls=Object.fromEntries(fields.map(([key,label,value,maxLength])=>{
+  const control=accountField(form,label,cell('input'));
+  control.value=value||'';control.required=true;control.maxLength=maxLength;
+  return [key,control];
+ }));
+ const source=accountField(form,'核验来源',cell('select'));
+ for(const [value,label] of Object.entries({original_document:'线下核对证照原件',official_registry:'主管部门官方登记查询',issuer_confirmation:'签发机构核实'})){
+  const option=cell('option',label);option.value=value;source.append(option);
+ }
+ const expiry=accountField(form,'核验有效期至',cell('input'));expiry.type='date';expiry.required=true;
+ const save=cell('button','保存核验记录');save.type='submit';form.append(save);
+ form.addEventListener('submit',async event=>{
+  event.preventDefault();if(save.disabled)return;save.disabled=true;
+  try{
+   if(!await adminConfirm('确认已完成线下核验，并已核对主体、材料来源及有效期。'))return;
+   const values=Object.fromEntries(Object.entries(controls).map(([key,control])=>[key,control.value.trim()]));
+   await api('/admin/api/merchant-applications/'+merchant.id+'/offline-evidence','POST',{...values,
+    source:source.value,validUntil:expiry.value+'T23:59:59+08:00',previousEvidenceId:merchant.offlineEvidenceId||null,verified:true});
+   notify('线下核验记录已保存，待确认开通');await reload();
+   if(onSaved)await onSaved();
+  }catch(error){notify(error.message);}finally{save.disabled=false;}
+ });
+ return details;
+}
 async function reload(){
  if(canAdmin('operations')&&typeof loadHomeConsole==='function')await loadHomeConsole();
  if(typeof loadWorkflowConsole==='function')await loadWorkflowConsole();
@@ -128,11 +162,12 @@ async function reload(){
    const link=cell('a','下载私有证照图片（仅管理员）');link.href='/admin/api/licenses/'+x.licenseFileId;link.rel='noopener';r.append(link);
   }
   if(canAdmin('operations'))for(const [status,label] of [['in_review','标记初审'],['needs_documents','需要补充资料'],['rejected','拒绝申请']])actions.append(button(label,async()=>{const reason=await adminPrompt('审核备注')||'';await process('/admin/api/review',{target:'merchant',id:x.id,status,reason},label);},status==='rejected'));
-  if(canRole('verifier')&&x.status==='in_review'&&x.registrationCode&&x.licenseHolder&&x.evidenceReference){
+  if(canRole('verifier')&&currentAdminAccount)r.append(offlineEvidenceEditor(x));
+  if(canRole('verifier')&&x.status==='in_review'&&x.registrationCode&&x.licenseHolder&&x.evidenceReference&&(!currentAdminAccount||x.offlineEvidenceId)){
    actions.append(button('人工核验后开通',async()=>{
     const note=await adminPrompt('填写线下核验依据（不少于 8 字，不得只凭编号自动开通）');if(!note)return;
     if(!await adminConfirm('我已在平台外人工检查经营主体证照和适用资质，确认真实性，并愿意留存审计记录。'))return;
-    await api('/admin/api/approve-merchant','POST',{id:x.id,note,manuallyVerified:true});notify('商家已通过人工确认');await reload();
+    await api('/admin/api/approve-merchant','POST',{id:x.id,note,manuallyVerified:true,evidenceId:x.offlineEvidenceId||null});notify('商家已通过人工确认');await reload();
    }));
   }r.append(actions);
  });
@@ -162,8 +197,42 @@ async function reload(){
   r.append(actions);
  });
 }
-async function connected(){try{const result=await api('/admin/api/session');csrf=result.csrf;adminRole=result.role||'operator';adminPermissions=result.permissions||[];taskPage=1;el('task-kind').value='';el('region-form').hidden=!canAdmin('operations');el('login').hidden=true;el('dashboard').hidden=false;el('refresh').hidden=false;el('logout').hidden=false;await reload();}catch{el('login').hidden=false;el('dashboard').hidden=true;el('refresh').hidden=true;el('logout').hidden=true;}}
-el('login-form').addEventListener('submit',async e=>{e.preventDefault();try{const result=await api('/admin/api/login','POST',{password:el('password').value,role:el('admin-role').value});csrf=result.csrf;el('password').value='';notify('登录成功');await connected();}catch(err){notify(err.message);}});
+let personalLogin=true,currentAdminAccount=null;
+async function connected(){
+ let result;
+ try{result=await api('/admin/api/session');}
+ catch(error){
+  csrf='';adminRole='';adminPermissions=[];currentAdminAccount=null;taskGeneration++;
+  for(const id of ['dashboard','refresh','logout','current-admin','admin-accounts'])el(id).hidden=true;
+  el('admin-accounts-body').replaceChildren();
+  el('current-admin').textContent='';
+  el('login').hidden=false;
+  if(error.status!==401){notify(error.message);return;}
+  try{
+   personalLogin=(await api('/admin/api/login-mode')).personalAccounts===true;
+   el('personal-login').hidden=!personalLogin;el('legacy-login').hidden=personalLogin;
+   el('admin-username').required=personalLogin;el('admin-username').disabled=!personalLogin;
+  }catch(modeError){notify(modeError.message);}
+  return;
+ }
+ csrf=result.csrf;adminRole=result.role;adminPermissions=result.permissions||[];currentAdminAccount=result.account;
+ taskPage=1;el('task-kind').value='';el('region-form').hidden=!canAdmin('operations');el('login').hidden=true;
+ for(const id of ['dashboard','refresh','logout'])el(id).hidden=false;
+ el('current-admin').textContent=result.account?.displayName||'';el('current-admin').hidden=!result.account;
+ el('admin-accounts').hidden=!(result.account&&result.role==='superadmin');
+ if(!el('admin-accounts').hidden){try{await loadAdminAccounts(result.account.id);}catch(error){notify(error.message);}}
+ try{await reload();}catch(error){notify(error.message);}
+}
+el('login-form').addEventListener('submit',async e=>{
+ e.preventDefault();const submit=el('login-submit');
+ if(submit.disabled)return;submit.disabled=true;
+ const password=el('password').value;
+ el('password').value='';
+ try{
+  const credential=personalLogin?{username:el('admin-username').value.trim()}:{role:el('admin-role').value};
+  await api('/admin/api/login','POST',{...credential,password});notify('登录成功');await connected();
+ }catch(error){notify(error.message);}finally{submit.disabled=false;}
+});
 el('refresh').addEventListener('click',()=>reload().catch(e=>notify(e.message)));connected();
 
 el('region-form').addEventListener('submit',async e=>{e.preventDefault();const name=el('region-name').value.trim();try{await api('/admin/api/regions','POST',{name});el('region-name').value='';notify('地区已创建');await reload();}catch(err){notify(err.message);}});

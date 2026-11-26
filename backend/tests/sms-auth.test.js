@@ -227,4 +227,20 @@ test('PostgreSQL SMS registration, login, rate limits, expiry, binding and chang
     assert.equal(status.phoneVerified,true);
     assert.equal(status.maskedPhone,'133****3000');
   });
+
+  await t.test('database-backed global budget counts concurrent reservations and uncertain delivery', async()=>{
+    const {hourly,daily} = (await pool.query(`SELECT count(*) FILTER (WHERE created_at>now()-interval '1 hour')::int AS hourly,
+      count(*) FILTER (WHERE created_at>now()-interval '24 hours')::int AS daily FROM sms_challenges`)).rows[0];
+    const budget={hourly:hourly+2,daily:daily+2,parallel:1};
+    const create=i=>({id:require('node:crypto').randomUUID(),purpose:'bind',phone:'budget-phone-'+i,
+      device:'budget-device-'+i,network:'budget-network-'+i,account:'budget-account-'+i,session:'budget-session-'+i,codeDigest:'f'.repeat(64)});
+    const first=create(1), second=create(2), third=create(3);
+    const reservations=await Promise.allSettled([repo.reserveSms(first,budget),repo.reserveSms(second,budget)]);
+    assert.equal(reservations.filter(x=>x.status==='fulfilled').length,1);
+    assert.equal(reservations.find(x=>x.status==='rejected').reason.code,'SMS_SEND_BUSY');
+    const winner=reservations[0].status==='fulfilled'?first:second;
+    await repo.finishSms(winner.id,'unknown');
+    await repo.reserveSms(third,budget);
+    await assert.rejects(repo.reserveSms(create(4),budget),{code:'SMS_GLOBAL_BUDGET'});
+  });
 });

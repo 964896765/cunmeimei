@@ -11,10 +11,12 @@ function validateDeployment(env,root=path.resolve(__dirname,'../..'),{requirePro
  if(requireProduction)add(env.NODE_ENV==='production','PRODUCTION_MODE_REQUIRED');
  if(env.DATA_DRIVER!==undefined)add(['postgres','memory'].includes(env.DATA_DRIVER),'DATA_DRIVER_INVALID');
  if(env.NODE_ENV!=='production'&&env.HOST)add(['127.0.0.1','::1','localhost'].includes(env.HOST),'DEV_LOOPBACK_REQUIRED');
- for(const key of ['ALLOW_DEV_LOGIN','PLATFORM_PUBLISH_APPROVED','PLATFORM_CONTACT_APPROVED','SMS_AUTH_ENABLED']){
+ for(const key of ['ALLOW_DEV_LOGIN','PLATFORM_PUBLISH_APPROVED','PLATFORM_CONTACT_APPROVED','SMS_AUTH_ENABLED','PERSONAL_ADMIN_ACCOUNTS']){
   if(env[key]!==undefined)add(['true','false'].includes(env[key]),key+'_INVALID');
  }
+ if(env.PERSONAL_ADMIN_ACCOUNTS==='true')add((env.DATA_DRIVER||'postgres')==='postgres','PERSONAL_ADMIN_POSTGRES_REQUIRED');
  if(env.SMS_AUTH_ENABLED==='true'){
+  try{require('./sms-limits').budgets(env);}catch{errors.push('SMS_GLOBAL_BUDGET_INVALID');}
   add((env.DATA_DRIVER||'postgres')==='postgres','SMS_POSTGRES_REQUIRED');
   add(!!env.WECHAT_APPID&&!!env.WECHAT_SECRET,'SMS_WECHAT_REQUIRED');
   add(Buffer.from(env.PHONE_ENCRYPTION_KEY||'','base64').length===32,'SMS_PHONE_STORAGE_REQUIRED');
@@ -36,14 +38,18 @@ function validateDeployment(env,root=path.resolve(__dirname,'../..'),{requirePro
   add(env.ALLOW_DEV_LOGIN==='false','PROD_DEV_LOGIN_DISABLED');
   add(/^wx[0-9a-f]{16}$/i.test(env.WECHAT_APPID||''),'WECHAT_APPID_REQUIRED');
   add((env.WECHAT_SECRET||'').length>=16,'WECHAT_SECRET_REQUIRED');
-  add(require('./legal-documents').documents({operatorName:env.PLATFORM_OPERATOR_NAME||' ',contactEmail:env.PRIVACY_CONTACT_EMAIL||' '}).configured,'LEGAL_OPERATOR_AND_PRIVACY_CONTACT_REQUIRED');
-  add((env.ADMIN_PASSWORD||'').length>=16,'ADMIN_PASSWORD_WEAK');
-  for(const key of ['SUPER_ADMIN_PASSWORD','VERIFICATION_ADMIN_PASSWORD']){
-   add(!!env[key],key+'_REQUIRED');
-   if(env[key])add(env[key].length>=16,key+'_WEAK');
-  }
-  const passwords=[env.ADMIN_PASSWORD,env.SUPER_ADMIN_PASSWORD,env.VERIFICATION_ADMIN_PASSWORD].filter(Boolean);
-  add(new Set(passwords).size===passwords.length,'ADMIN_PASSWORDS_MUST_DIFFER');
+  const legal=require('./legal-documents').documents({operatorName:env.PLATFORM_OPERATOR_NAME||' ',contactEmail:env.PRIVACY_CONTACT_EMAIL||' ',contactAddress:env.PLATFORM_CONTACT_ADDRESS||' ',contactPhone:env.PLATFORM_CONTACT_PHONE||' '});
+  add(legal.configured,'LEGAL_OPERATOR_AND_PRIVACY_CONTACT_REQUIRED');
+  add(legal.productionReady,'LEGAL_CONTACT_DETAILS_REQUIRED');
+  let adminOriginValid=false;
+  try{
+   const origin=new URL(env.ADMIN_ORIGIN||'');
+   adminOriginValid=origin.protocol==='https:'&&origin.origin===env.ADMIN_ORIGIN&&origin.hostname.includes('.')&&
+    !require('node:net').isIP(origin.hostname)&&!/(?:^|\.)(localhost|local|internal|test|invalid)$/.test(origin.hostname);
+  }catch{}
+  add(adminOriginValid,'ADMIN_HTTPS_ORIGIN_REQUIRED');
+  add(!env.ADMIN_PASSWORD&&!env.SUPER_ADMIN_PASSWORD&&!env.VERIFICATION_ADMIN_PASSWORD,'PROD_SHARED_ADMIN_PASSWORDS_DISABLED');
+  add(['127.0.0.1','::1','localhost'].includes(env.HOST||'127.0.0.1'),'PROD_LOOPBACK_BIND_REQUIRED');
   add(/^[A-Za-z0-9+/]{43}=$/.test(env.PHONE_ENCRYPTION_KEY||'')&&Buffer.from(env.PHONE_ENCRYPTION_KEY||'','base64').length===32,'PHONE_ENCRYPTION_KEY_REQUIRED');
   const areas=(env.SERVICE_AREAS||'').split(',').map(x=>x.trim()).filter(Boolean);
   add(areas.length>0&&areas.every(validRegionName),'SERVICE_AREAS_REQUIRED');

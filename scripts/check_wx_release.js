@@ -17,7 +17,7 @@ function checkWxRelease(project,runtime,privateProject={}){
  return {ok:errors.length===0,errors};
 }
 if(require.main===module){
- const root=path.resolve(__dirname,'..');
+ const root=process.argv[2]?path.resolve(process.argv[2]):path.resolve(__dirname,'..');
  const project=JSON.parse(fs.readFileSync(path.join(root,'project.config.json'),'utf8'));
  const runtime=require(path.join(root,'miniprogram/utils/runtime.js'));
  const privatePath=path.join(root,'project.private.config.json');

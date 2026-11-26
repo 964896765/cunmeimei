@@ -16,7 +16,12 @@ async function trustRoutes({req,res,p,m,url,repo,user,admin,body,json,phoneVerif
   if(m==='POST'&&action==='end'){if(!await repo.endChat(uid,id))fail('CHAT_UNAVAILABLE','会话不可用',404);return json(res,200,{ok:true}),true;}
   if(m==='POST'&&action==='block'){if(!await repo.blockContact(uid,id,true))fail('CHAT_UNAVAILABLE','会话不可用',404);return json(res,200,{ok:true}),true;}
  }
- if(p==='/admin/api/trust/classification'&&m==='GET'){admin(req);const catalog=require('../../miniprogram/utils/classification-contract');return json(res,200,{version:catalog.source.version,items:catalog.projects.map(x=>({id:x.id,name:x.name,categoryName:x.categoryName,group:x.group,publication:catalog.publicationFor(x.id),workflow:require('../../miniprogram/utils/industry-workflows').workflow(x.id)}))}),true;}
+ if(p==='/admin/api/trust/classification'&&m==='GET'){admin(req);const catalog=require('../../miniprogram/utils/classification-contract'),{modeFor}=require('./category-contracts');return json(res,200,{version:catalog.source.version,items:catalog.projects.map(x=>({id:x.id,name:x.name,categoryName:x.categoryName,group:x.group,mode:modeFor(x.publication.policy),publication:catalog.publicationFor(x.id),workflow:require('../../miniprogram/utils/industry-workflows').workflow(x.id)}))}),true;}
+ if(m==='GET'&&/^\/admin\/api\/trust\/classification\/C\d{2}G\d{2}S\d{2}$/.test(p)){
+  admin(req);const item=require('./category-contracts').contract(p.split('/').at(-1));
+  if(!item)fail('PROJECT_NOT_FOUND','分类项目不存在',404);
+  return json(res,200,{item}),true;
+ }
  if(p==='/admin/api/trust'&&m==='GET'){
   const s=admin(req),paged=url.searchParams.has('limit')||url.searchParams.has('cursor'),section=url.searchParams.get('section')||'';if(section&&['risks','appeals','audit'].includes(section)&&!s.permissions.includes('operations'))fail('ADMIN_FORBIDDEN','没有读取此管理列表的权限',403);if(paged&&!repo.trustPages)fail('PAGING_UNAVAILABLE','当前存储模式不支持此列表分页',503);const dashboard=paged?await repo.trustPages(require('./cursor-page').options(url),section):await repo.trustDashboard();
   if(!s.permissions.includes('operations')){

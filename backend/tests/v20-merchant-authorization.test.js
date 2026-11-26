@@ -39,9 +39,9 @@ test('V0.20 HTTP: revoked staff cannot confirm or complete booking; owner can fi
  assert.equal((await req('/admin/api/review-service','POST',{id:sid,status:'published'},admin)).status,200);
  const booked=await req('/api/v1/bookings','POST',{serviceId:sid,date:'2099-12-01',time:'10:00',remark:'测试无真实收费'},{token:customer.token});
  assert.equal(booked.status,201);const bid=booked.data.booking.id;
- assert.equal((await req(`/api/v1/merchants/${mid}/members`,'POST',{userId:staff.userId,role:'staff'},{token:owner.token})).status,200);
+ assert.equal((await req(`/api/v1/merchants/${mid}/members`,'POST',{userId:staff.userId,role:'staff'},{token:owner.token})).status,410);
  const endpoint=`/api/v1/merchants/${mid}/bookings/${bid}/action`;
- assert.equal((await req(`/api/v1/merchants/${mid}/members/${staff.userId}/remove`,'POST',{}, {token:owner.token})).status,200);
+ assert.equal((await req(`/api/v1/merchants/${mid}/members/${staff.userId}/remove`,'POST',{}, {token:owner.token})).status,410);
  assert.equal((await req(endpoint,'POST',{action:'confirm'},{token:staff.token})).status,403);
  assert.equal((await req(`/api/v1/merchants/${mid}/bookings`,'GET',undefined,{token:staff.token})).status,403);
  assert.equal((await req(endpoint,'POST',{action:'confirm'},{token:owner.token})).status,200);
@@ -55,7 +55,7 @@ function fakePool(rights){
  const calls=[];
  const conn={async query(sql,args){
   calls.push({sql,args});
-  if(sql.includes('SELECT mm.role'))return {rows:rights?[{role:'staff'}]:[]};
+  if(sql.includes('SELECT mm.role'))return {rows:rights?[{role:'owner'}]:[]};
   if(sql.includes('RETURNING b.*'))return {rows:[{id:'sample-booking',status:'confirmed',user_id:'customer'}]};
   if(sql.includes('RETURNING *')&&sql.includes('INSERT INTO service_catalog'))return {rows:[{id:'service',merchant_id:'merchant',status:'pending_review'}]};
   return {rows:[]};
@@ -75,10 +75,10 @@ test('V0.20 PostgreSQL transaction contract: revoked booking actor performs no U
  assert.equal(calls.at(-1).sql,'RELEASE');
 });
 
-test('V0.20 PostgreSQL transaction contract: authorized staff checks permission before booking write',async()=>{
+test('V0.20 PostgreSQL transaction contract: owner checks permission before booking write',async()=>{
  const {pool,calls}=fakePool(true);
  const op=pgOperations(pool);
- const result=await op.actOnMerchantBooking('staff','merchant','booking','confirm');
+ const result=await op.actOnMerchantBooking('owner','merchant','booking','confirm');
  assert.equal(result.status,'confirmed');
  assert.equal(calls[0].sql,'BEGIN');
  assert.match(calls[1].sql,/FOR SHARE OF mm, vm/);
@@ -92,6 +92,6 @@ test('V0.20 PostgreSQL transaction contract: revoked manager cannot create new s
  const {pool,calls}=fakePool(false);
  const result=await pgOperations(pool).createMerchantService('revoked','merchant',{publicationConsent:acceptedConsent(),title:'测试',description:'描述',price:'30'});
  assert.equal(result,null);
- assert.match(calls[1].sql,/mm.role IN \('owner','manager'\)/);
+ assert.match(calls[1].sql,/mm.role='owner'/);
  assert.ok(!calls.some(x=>x.sql.includes('INSERT INTO service_catalog')));
 });

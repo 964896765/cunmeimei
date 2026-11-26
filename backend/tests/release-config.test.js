@@ -26,3 +26,10 @@ test('V0.8 release checker requires real HTTPS API and forbids dev login',()=>{
  assert.ok(checkWxRelease(base,{...ok,devLogin:true}).errors.includes('DEV_LOGIN_MUST_BE_DISABLED'));
  assert.ok(checkWxRelease({...base,setting:{urlCheck:false}},ok).errors.includes('DOMAIN_CHECK_MUST_BE_ENABLED'));
 });
+test('release preparation rejects a local endpoint before creating the output directory',()=>{
+ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+ const {prepare}=require('../../scripts/prepare_wx_release');
+ const output=path.join(os.tmpdir(),'citylife-rejected-'+require('node:crypto').randomUUID());
+ assert.throws(()=>prepare({output,appid:'wx1234567890abcdef',apiBase:'http://127.0.0.1:3101'}),/HTTPS_PUBLIC_API_REQUIRED/);
+ assert.equal(fs.existsSync(output),false);
+});

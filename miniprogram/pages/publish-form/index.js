@@ -35,9 +35,9 @@ Page({
    else{
     const project=registry.find(this._options.categoryId),kind=registry.kindsFor(project?.id)[0];
     if(!kind||!schemas.get(kind))throw Error('此项目尚未开放发布，请返回选择其他项目。');
-    const attributes={categoryId:project.id,categoryVersion:registry.source.version,templateCode:schemas.get(kind).businessCode,templateVersion:String(schemas.formVersion)};
+    const attributes={categoryId:project.id,categoryVersion:registry.source.version,templateCode:schemas.get(kind).businessCode,templateVersion:schemas.currentVersion(kind)};
     if(kind!=='community')attributes.priceMode='amount';
-    if(kind==='used')attributes.itemCategory=project.name;
+    if(kind==='used'){attributes.itemCategory=project.name;attributes.goodsIntent='出售';}
     if(kind==='service')attributes.serviceType=project.name;
     if(kind==='community')attributes.topic=project.name;
     this._origin=null;
@@ -50,7 +50,7 @@ Page({
  syncFormContext(){
   const d=this.data,project=registry.find(d.attributes.categoryId);
   if(d.kind!=='community'&&!d.attributes.priceMode)this.setData({'attributes.priceMode':d.price==='面议'?'negotiable':'amount'});
-  this.setData({projectName:project?.name||({used:'二手闲置',housing:'房产信息',service:'服务需求',community:'社区信息'}[d.kind]),breadcrumb:project?[project.categoryName,project.group,project.name].join(' / '):'历史草稿',amount:d.price==='面议'?(d.amount||''):d.price});
+  this.setData({projectName:project?.name||({used:'二手闲置',housing:'房产信息',service:'服务需求',community:'社区信息'}[d.kind]),breadcrumb:project?[project.categoryName,project.group,project.name].join(' / '):'历史草稿',goodsIntents:schemas.goodsIntents,amount:d.price==='面议'?(d.amount||''):d.price});
   this.syncPublishCity();
  },
  syncPublishCity(){const city=geography.findCity(this.data.attributes.cityCode),district=geography.findDistrict(this.data.attributes.districtCode);this.setData({publishCityName:city?.name||'',administrativeDistricts:city?.districts||[],publishDistrictName:district?.cityCode===city?.code?district?.name||'':''});},
@@ -121,6 +121,12 @@ Page({
  togglePublicPhone(){if(!this.editable())return;if(this.data.contactSettings.publicPhone){this.setData({'contactSettings.publicPhone':false,'contactSettings.phoneConsent':false});this.changed();return;}if(!this.data.trust.phoneVerified){this.openVerification();return;}const uid=this._draftOwner;wx.showModal({title:'单独确认公开联系电话',content:'是否在本条信息详情中公开已验证号码 '+this.data.trust.maskedPhone+'？号码默认不公开，可在我的发布中随时撤回。',success:r=>{if(r.confirm&&this.active()&&uid===this._draftOwner){this.setData({'contactSettings.publicPhone':true,'contactSettings.phoneConsent':true});this.changed();}}});},
  focusField(e){this.setData({focusedField:e.currentTarget.dataset.field});},blurField(){this.setData({focusedField:''});},
  templateFieldChange(e){if(!this.editable()||!schemas.keys(this.data.kind).includes(e.detail.field)||e.detail.field==='priceMode')return;this.setData({['attributes.'+e.detail.field]:e.detail.value});this.changed();},
+ chooseGoodsIntent(e){
+  const goodsIntent=schemas.goodsIntents[Number(e.detail.value)];
+  if(!this.editable()||this.data.kind!=='used'||this.data.attributes.templateVersion!=='4'||!goodsIntent)return;
+  this.setData({'attributes.goodsIntent':goodsIntent,...(goodsIntent!=='交换'?{'attributes.exchangeFor':''}:{})});
+  this.changed();
+ },
  changeAmount(e){if(!this.editable()||this.data.attributes.priceMode==='negotiable')return;this.setData({amount:e.detail.value,price:e.detail.value});this.changed();},
  toggleNegotiable(){if(!this.editable())return;const negotiating=this.data.attributes.priceMode!=='negotiable';this.setData({'attributes.priceMode':negotiating?'negotiable':'amount',price:negotiating?'面议':this.data.amount});this.changed();},
  choosePublishCity(e){if(!this.editable())return;const city=this.data.publishCities[Number(e.detail.value)];if(!city)return;this.setData({'attributes.cityCode':city.code,'attributes.districtCode':''});this.syncPublishCity();this.changed();},

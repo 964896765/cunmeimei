@@ -81,7 +81,7 @@ function attachWorkbench(repo,pool){
     detail.reports=(await c.query("SELECT id,reason FROM content_reports WHERE target_type='publication' AND target_id=$1 AND status='removed' ORDER BY id",[detail.publicationId])).rows;
    }
    if(kind==='qualification')detail.qualificationRevision=(await c.query('SELECT revision FROM qualification_checks WHERE user_id=$1 AND scope=$2',[task.userId,task.metadata.scope])).rows[0]?.revision||0;
-   if(kind==='merchant')detail=hasRole(role,'verifier')?(await c.query('SELECT status,registration_code AS "registrationCode",license_holder AS "licenseHolder",evidence_reference AS "evidenceReference",license_file_id AS "licenseFileId" FROM merchant_applications WHERE id=$1',[id])).rows[0]:{description:'需要核验主体、经营资格和授权。请以业务资质核验角色读取私有材料。'};
+   if(kind==='merchant')detail=hasRole(role,'verifier')?(await c.query('SELECT status,registration_code AS "registrationCode",license_holder AS "licenseHolder",evidence_reference AS "evidenceReference",current_offline_evidence_id AS "offlineEvidenceId",license_file_id AS "licenseFileId" FROM merchant_applications WHERE id=$1',[id])).rows[0]:{description:'需要核验主体、经营资格和授权。请以业务资质核验角色读取私有材料。'};
    if(kind==='publication')detail.reviewRule=require('./publication-records').reviewRule((await c.query('SELECT type,attributes FROM publications WHERE id=$1',[id])).rows[0]);
    await c.query("INSERT INTO admin_audit_events(action,target_type,target_id,notes) VALUES('workbench_task_read',$1,$2,$3)",[kind,id,role]);
    await c.query('COMMIT');return {...task,detail};

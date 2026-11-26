@@ -15,7 +15,7 @@ function attachIndustryServices(repo,pool){
   if(!['MERCHANT_SERVICE','LICENSED_PROVIDER'].includes(row.policy))fail('SERVICE_LINK_SCOPE','该项目不提供库存预约',400);
   if(row.revision!==v.revision||!(await c.query('SELECT 1 FROM industry_public_eligibility WHERE id=$1',[id])).rows.length)fail('SERVICE_SOURCE_CHANGED','原业务已变化或当前项目资质失效');
   if((await c.query("SELECT 1 FROM business_categories WHERE id='service' AND NOT enabled")).rows.length)fail('CATEGORY_CLOSED','服务分类暂停新供给',403);
-  const m=(await c.query("SELECT m.* FROM verified_merchants m JOIN merchant_members mm ON mm.merchant_id=m.id WHERE m.id=$1 AND mm.user_id=$2 AND m.status='active' AND mm.status='active' AND mm.role IN ('owner','manager') FOR SHARE OF m,mm",[v.merchantId,uid])).rows[0];
+  const m=(await c.query("SELECT m.* FROM verified_merchants m JOIN merchant_members mm ON mm.merchant_id=m.id WHERE m.id=$1 AND mm.user_id=$2 AND m.status='active' AND mm.status='active' AND mm.role='owner' FOR SHARE OF m,mm",[v.merchantId,uid])).rows[0];
   if(!m||m.district!==row.payload.district)fail('SERVICE_MERCHANT_REQUIRED','请选择同一服务地区内本人管理的已核验商家',403);
   const publicRow=(await c.query("SELECT p.id FROM publications p JOIN service_regions r ON r.name=p.district AND r.enabled WHERE p.id=$1 AND p.status='published' AND (p.expires_at IS NULL OR p.expires_at>now()) FOR SHARE OF p",[id])).rows[0];if(!publicRow)fail('SERVICE_SOURCE_CHANGED','原业务已停止展示');
   const old=(await c.query('SELECT * FROM industry_service_links WHERE entry_id=$1 AND active FOR UPDATE',[id])).rows[0];

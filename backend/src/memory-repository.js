@@ -13,7 +13,7 @@ function createMemoryRepository(){
  const seedRegions=(names=[])=>{if(regions.length)return;for(const name of names){if(!regions.some(r=>r.name===name))regions.push({name,enabled:true});}};
  const repository={
  ...require('./search-popularity').memorySearchPopularity(),
- ...merchantOperations({users,apps,services,bookings}),
+ ...merchantOperations({apps,services,bookings}),
  __publications:pubs,
  async seedRegions(names){seedRegions(names);},
  async listRegions(seed=[]){seedRegions(seed);return clone(regions);},

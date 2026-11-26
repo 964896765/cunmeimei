@@ -2,33 +2,58 @@
 function pgOperations(pool){
  const one=async(q,v=[])=> (await pool.query(q,v)).rows[0]||null;
  const many=async(q,v=[])=> (await pool.query(q,v)).rows;
- const member=async(uid,mid,roles)=>one("SELECT mm.role FROM merchant_members mm JOIN verified_merchants vm ON vm.id=mm.merchant_id WHERE mm.user_id=$1 AND mm.merchant_id=$2 AND mm.status='active' AND vm.status='active' AND mm.role=ANY($3::text[])",[uid,mid,roles]);
- const service=x=>x&&({id:x.id,merchantId:x.merchant_id,title:x.title,description:x.description,district:x.district,price:x.price,status:x.status,createdAt:x.created_at,imageIds:x.image_ids||[]});
- const book=x=>x&&({id:x.id,userId:x.user_id,serviceId:x.service_id,serviceTitle:x.service_title,requestedAt:x.requested_at,remark:x.remark,status:x.status,cancellationReason:x.system_cancellation_reason||'',holdExpiresAt:x.hold_expires_at,createdAt:x.created_at});
- const app=x=>x&&({id:x.id,userId:x.user_id,name:x.name,category:x.category,district:x.district,status:x.status,registrationCode:x.registration_code,licenseHolder:x.license_holder,evidenceReference:x.evidence_reference,reviewerNote:x.reviewer_note,createdAt:x.created_at});
+ const lockOwner=async(c,uid,mid)=>(await c.query(`SELECT mm.role FROM merchant_members mm
+   JOIN verified_merchants vm ON vm.id=mm.merchant_id
+   WHERE mm.user_id=$1 AND mm.merchant_id=$2 AND mm.status='active'
+     AND mm.role='owner' AND vm.status='active' FOR SHARE OF mm, vm`,[uid,mid])).rows.length>0;
+ const cursorValues=opts=>[opts?.before?.t||null,opts?.before?.id||null,opts?opts.size+1:100];
+ const service=x=>x&&({...(x._cursorTime?{_cursorTime:x._cursorTime}:{}),id:x.id,merchantId:x.merchant_id,title:x.title,description:x.description,district:x.district,price:x.price,status:x.status,createdAt:x.created_at,imageIds:x.image_ids||[]});
+ const book=x=>x&&({...(x._cursorTime?{_cursorTime:x._cursorTime}:{}),id:x.id,userId:x.user_id,serviceId:x.service_id,serviceTitle:x.service_title,requestedAt:x.requested_at,remark:x.remark,status:x.status,cancellationReason:x.system_cancellation_reason||'',holdExpiresAt:x.hold_expires_at,createdAt:x.created_at});
+ const app=x=>x&&({id:x.id,userId:x.user_id,name:x.name,category:x.category,district:x.district,status:x.status,registrationCode:x.registration_code,licenseHolder:x.license_holder,evidenceReference:x.evidence_reference,offlineEvidenceId:x.current_offline_evidence_id,reviewerNote:x.reviewer_note,createdAt:x.created_at});
  const wrap=async callback=>{const c=await pool.connect();try{await c.query('BEGIN');const value=await callback(c);await c.query('COMMIT');return value;}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}};
  return {
   async mayUploadMerchantLicense(uid,aid){return !!(await one("SELECT id FROM merchant_applications WHERE id=$1 AND user_id=$2 AND status IN ('pending','in_review','needs_documents')",[aid,uid]));},
   async saveMerchantLicense(uid,aid,meta){return wrap(async c=>{const row=(await c.query("SELECT license_file_id FROM merchant_applications WHERE id=$1 AND user_id=$2 AND status IN ('pending','in_review','needs_documents') FOR UPDATE",[aid,uid])).rows[0];if(!row)return null;await c.query('INSERT INTO merchant_license_files(id,application_id,sha256,size,content_type) VALUES($1,$2,$3,$4,$5)',[meta.fileId,aid,meta.sha256,meta.size,meta.contentType]);await c.query('UPDATE merchant_applications SET license_file_id=$2,updated_at=now() WHERE id=$1',[aid,meta.fileId]);return {...meta,previousFileId:row.license_file_id};});},
   async merchantLicenseForAdmin(fileId){const x=await one('SELECT f.id AS "fileId",f.application_id AS "applicationId",f.sha256,f.size,f.content_type AS "contentType" FROM merchant_license_files f JOIN merchant_applications a ON a.id=f.application_id AND a.license_file_id=f.id WHERE f.id=$1',[fileId]);return x;},
-  async submitMerchantEvidence(uid,aid,v){return app(await one("UPDATE merchant_applications SET registration_code=$3,license_holder=$4,evidence_reference=$5,status='in_review',updated_at=now() WHERE id=$1 AND user_id=$2 AND status IN ('pending','in_review','needs_documents') RETURNING *",[aid,uid,v.registrationCode,v.licenseHolder,v.evidenceReference]));},
-  async approveMerchantApplication(aid,note,verified){if(!verified)return null;return wrap(async c=>{
-   const a=(await c.query("UPDATE merchant_applications SET status='approved',reviewer_note=$2,updated_at=now() WHERE id=$1 AND status='in_review' AND registration_code IS NOT NULL AND license_holder IS NOT NULL AND evidence_reference IS NOT NULL RETURNING *",[aid,note])).rows[0];if(!a)return null;
+  async submitMerchantEvidence(uid,aid,v){return app(await one("UPDATE merchant_applications SET registration_code=$3,license_holder=$4,evidence_reference=$5,current_offline_evidence_id=NULL,status='in_review',updated_at=now() WHERE id=$1 AND user_id=$2 AND status IN ('pending','in_review','needs_documents') RETURNING *",[aid,uid,v.registrationCode,v.licenseHolder,v.evidenceReference]));},
+  async recordMerchantOfflineEvidence(aid,v,reviewer){return wrap(async c=>{
+   const examiner=(await c.query(`SELECT id FROM admin_accounts WHERE id=$1 AND active
+    AND revision=$2 AND role IN ('verifier','superadmin') FOR SHARE`,[reviewer.accountId,reviewer.accountRevision])).rows[0];
+   if(!examiner)return null;
+   const existing=(await c.query(`SELECT current_offline_evidence_id FROM merchant_applications
+    WHERE id=$1 AND status IN ('pending','in_review','needs_documents') FOR UPDATE`,[aid])).rows[0];
+   if(!existing||existing.current_offline_evidence_id!==v.previousEvidenceId)return null;
+   const saved=(await c.query(`INSERT INTO merchant_offline_evidence(application_id,reviewer_id,source,registration_code,license_holder,reference,summary,valid_until)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,[aid,reviewer.accountId,v.source,v.registrationCode,v.licenseHolder,v.evidenceReference,v.summary,v.validUntil])).rows[0];
+   const updated=(await c.query(`UPDATE merchant_applications SET registration_code=$2,license_holder=$3,evidence_reference=$4,
+    current_offline_evidence_id=$5,status='in_review',updated_at=now() WHERE id=$1 RETURNING *`,[aid,v.registrationCode,v.licenseHolder,v.evidenceReference,saved.id])).rows[0];
+   await c.query(`INSERT INTO admin_audit_events(action,target_type,target_id,admin_account_id)
+    VALUES('merchant_offline_evidence_recorded','merchant',$1,$2)`,[aid,reviewer.accountId]);
+   return app(updated);
+  });},
+  async approveMerchantApplication(aid,note,verified,{requireOffline=false,evidenceId=null,reviewerId=null,reviewerRevision=null}={}){if(!verified)return null;return wrap(async c=>{
+   if(requireOffline&&!(await c.query(`SELECT id FROM admin_accounts
+    WHERE id=$1 AND active AND revision=$2 AND role IN ('verifier','superadmin') FOR SHARE`,[reviewerId,reviewerRevision])).rows.length)return null;
+   const a=(await c.query(`UPDATE merchant_applications a SET status='approved',reviewer_note=$2,updated_at=now()
+    WHERE a.id=$1 AND a.status='in_review' AND a.registration_code IS NOT NULL AND a.license_holder IS NOT NULL AND a.evidence_reference IS NOT NULL
+    AND (NOT $3::boolean OR (a.current_offline_evidence_id=$4 AND EXISTS(
+     SELECT 1 FROM merchant_offline_evidence e WHERE e.id=a.current_offline_evidence_id AND e.valid_until>clock_timestamp())))
+    RETURNING a.*`,[aid,note,requireOffline,evidenceId])).rows[0];if(!a)return null;
    const m=(await c.query('INSERT INTO verified_merchants(application_id,name,category,district) VALUES($1,$2,$3,$4) RETURNING *',[aid,a.name,a.category,a.district])).rows[0];
    await c.query("INSERT INTO merchant_members(merchant_id,user_id,role) VALUES($1,$2,'owner')",[m.id,a.user_id]);
-   await c.query('INSERT INTO admin_audit_events(action,target_type,target_id,notes) VALUES($1,$2,$3,$4)',['merchant_approved','merchant',aid,'MANUAL_VERIFIED: '+note]);return {id:m.id,name:m.name,district:m.district};
+   await c.query('INSERT INTO admin_audit_events(action,target_type,target_id,notes,admin_account_id) VALUES($1,$2,$3,$4,$5)',['merchant_approved','merchant',aid,'MANUAL_VERIFIED: '+note,reviewerId]);return {id:m.id,name:m.name,district:m.district};
   });},
-  async myManagedMerchants(uid){return many("SELECT vm.id,vm.name,vm.category,vm.district,vm.status,mm.role FROM verified_merchants vm JOIN merchant_members mm ON mm.merchant_id=vm.id WHERE mm.user_id=$1 AND mm.status='active' AND vm.status='active' ORDER BY vm.created_at DESC",[uid]);},
-  async myMerchantServices(uid,mid){if(!await member(uid,mid,['owner','manager','staff']))return null;return (await many('SELECT * FROM service_catalog WHERE merchant_id=$1 ORDER BY created_at DESC LIMIT 100',[mid])).map(service);},
+  async myManagedMerchants(uid){return many("SELECT vm.id,vm.name,vm.category,vm.district,vm.status,mm.role FROM verified_merchants vm JOIN merchant_members mm ON mm.merchant_id=vm.id WHERE mm.user_id=$1 AND mm.status='active' AND mm.role='owner' AND vm.status='active' ORDER BY vm.created_at DESC",[uid]);},
+  async myMerchantServices(uid,mid,opts){return wrap(async c=>{
+   if(!await lockOwner(c,uid,mid))return null;
+   const rows=await c.query(`SELECT *,CASE WHEN $5 THEN created_at::text END AS "_cursorTime" FROM service_catalog
+    WHERE merchant_id=$1 AND ($2::timestamptz IS NULL OR (created_at,id)<($2,$3::uuid))
+    ORDER BY created_at DESC,id DESC LIMIT $4`,[mid,...cursorValues(opts),!!opts]);
+   return rows.rows.map(service);
+  });},
   async createMerchantService(uid,mid,v){return wrap(async c=>{
-   // Serialize staff revocation against publishing a new service. A role check
-   // before acquiring the DB connection alone is not sufficient.
-   const rights=await c.query(`SELECT mm.role FROM merchant_members mm
-     JOIN verified_merchants vm ON vm.id=mm.merchant_id
-     WHERE mm.user_id=$1 AND mm.merchant_id=$2 AND mm.status='active'
-       AND mm.role IN ('owner','manager') AND vm.status='active'
-     FOR SHARE OF mm, vm`,[uid,mid]);
-   if(!rights.rows.length)return null;
+   // Keep the active owner and merchant locked while creating the service.
+   if(!await lockOwner(c,uid,mid))return null;
    const ids=v.imageIds||[];
    const photos=await c.query('SELECT id FROM content_images WHERE user_id=$1 AND id=ANY($2::uuid[]) FOR SHARE',[uid,ids]);
    if(photos.rows.length!==ids.length)throw new (require('./rules').ApiError)(400,'IMAGE_NOT_OWNED','图片无效或不属于当前用户');
@@ -40,16 +65,8 @@ function pgOperations(pool){
    const from=action==='pause'?'published':'draft';
    const to=action==='pause'?'draft':'pending_review';
    return wrap(async c=>{
-    // Revoke/role-change must serialize with the business mutation.
-    // A membership check outside this transaction is stale as soon as it returns.
-    // FOR SHARE conflicts with the owner's UPDATE/DELETE on this membership,
-    // so once revocation commits, a later status action cannot use old rights.
-    const rights=await c.query(`SELECT mm.role FROM merchant_members mm
-      JOIN verified_merchants vm ON vm.id=mm.merchant_id
-      WHERE mm.merchant_id=$2 AND mm.user_id=$1 AND mm.status='active'
-        AND mm.role IN ('owner','manager') AND vm.status='active'
-      FOR SHARE OF mm, vm`,[uid,mid]);
-    if(!rights.rows.length)return null;
+    // A concurrent ownership or merchant status change must wait for this action.
+    if(!await lockOwner(c,uid,mid))return null;
     // Locking the merchant membership above also protects the audit operation.
     // The status condition prevents resubmitting a platform-disabled service.
     const row=(await c.query(`UPDATE service_catalog s SET status=$3
@@ -62,20 +79,22 @@ function pgOperations(pool){
     return service(row);
    });
   },
-  async myMerchantBookings(uid,mid){if(!await member(uid,mid,['owner','manager','staff']))return null;await pool.query("UPDATE booking_requests b SET status='expired',updated_at=now() FROM service_catalog s WHERE b.service_id=s.id AND s.merchant_id=$1 AND b.status='pending_confirm' AND b.hold_expires_at<=now()",[mid]);return (await many('SELECT b.*,s.title AS service_title FROM booking_requests b JOIN service_catalog s ON s.id=b.service_id WHERE s.merchant_id=$1 ORDER BY b.created_at DESC LIMIT 100',[mid])).map(book);},
+  async myMerchantBookings(uid,mid,opts){return wrap(async c=>{
+   if(!await lockOwner(c,uid,mid))return null;
+   await c.query(`UPDATE booking_requests b SET status='expired',updated_at=now() FROM service_catalog s
+    WHERE b.service_id=s.id AND s.merchant_id=$1 AND b.status='pending_confirm' AND b.hold_expires_at<=now()`,[mid]);
+   const rows=await c.query(`SELECT b.*,s.title AS service_title,CASE WHEN $5 THEN b.created_at::text END AS "_cursorTime"
+    FROM booking_requests b JOIN service_catalog s ON s.id=b.service_id
+    WHERE s.merchant_id=$1 AND ($2::timestamptz IS NULL OR (b.created_at,b.id)<($2,$3::uuid))
+    ORDER BY b.created_at DESC,b.id DESC LIMIT $4`,[mid,...cursorValues(opts),!!opts]);
+   return rows.rows.map(book);
+  });},
   async actOnMerchantBooking(uid,mid,bid,action){
    const map={confirm:['pending_confirm','confirmed'],decline:['pending_confirm','declined'],complete:['confirmed','completed']};
    if(!map[action])return false;
    return wrap(async c=>{
-    // Lock the authenticated merchant membership until this action commits.
-    // A simultaneous owner revocation cannot complete before the write while
-    // leaving the revoked staff account free to change the booking.
-    const rights=await c.query(`SELECT mm.role FROM merchant_members mm
-      JOIN verified_merchants vm ON vm.id=mm.merchant_id
-      WHERE mm.user_id=$1 AND mm.merchant_id=$2 AND mm.status='active'
-        AND mm.role IN ('owner','manager','staff') AND vm.status='active'
-      FOR SHARE OF mm, vm`,[uid,mid]);
-    if(!rights.rows.length)return null;
+    // Lock the active owner until the booking transition commits.
+    if(!await lockOwner(c,uid,mid))return null;
     await c.query(`UPDATE booking_requests b SET status='expired',updated_at=now()
       FROM service_catalog s WHERE b.id=$1 AND b.service_id=s.id AND s.merchant_id=$2
       AND b.status='pending_confirm' AND b.hold_expires_at<=clock_timestamp()`,[bid,mid]);
@@ -88,12 +107,6 @@ function pgOperations(pool){
     return book(updated)||false;
    });
   },
-  async merchantMembers(uid,mid){if(!await member(uid,mid,['owner']))return null;return many('SELECT id,merchant_id AS "merchantId",user_id AS "userId",role,status FROM merchant_members WHERE merchant_id=$1 ORDER BY role,user_id',[mid]);},
-  async addMerchantMember(uid,mid,target,role){if(!await member(uid,mid,['owner']))return null;
-   const exists=await one('SELECT id FROM app_users WHERE id=$1',[target]);if(!exists)return false;
-   // No escalation or transfer of ownership through staff management.
-   const r=await one("INSERT INTO merchant_members(merchant_id,user_id,role) VALUES($1,$2,$3) ON CONFLICT(merchant_id,user_id) DO UPDATE SET role=EXCLUDED.role,status='active' WHERE merchant_members.role!='owner' RETURNING id,merchant_id AS \"merchantId\",user_id AS \"userId\",role,status",[mid,target,role]);return r||false;},
-  async removeMerchantMember(uid,mid,target){if(!await member(uid,mid,['owner']))return null;return !!(await one("UPDATE merchant_members SET status='removed' WHERE merchant_id=$1 AND user_id=$2 AND role!='owner' AND status='active' RETURNING id",[mid,target]));},
   async publicReportTarget(type,target){const table=type==='publication'?'publications':'service_catalog';return !!(await one(`SELECT id FROM ${table} WHERE id=$1 AND status='published'`,[target]));},
   async createReport(uid,v){const r=await one("INSERT INTO content_reports(user_id,target_type,target_id,reason,description) VALUES($1,$2,$3,$4,$5) ON CONFLICT (user_id,target_type,target_id) WHERE status='pending' DO UPDATE SET reason=EXCLUDED.reason,description=EXCLUDED.description RETURNING *",[uid,v.targetType,v.targetId,v.reason,v.description]);return {id:r.id,status:r.status,targetType:r.target_type,targetId:r.target_id};},
   async reportsQueue(){return many("SELECT id,user_id AS \"userId\",target_type AS \"targetType\",target_id AS \"targetId\",reason,description,status FROM content_reports WHERE status='pending' ORDER BY created_at LIMIT 100");},

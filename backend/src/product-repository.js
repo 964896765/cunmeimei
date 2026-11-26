@@ -20,7 +20,7 @@ function publicationExtras(input,{validateForm=true}={}){
  require('./geography').cityReference(clean.cityCode,clean.districtCode);
  const images=input.imageIds===undefined?[]:input.imageIds;
  if(!Array.isArray(images)||images.length>6||images.some(x=>!uuid(x))||new Set(images).size!==images.length)throw new ApiError(400,'INVALID_IMAGES','最多添加六张不同图片');
- if(validateForm&&['2','3'].includes(clean.templateVersion)){const error=require('../../miniprogram/utils/publication-schemas').formError(input.type,{...input,attributes:clean,imageIds:images});if(error)throw new ApiError(400,'INVALID_FORM',error);}
+ if(validateForm&&['2','3','4'].includes(clean.templateVersion)){const error=require('../../miniprogram/utils/publication-schemas').formError(input.type,{...input,attributes:clean,imageIds:images});if(error)throw new ApiError(400,'INVALID_FORM',error);}
  return {attributes:clean,imageIds:images,clientKey:input.clientKey,...(input.contactSettings===undefined?{}:{contactSettings:require('./trust-policy').contactSettings(input.contactSettings)}),...(input.sourceDraftRevision===undefined?{}:{sourceDraftRevision:input.sourceDraftRevision})};
 }
 function validatePublicationSubmission(input,{existingAttributes}={}){
@@ -107,7 +107,7 @@ function attachProductRepository(repo,pool){
   return {...row,userId:row.user_id,detail:row.description,imageIds:row.image_ids,attributes:row.attributes};
  });
  repo.editMerchantService=async(uid,mid,id,v)=>tx(async c=>{
-  const rights=await c.query("SELECT mm.role FROM merchant_members mm JOIN verified_merchants vm ON vm.id=mm.merchant_id WHERE mm.user_id=$1 AND mm.merchant_id=$2 AND mm.status='active' AND mm.role IN ('owner','manager') AND vm.status='active' FOR SHARE OF mm,vm",[uid,mid]);
+  const rights=await c.query("SELECT mm.role FROM merchant_members mm JOIN verified_merchants vm ON vm.id=mm.merchant_id WHERE mm.user_id=$1 AND mm.merchant_id=$2 AND mm.status='active' AND mm.role='owner' AND vm.status='active' FOR SHARE OF mm,vm",[uid,mid]);
   if(!rights.rows.length)return null;
   const current=(await c.query("SELECT image_ids FROM service_catalog WHERE id=$1 AND merchant_id=$2 AND status IN ('published','draft','pending_review') FOR UPDATE",[id,mid])).rows[0];
   if(!current)return false;
@@ -157,7 +157,7 @@ function attachProductRepository(repo,pool){
   i.user_id=$2 OR EXISTS(SELECT 1 FROM publications p WHERE i.id=ANY(p.image_ids) AND (NOT p.is_test OR $3::boolean) AND ${visible})
   OR EXISTS(SELECT 1 FROM service_catalog s JOIN verified_merchants m ON m.id=s.merchant_id
    WHERE i.id=ANY(s.image_ids) AND m.status='active' AND (
-    EXISTS(SELECT 1 FROM merchant_members mm WHERE mm.merchant_id=m.id AND mm.user_id=$2 AND mm.status='active')
+    EXISTS(SELECT 1 FROM merchant_members mm WHERE mm.merchant_id=m.id AND mm.user_id=$2 AND mm.status='active' AND mm.role='owner')
     OR (s.status='published' AND public_service_source_ok(s.id) AND (NOT s.is_test OR $3::boolean) AND EXISTS(SELECT 1 FROM service_regions r WHERE r.name=s.district AND r.enabled))
    ))
  )`,[id,uid,includeTest]);

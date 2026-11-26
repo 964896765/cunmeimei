@@ -2,9 +2,9 @@
 const schemas=require('../../utils/publication-schemas');
 Component({
  options:{styleIsolation:'apply-shared'},
- properties:{kind:String,attributes:Object,disabled:Boolean,readOnly:Boolean,appearance:String},
+ properties:{kind:String,attributes:Object,disabled:Boolean,readOnly:Boolean,appearance:String,hideIntent:Boolean},
  data:{fields:[],notice:''},
- observers:{'kind, attributes'(kind,attributes){const schema=schemas.get(kind);this.setData({fields:schemas.fieldsFor(kind,attributes).map(x=>({...x,maxLength:x.maxLength||80,value:attributes?.[x.key]||''})),notice:schema?.notice||''});}},
+ observers:{'kind, attributes, hideIntent'(kind,attributes,hideIntent){const schema=schemas.get(kind);this.setData({fields:schemas.fieldsFor(kind,attributes).filter(x=>!hideIntent||x.key!=='goodsIntent').map(x=>({...x,maxLength:x.maxLength||80,value:attributes?.[x.key]||''})),notice:schema?.notice||''});}},
  methods:{
   inputField(e){this.emit(e.currentTarget.dataset.field,e.detail.value);},
   focusField(e){this.setData({focusedField:e.currentTarget.dataset.field});},blurField(){this.setData({focusedField:''});},

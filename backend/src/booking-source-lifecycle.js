@@ -49,7 +49,7 @@ function attachBookingSourceLifecycle(repo, pool) {
         JOIN verified_merchants merchant
           ON merchant.id = member.merchant_id AND merchant.status = 'active'
         WHERE member.merchant_id = $1 AND member.status = 'active'
-          AND member.role IN ('owner', 'manager', 'staff')
+          AND member.role='owner'
           AND member.user_id <> $2
       `, [booking.merchant_id, booking.user_id]);
     }

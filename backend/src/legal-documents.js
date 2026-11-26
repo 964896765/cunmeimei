@@ -26,8 +26,11 @@ function documents(config = {}) {
  const render = template => template.replace(/\{\{([A-Z_]+)\}\}/g, (token,key) => values[key] ?? token);
  const terms = render(termsTemplate);
  const privacy = render(privacyTemplate);
+ const productionReady = configured && contactAddress.length >= 5 && contactAddress.length <= 250 &&
+   /^\+?[\d][\d ()-]{5,22}$/.test(contactPhone) && contactPhone.replace(/\D/g,'').length >= 7 &&
+   !/\{\{[A-Z_]+\}\}|【(?:填写|待补充)[^】]*】/.test(terms + privacy);
  const hash = crypto.createHash('sha256').update(JSON.stringify([TERMS,PRIVACY,terms,privacy])).digest('hex');
- return {brand:BRAND,configured,operatorName,contactEmail,termsVersion:TERMS,privacyVersion:PRIVACY,hash,terms,privacy};
+ return {brand:BRAND,configured,productionReady,operatorName,contactEmail,termsVersion:TERMS,privacyVersion:PRIVACY,hash,terms,privacy};
 }
 
 function consent(value, docs) {

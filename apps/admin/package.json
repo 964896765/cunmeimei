@@ -1,0 +1,7 @@
+{
+  "name": "cunmeimei-admin",
+  "private": true,
+  "scripts": {
+    "build": "node build.mjs"
+  }
+}

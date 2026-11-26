@@ -14,7 +14,7 @@ async function setup(t){
  const adminLogin=await api('/admin/api/login','POST',{role:'superadmin',password:'test-strong-admin-password'});
  return {api,auth,repo,cookie:adminLogin.cookie,csrf:adminLogin.data.csrf};
 }
-test('merchant review -> scoped staff -> service moderation -> bookings and reports',async t=>{
+test('merchant review -> owner-only service moderation -> bookings and reports',async t=>{
  const {api,auth,cookie,csrf}=await setup(t);
  const owner=await auth('owner'),staff=await auth('staff'),other=await auth('other');
  const apply=await api('/api/v1/merchant-applications','POST',{name:'云间维修服务',category:'维修',district:'中心街道'},owner.token);
@@ -37,16 +37,16 @@ test('merchant review -> scoped staff -> service moderation -> bookings and repo
  assert.equal((await api('/admin/api/review-service','POST',{id:sid,status:'published'},'',cookie,csrf)).status,200);
  assert.equal((await api('/api/v1/items/'+sid)).status,200);
  const memberPath=`/api/v1/merchants/${mid}/members`;
- assert.equal((await api(memberPath,'POST',{userId:other.userId,role:'owner'},owner.token)).status,400);
- assert.equal((await api(memberPath,'POST',{userId:staff.userId,role:'staff'},other.token)).status,403);
- assert.equal((await api(memberPath,'POST',{userId:staff.userId,role:'staff'},owner.token)).status,200);
+ assert.equal((await api(memberPath,'POST',{userId:other.userId,role:'owner'},owner.token)).status,410);
+ assert.equal((await api(memberPath,'POST',{userId:staff.userId,role:'staff'},other.token)).status,410);
+ assert.equal((await api(memberPath,'POST',{userId:staff.userId,role:'staff'},owner.token)).status,410);
  assert.equal((await api(createPath,'POST',{title:'店员不得发服务',description:'应被 RBAC 阻止的服务创建请求',price:'0'},staff.token)).status,403);
  const book=await api('/api/v1/bookings','POST',{serviceId:sid,date:'2099-11-01',time:'10:00',remark:'需要换插座'},other.token);assert.equal(book.status,201);const bid=book.data.booking.id;
  assert.equal((await api(`/api/v1/merchants/${mid}/bookings`,'GET',undefined,other.token)).status,403);
- assert.equal((await api(`/api/v1/merchants/${mid}/bookings`,'GET',undefined,staff.token)).data.items.length,1);
+ assert.equal((await api(`/api/v1/merchants/${mid}/bookings`,'GET',undefined,staff.token)).status,403);
  const act=`/api/v1/merchants/${mid}/bookings/${bid}/action`;
- assert.equal((await api(act,'POST',{action:'complete'},staff.token)).status,409,'must confirm before completion');
- assert.equal((await api(act,'POST',{action:'confirm'},staff.token)).status,200);
+ assert.equal((await api(act,'POST',{action:'complete'},owner.token)).status,409,'must confirm before completion');
+ assert.equal((await api(act,'POST',{action:'confirm'},owner.token)).status,200);
  assert.equal((await api('/api/v1/bookings/'+bid+'/cancel','POST',{},other.token)).status,409);
  assert.equal((await api(act,'POST',{action:'complete'},owner.token)).status,200);
  assert.equal((await api(act,'POST',{action:'complete'},owner.token)).status,409);
@@ -55,8 +55,8 @@ test('merchant review -> scoped staff -> service moderation -> bookings and repo
  assert.equal((await api('/admin/api/review-report','POST',{id:rpt.data.report.id,decision:'removed',note:'调查确认违规'},'',cookie,csrf)).status,200);
  assert.equal((await api('/api/v1/items/'+sid)).status,404);
  assert.equal((await api('/api/v1/reports','POST',{targetType:'service',targetId:sid,reason:'spam'},other.token)).status,404);
- assert.equal((await api(memberPath,'GET',undefined,staff.token)).status,403);
- assert.equal((await api(memberPath+'/'+staff.userId+'/remove','POST',{},owner.token)).status,200);
+ assert.equal((await api(memberPath,'GET',undefined,staff.token)).status,410);
+ assert.equal((await api(memberPath+'/'+staff.userId+'/remove','POST',{},owner.token)).status,410);
  assert.equal((await api(`/api/v1/merchants/${mid}/bookings`,'GET',undefined,staff.token)).status,403);
 });
 test('cross-merchant isolation and publication reports do not leak pending content',async t=>{
@@ -70,8 +70,8 @@ test('cross-merchant isolation and publication reports do not leak pending conte
  const aId=await approvedOwner(a,'AAAA'),bId=await approvedOwner(b,'BBBB');
  assert.equal((await api(`/api/v1/merchants/${bId}/services`,'GET',undefined,a.token)).status,403);
  assert.equal((await api(`/api/v1/merchants/${bId}/bookings`,'GET',undefined,a.token)).status,403);
- assert.equal((await api(`/api/v1/merchants/${bId}/members`,'GET',undefined,a.token)).status,403);
- assert.equal((await api(`/api/v1/merchants/${bId}/members`,'POST',{userId:visitor.userId,role:'staff'},a.token)).status,403);
+ assert.equal((await api(`/api/v1/merchants/${bId}/members`,'GET',undefined,a.token)).status,410);
+ assert.equal((await api(`/api/v1/merchants/${bId}/members`,'POST',{userId:visitor.userId,role:'staff'},a.token)).status,410);
  const pub=await api('/api/v1/publications','POST',{...residentFields(),title:'出售闲置电动车',type:'used',detail:'个人用车正常，无需立即转账',district:'中心街道',price:'500'},a.token);assert.equal(pub.status,201);
  const pid=pub.data.publication.id;
  assert.equal((await api('/api/v1/reports','POST',{targetType:'publication',targetId:pid,reason:'spam'},visitor.token)).status,404,'no reporting invisible pending data');
@@ -80,5 +80,5 @@ test('cross-merchant isolation and publication reports do not leak pending conte
  const reportedAgain=await api('/api/v1/reports','POST',{targetType:'publication',targetId:pid,reason:'false_info'},visitor.token);assert.equal(reportedAgain.data.report.id,reported.data.report.id,'one pending report per user per target');
  assert.equal((await api('/admin/api/review-report','POST',{id:reported.data.report.id,decision:'dismissed',note:'信息无明显异常'},'',cookie,csrf)).status,200);
  assert.equal((await api('/api/v1/items/'+pid)).status,200,'dismissed report must not remove visible item');
- assert.equal((await api(`/api/v1/merchants/${aId}/members`,'GET',undefined,a.token)).data.items[0].role,'owner');
+ assert.equal((await api('/api/v1/me/merchants','GET',undefined,a.token)).data.items[0].id,aId);
 });

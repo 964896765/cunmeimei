@@ -20,7 +20,7 @@ function fromEnvironment(env = process.env) {
   const client = new sdk.default({
     accessKeyId, accessKeySecret, endpoint: host, protocol: 'HTTPS', retryOptions: { retryable: false },
   });
-  return { pepper, send: makeSender(client, sdk.SendSmsRequest, { signName, templateCode }) };
+  return { pepper, budget:require('./sms-limits').budgets(env), send: makeSender(client, sdk.SendSmsRequest, { signName, templateCode }) };
 }
 
 function makeSender(client, SendSmsRequest, { signName, templateCode }) {

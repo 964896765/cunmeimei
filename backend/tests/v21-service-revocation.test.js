@@ -10,7 +10,7 @@ function fakePool({authorized=true,hasService=true,auditFailure=false}={}){
  const calls=[];
  const client={async query(sql,args){
   calls.push({sql,args});
-  if(sql.includes('SELECT mm.role'))return {rows:authorized?[{role:'manager'}]:[]};
+  if(sql.includes('SELECT mm.role'))return {rows:authorized?[{role:'owner'}]:[]};
   if(sql.includes('coalesce(max(content_revision)'))return {rows:[{revision:1}]};
   if(sql.includes('UPDATE service_catalog'))return {rows:hasService?[{id:'service-id',merchant_id:'shop',status:args[2]}]:[]};
   if(auditFailure&&sql.includes('INSERT INTO admin_audit_events'))throw new Error('audit unavailable');
@@ -34,11 +34,11 @@ test('V0.21: revoked manager cannot pause/resubmit service or write audit',async
  }
 });
 
-test('V0.21: authorized manager locks membership before changing service state',async()=>{
+test('V0.21: owner locks membership before changing service state',async()=>{
  for(const [action,expectedStatus,expectedOrigin] of [
   ['pause','draft','published'],['resubmit','pending_review','draft']]){
   const {pool,calls}=fakePool();
-  const result=await pgOperations(pool).changeMerchantServiceStatus('manager','shop','service-id',action,require('./helpers/publication-confirmation').acceptedConsent());
+  const result=await pgOperations(pool).changeMerchantServiceStatus('owner','shop','service-id',action,require('./helpers/publication-confirmation').acceptedConsent());
   assert.equal(result.status,expectedStatus);
   const lockIndex=calls.findIndex(c=>c.sql.includes('SELECT mm.role'));
   const updateIndex=calls.findIndex(c=>c.sql.includes('UPDATE service_catalog'));
@@ -52,13 +52,13 @@ test('V0.21: authorized manager locks membership before changing service state',
 
 test('V0.21: stale or platform-disabled service cannot be revived or audited',async()=>{
  const {pool,calls}=fakePool({hasService:false});
- assert.equal(await pgOperations(pool).changeMerchantServiceStatus('manager','shop','service-id','resubmit'),false);
+ assert.equal(await pgOperations(pool).changeMerchantServiceStatus('owner','shop','service-id','resubmit'),false);
  assert.equal(calls.some(c=>c.sql.includes('INSERT INTO admin_audit_events')),false);
 });
 
 test('V0.21: failure to audit service transition rolls back transaction',async()=>{
  const {pool,calls}=fakePool({auditFailure:true});
- await assert.rejects(()=>pgOperations(pool).changeMerchantServiceStatus('manager','shop','service-id','pause'),/audit unavailable/);
+ await assert.rejects(()=>pgOperations(pool).changeMerchantServiceStatus('owner','shop','service-id','pause'),/audit unavailable/);
  assert.ok(calls.some(c=>c.sql==='ROLLBACK'));
  assert.ok(!calls.some(c=>c.sql==='COMMIT'));
  assert.equal(calls.at(-1).sql,'RELEASE');
@@ -86,10 +86,11 @@ test('V0.21 HTTP: role revocation takes effect before service resubmission',asyn
  const created=await req(`/api/v1/merchants/${mid}/services`,'POST',{title:'家电维修预约',description:'验证撤销经理角色后不能重新发布服务',price:'50'},{token:owner.token});
  assert.equal(created.status,201);const sid=created.data.service.id;
  assert.equal((await req('/admin/api/review-service','POST',{id:sid,status:'published'},admin)).status,200);
- assert.equal((await req(`/api/v1/merchants/${mid}/members`,'POST',{userId:manager.userId,role:'manager'},{token:owner.token})).status,200);
+ assert.equal((await req(`/api/v1/merchants/${mid}/members`,'POST',{userId:manager.userId,role:'manager'},{token:owner.token})).status,410);
  const route=`/api/v1/merchants/${mid}/services/${sid}/action`;
- assert.equal((await req(route,'POST',{action:'pause'},{token:manager.token})).status,200);
- assert.equal((await req(`/api/v1/merchants/${mid}/members/${manager.userId}/remove`,'POST',{}, {token:owner.token})).status,200);
+ assert.equal((await req(route,'POST',{action:'pause'},{token:owner.token})).status,200);
+ assert.equal((await req(route,'POST',{action:'pause'},{token:manager.token})).status,403);
+ assert.equal((await req(`/api/v1/merchants/${mid}/members/${manager.userId}/remove`,'POST',{}, {token:owner.token})).status,410);
  assert.equal((await req(route,'POST',{action:'resubmit'},{token:manager.token})).status,403);
  assert.equal((await req(route,'POST',{action:'resubmit'},{token:owner.token})).status,200);
  assert.equal((await req('/api/v1/items/'+sid)).status,404,'awaiting approval is not public');
