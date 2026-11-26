@@ -172,7 +172,7 @@ test('real PostgreSQL: migration, concurrent slot claim, expiry and schema check
    assert.equal(await repo.changeMerchantServiceStatus(previousManager,verified.id,pausedService.id,'resubmit'),null);
    assert.equal((await pool.query('SELECT status FROM service_catalog WHERE id=$1',[pausedService.id])).rows[0].status,'draft');
    assert.equal((await repo.changeMerchantServiceStatus(first,verified.id,pausedService.id,'resubmit',acceptedConsent())).status,'pending_review');
-   assert.equal(await repo.changeMerchantServiceStatus(revokedManager,verified.id,pausedService.id,'pause'),null);
+   assert.equal(await repo.changeMerchantServiceStatus(previousManager,verified.id,pausedService.id,'pause'),null);
    await t.test('city code filtering precedes pagination and legacy rows are never guessed into a city',async()=>{
     for(const [cityCode,title]of [['441900','city geo one'],['440100','city geo other'],['','city geo legacy']]){
      const row=await repo.createPublication(first,{publicationConsent:acceptedConsent(),type:'used',title,description:'isolated geographic fixture only',district:'中心街道',price:'10',attributes:cityCode?{cityCode}:{}});await repo.reviewPublication(row.id,'published','');
