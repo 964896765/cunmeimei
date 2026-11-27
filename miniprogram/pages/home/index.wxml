@@ -75,10 +75,7 @@
   </view>
   <view class="home-dock-row">
    <button class="dock-icon merchant-dock-icon" data-panel="merchant" bindtap="toggleDock" aria-label="商家入驻" aria-expanded="{{dockPanel==='merchant'}}">
-    <view class="dock-store" aria-hidden="true">
-     <view class="dock-store-awning"><view></view><view></view><view></view></view>
-     <view class="dock-store-front"><view class="dock-store-door"></view></view>
-    </view>
+    <view class="dock-application" aria-hidden="true"></view>
    </button>
    <view class="dock-panel {{dockPanel==='merchant'?'is-open':''}}">
     <block wx:if="{{dockPanel==='merchant'}}">

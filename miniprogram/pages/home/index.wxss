@@ -122,12 +122,9 @@
 .dock-glyph { --dock-glyph-size:46rpx; display:block; width:var(--dock-glyph-size); height:var(--dock-glyph-size); overflow:hidden; }
 /* Clip the source image above the glyph box so only its theme-colored silhouette shows. */
 .dock-glyph image { display:block; width:100%; height:100%; filter:drop-shadow(0 var(--dock-glyph-size) 0 currentColor); transform:translateY(-100%); }
-.dock-store { position:relative; width:40rpx; height:38rpx; }
-.dock-store-awning { position:absolute; inset:2rpx 1rpx auto; display:flex; height:14rpx; border-top:2rpx solid currentColor; }
-.dock-store-awning>view { flex:1; border:2rpx solid currentColor; border-top:0; border-radius:0 0 7rpx 7rpx; }
-.dock-store-awning>view+view { margin-left:-2rpx; }
-.dock-store-front { position:absolute; inset:16rpx 4rpx 2rpx; display:flex; align-items:flex-end; justify-content:center; border:2rpx solid currentColor; border-top:0; border-radius:0 0 4rpx 4rpx; }
-.dock-store-door { box-sizing:border-box; width:10rpx; height:12rpx; border:2rpx solid currentColor; border-bottom:0; border-radius:3rpx 3rpx 0 0; }
+.dock-application { position:relative; box-sizing:border-box; width:33rpx; height:39rpx; border:2rpx solid currentColor; border-radius:7rpx; }
+.dock-application::before { content:''; position:absolute; top:8rpx; left:50%; width:14rpx; height:2rpx; border-radius:2rpx; background:currentColor; transform:translateX(-50%); }
+.dock-application::after { content:''; position:absolute; top:60%; left:50%; width:14rpx; height:7rpx; border:solid currentColor; border-width:0 0 2rpx 2rpx; transform:translate(-50%,-50%) rotate(-45deg); }
 .dock-panel { display:flex; align-items:center; flex-shrink:0; width:0; height:62rpx; overflow:hidden; border-radius:20rpx; transition:width 180ms ease; }
 .dock-panel.is-open { width:min(565rpx,calc(100vw - 112rpx)); background:var(--card-glass); }
 .dock-stream { flex:1; min-width:0; height:100%; }
