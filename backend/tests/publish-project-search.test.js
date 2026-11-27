@@ -74,7 +74,11 @@ test('publish toolbar offers project search and publishing tools without map nav
  const {page}=publish();
  const markup=fs.readFileSync(path.resolve(__dirname,'../../miniprogram/pages/publish/index.wxml'),'utf8');
  assert.match(markup,/class="publish-search-entry" bindtap="toggleProjectSearch"/);
- assert.match(markup,/class="publish-tools-toggle[^"]*" bindtap="toggleTools"/);
+ assert.match(markup,/<button wx:if="{{!projectSearchOpen}}" class="publish-tools-toggle[^"]*" bindtap="toggleTools"[^\n]+\n\s*<button wx:else class="project-search-cancel" bindtap="closeProjectSearch"/);
+ page.toggleTools();
+ page.toggleProjectSearch();
+ assert.equal(page.data.toolsOpen,false);
+ assert.equal(page.data.projectSearchOpen,true);
  assert.doesNotMatch(markup,/openMap|publish-map-entry|\/pages\/map\//);
  assert.equal(page.openMap,undefined);
 });

@@ -63,7 +63,7 @@
 .quick-C04.illustrated,.quick-C06.illustrated { background:radial-gradient(ellipse at 48% 45%,#fff 6%,#e5e0ff 82%); }
 .quick-item text { display:block; overflow:hidden; padding:0 2rpx; white-space:nowrap; text-overflow:ellipsis; }
 .feed-tabs { position:sticky; top:var(--page-header,72px); z-index:20; display:flex; align-items:stretch; padding:0 6rpx; border:1rpx solid var(--home-edge); border-bottom-color:var(--border); border-radius:28rpx 28rpx 0 0; background:var(--card-glass); }
-.feed-tab { position:relative; flex:1; min-height:40px; margin:0; padding:10rpx 0; border:0; background:transparent; color:var(--ink); font-size:24rpx; white-space:nowrap; line-height:1.5; }
+.feed-tab { position:relative; flex:1; min-height:44px; margin:0; padding:10rpx 0; border:0; background:transparent; color:var(--ink); font-size:27rpx; font-weight:550; white-space:nowrap; line-height:1.5; }
 .feed-tab.selected { color:var(--link); font-weight:750; }
 .feed-tab.selected::before { content:''; position:absolute; left:29%; right:29%; bottom:6rpx; height:4rpx; border-radius:5rpx; background:var(--link); }
 .feed-more { width:100%; min-height:88rpx; margin:0; padding:20rpx; border:0; background:transparent; color:var(--link); font-size:25rpx; }
@@ -87,7 +87,7 @@
 .large-text .quick-item { min-height:130rpx; font-size:26rpx; }
 .large-text .quick-item text { white-space:normal; }
 .large-text .feed-tabs { flex-wrap:wrap; }
-.large-text .feed-tab { flex-basis:40%; font-size:28rpx; }
+.large-text .feed-tab { flex-basis:40%; font-size:31rpx; }
 .large-text .featured-section { --home-card-title:30rpx; --home-card-meta:27rpx; --home-card-price:32rpx; --home-card-lines:2; }
 .large-text .home-search-slot.is-compact .home-city { font-size:23rpx; }
 .large-text .home-search-slot.is-compact search-bar { flex-basis:0; --search-font:23rpx; }
@@ -119,18 +119,11 @@
 .home-dock-row { display:flex; align-items:center; gap:7rpx; }
 .dock-icon,.dock-panel.is-open { border:1rpx solid var(--glass-line); background:var(--glass-surface); box-shadow:var(--glass-shadow); pointer-events:auto; }
 .dock-icon { display:grid; place-items:center; width:62rpx; height:62rpx; min-width:32px; min-height:32px; padding:0; margin:0; border-radius:20rpx; border-color:var(--home-edge); background:var(--home-panel); color:var(--link); }
-.dock-megaphone,.dock-crown { width:36rpx; height:29rpx; }
-.dock-megaphone { position:relative; }
-.dock-megaphone-horn {
- position:absolute; inset:0 8rpx 4rpx 0; background:currentColor; transform:rotate(-11deg);
- clip-path:polygon(evenodd,
-  0 33%,34% 33%,100% 6%,100% 94%,34% 67%,0 67%,0 33%,
-  7% 40%,7% 60%,36% 60%,93% 83%,93% 17%,36% 40%,7% 40%);
-}
-.dock-megaphone::before { content:''; position:absolute; top:49%; left:23%; box-sizing:border-box; width:8rpx; height:11rpx; border:solid currentColor; border-width:0 2rpx 2rpx; border-radius:0 0 3rpx 3rpx; transform:rotate(-18deg); }
-.dock-megaphone::after { content:''; position:absolute; top:37%; right:0; width:5rpx; height:2rpx; border-radius:2rpx; background:currentColor; transform:rotate(-11deg); }
+.dock-glyph { --dock-glyph-size:41rpx; display:block; width:var(--dock-glyph-size); height:var(--dock-glyph-size); overflow:hidden; }
+/* Clip the source image above the glyph box so only its theme-colored silhouette shows. */
+.dock-glyph image { display:block; width:100%; height:100%; filter:drop-shadow(0 var(--dock-glyph-size) 0 currentColor); transform:translateY(-100%); }
 .dock-crown {
- background:currentColor;
+ width:36rpx; height:29rpx; background:currentColor;
  clip-path:polygon(evenodd,
   0 19%,26% 43%,50% 2%,74% 43%,100% 19%,86% 94%,14% 94%,0 19%,
   7% 31%,19% 88%,81% 88%,93% 31%,73% 50%,50% 12%,27% 50%,7% 31%);

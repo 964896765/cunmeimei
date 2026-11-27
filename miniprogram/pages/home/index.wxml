@@ -63,7 +63,7 @@
  <view class="home-dock">
   <view class="home-dock-row">
    <button class="dock-icon" data-panel="news" bindtap="toggleDock" aria-label="同城资讯" aria-expanded="{{dockPanel==='news'}}">
-    <view class="dock-megaphone" aria-hidden="true"><view class="dock-megaphone-horn"></view></view>
+    <view class="dock-glyph" aria-hidden="true"><image src="/assets/home-icons/news-entry.png" mode="aspectFit"/></view>
    </button>
    <view class="dock-panel {{dockPanel==='news'?'is-open':''}}">
     <block wx:if="{{dockPanel==='news'}}">
