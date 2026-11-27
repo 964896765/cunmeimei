@@ -29,7 +29,7 @@
   <view class="section-head section"><text class="section-title">我的门店</text><text class="more">{{merchants.length}} 家</text></view>
   <view class="card" wx:for="{{merchants}}" wx:key="id">
    <view class="section-title">{{item.name}}</view><view class="list-desc">{{item.category}} · {{item.district}} · 负责人</view><view class="list-desc">服务 {{item.servicesCount||0}} · 待确认 {{item.pendingBookings||0}} · 已完成 {{item.completedBookings||0}}</view>
-   <view wx:if="{{item.qualificationCurrent===false}}" class="notice">商家资质已到期，门店展示和新预约已暂停。请通过平台线下核验渠道办理续核。</view>
+   <view wx:if="{{item.qualificationCurrent===false}}" class="notice">{{item.qualificationRevoked?'商家资质已撤销':'商家资质已到期'}}，门店展示和新预约已暂停。请通过平台线下核验渠道申请复核。</view>
    <view class="merchant-actions"><button class="btn light" data-kind="services" data-id="{{item.id}}" bindtap="goPanel">服务管理</button><button class="btn light" data-kind="bookings" data-id="{{item.id}}" bindtap="goPanel">预约处理</button></view>
   </view>
   <view class="notice">服务先提交后台审核，通过后才对外展示。预约只是业务意向，不涉及收款或资金结算。</view>

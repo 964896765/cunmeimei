@@ -182,7 +182,66 @@ test('personal administration and offline merchant review use PostgreSQL, role g
   assert.equal((await request(renewalQueue,{auth:verifier})).data.items.length,0);
   for(const route of [storefront,publicService,slots])assert.equal((await request(route)).status,200);
   await visibleInListings(true);
-  assert.equal((await claimBooking({...claim('11'),clientKey:'renewal_test_booking_after'})).status,201);
+  const afterRenewal = await claimBooking({...claim('11'),clientKey:'renewal_test_booking_after'});
+  assert.equal(afterRenewal.status,201);
+
+  const revokeRoute = '/admin/api/merchant-applications/'+merchant.id+'/qualification-revocation';
+  const restoreRoute = '/admin/api/merchant-applications/'+merchant.id+'/qualification-reinstatement';
+  const revocation = {confirmed:true,previousEvidenceId:renewedApplication.offlineEvidenceId,
+    note:'隔离撤权测试确认经营主体的证照已被撤销'};
+  const revoke = (data,auth=verifier)=>request(revokeRoute,{method:'POST',auth,data});
+  assert.equal((await request(renewalQueue+'?scope=all',{auth:verifier})).data.items[0].id,merchant.id);
+  assert.equal((await revoke(revocation,operatorAuth)).status,403);
+  assert.equal((await revoke({...revocation,confirmed:false})).status,400);
+  assert.equal((await revoke({...revocation,previousEvidenceId:evidenceId})).status,409);
+  const revokeAttempts = await Promise.all([revoke(revocation),revoke(revocation)]);
+  assert.deepEqual(revokeAttempts.map(x=>x.status).sort(),[200,409]);
+  const revoked = await request(renewalQueue+'?scope=revoked',{auth:verifier});
+  assert.equal(revoked.data.items[0].id,merchant.id);
+  assert.ok(revoked.data.items[0].revokedAt);
+  for(const route of [storefront,publicService,slots])assert.equal((await request(route)).status,404);
+  await visibleInListings(false);
+  assert.equal((await claimBooking({...claim('12'),clientKey:'revoked_test_booking_12'})).status,404);
+  await assert.rejects(pool.query('INSERT INTO booking_requests(user_id,service_id,requested_at) VALUES($1,$2,$3)',
+    [historicalUser,published,date+'T12:00:00+08:00']),{code:'P0001',message:'MERCHANT_SUBJECT_UNAVAILABLE'});
+  assert.equal((await repo.myManagedMerchants(user))[0].qualificationRevoked,true);
+  assert.equal((await bookingAction(afterRenewal.data.booking.id,'confirm')).data.error,'MERCHANT_RENEWAL_REQUIRED');
+  assert.equal((await bookingAction(afterRenewal.data.booking.id,'decline')).status,200);
+
+  const restoration = {...renewed,previousEvidenceId:renewedApplication.offlineEvidenceId,
+    evidenceReference:'fixture:reinstatement-registration',validUntil:new Date(Date.now()+40*86400000).toISOString()};
+  assert.equal((await request(renewalRoute,{method:'POST',auth:verifier,data:restoration})).status,409);
+  assert.equal((await request(restoreRoute,{method:'POST',auth:operatorAuth,data:restoration})).status,403);
+  assert.equal((await request(restoreRoute,{method:'POST',auth:verifier,data:{...restoration,previousEvidenceId:evidenceId}})).status,409);
+  const restored = await request(restoreRoute,{method:'POST',auth:verifier,data:restoration});
+  assert.equal(restored.status,201);
+  assert.notEqual(restored.data.application.offlineEvidenceId,revocation.previousEvidenceId);
+  assert.equal((await request(renewalQueue+'?scope=revoked',{auth:verifier})).data.items.length,0);
+  assert.equal((await claimBooking({...claim('12'),clientKey:'reinstated_test_booking_12'})).status,201);
+  await visibleInListings(true);
+
+  const writer = await pool.connect();
+  let competingBooking;
+  try{
+    await writer.query('BEGIN');
+    const {rows:[writerInfo]} = await writer.query('SELECT pg_backend_pid() AS pid');
+    await writer.query('UPDATE merchant_applications SET qualification_revoked_at=now() WHERE id=$1',[merchant.id]);
+    competingBooking=claimBooking({...claim('13'),clientKey:'revocation_race_booking_13'});
+    let waiting=false;
+    for(let attempt=0;attempt<60&&!waiting;attempt++){
+      const {rows:[activity]}=await pool.query(`SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+        WHERE $1=ANY(pg_blocking_pids(pid)) AND query LIKE 'INSERT INTO booking_requests%') AS waiting`,[writerInfo.pid]);
+      waiting=activity.waiting;
+      if(!waiting)await new Promise(resolve=>setTimeout(resolve,50));
+    }
+    assert.equal(waiting,true,'new booking must wait for the qualification decision');
+    await writer.query('COMMIT');
+    assert.equal((await competingBooking).status,404);
+  }finally{
+    await writer.query('ROLLBACK');
+    writer.release();
+    if(competingBooking)await competingBooking.catch(()=>{});
+  }
 
   const disabled = {...created.data.item,active:false,currentPassword:password};
   assert.equal((await request('/admin/api/accounts/'+verifierId,{method:'PUT',auth:administrator,data:disabled})).status,200);
@@ -191,5 +250,7 @@ test('personal administration and offline merchant review use PostgreSQL, role g
   const trail = (await pool.query("SELECT action,admin_account_id FROM admin_audit_events WHERE target_id=ANY($1::uuid[])",[[merchant.id,verifierId]])).rows;
   assert.ok(trail.some(event => event.action==='merchant_approved' && event.admin_account_id===verifierId));
   assert.equal(trail.filter(event=>event.action==='merchant_qualification_renewed'&&event.admin_account_id===verifierId).length,1);
+  assert.equal(trail.filter(event=>event.action==='merchant_qualification_revoked'&&event.admin_account_id===verifierId).length,1);
+  assert.equal(trail.filter(event=>event.action==='merchant_qualification_reinstated'&&event.admin_account_id===verifierId).length,1);
   assert.ok(trail.some(event => event.action==='admin_account_disabled' && event.admin_account_id===first.id));
 });

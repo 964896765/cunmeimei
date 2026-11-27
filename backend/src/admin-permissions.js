@@ -52,7 +52,7 @@ const routes = [
   ['GET', /^\/admin\/api\/licenses\/[0-9a-f-]{36}$/i, 'qualification'],
   ['POST', /^\/admin\/api\/approve-merchant$/, 'qualification'],
   ['GET', /^\/admin\/api\/merchant-renewals$/, 'qualification'],
-  ['POST', /^\/admin\/api\/merchant-applications\/[0-9a-f-]{36}\/(?:offline-evidence|renewal)$/i, 'qualification'],
+  ['POST', /^\/admin\/api\/merchant-applications\/[0-9a-f-]{36}\/(?:offline-evidence|renewal|qualification-revocation|qualification-reinstatement)$/i, 'qualification'],
   [
     'POST',
     /^\/admin\/api\/trust\/users\/[0-9a-f-]{36}\/(?:identity|phone|qualification)$/i,

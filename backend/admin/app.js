@@ -97,7 +97,9 @@ function renderItems(rootId,entries,render){const root=el(rootId);root.replaceCh
 async function process(url,data,description){if(!await adminConfirm('确定执行“'+description+'”？'))return;await api(url,'POST',data);notify('处理成功');await reload();}
 function offlineEvidenceEditor(merchant,onSaved,{renewal=false}={}){
  const details=cell('details'),form=cell('form',null,'editor-form');
- details.append(cell('summary',renewal?'登记续核结果':merchant.offlineEvidenceId?'更新线下核验记录':'登记线下核验结果'),form);
+ const reinstatement=renewal&&!!merchant.revokedAt;
+ const title=reinstatement?'重新核验并恢复资质':renewal?'登记续核结果':merchant.offlineEvidenceId?'更新线下核验记录':'登记线下核验结果';
+ details.append(cell('summary',title),form);
  const fields=[
   ['registrationCode','经营主体登记编号',merchant.registrationCode,40],
   ['licenseHolder','登记主体名称',merchant.licenseHolder,120],
@@ -119,35 +121,48 @@ function offlineEvidenceEditor(merchant,onSaved,{renewal=false}={}){
  form.addEventListener('submit',async event=>{
   event.preventDefault();if(save.disabled)return;save.disabled=true;
   try{
-   if(!await adminConfirm('确认已完成线下核验，并已核对主体、材料来源及有效期。'))return;
+   const confirmation=reinstatement?'确认新的线下材料支持恢复同一经营主体的资质。恢复后，仍在上架状态的服务将重新公开并接受预约。':'确认已完成线下核验，并已核对主体、材料来源及有效期。';
+   if(!await adminConfirm(confirmation))return;
    const values=Object.fromEntries(Object.entries(controls).map(([key,control])=>[key,control.value.trim()]));
-   await api('/admin/api/merchant-applications/'+merchant.id+(renewal?'/renewal':'/offline-evidence'),'POST',{...values,
+   const action=reinstatement?'qualification-reinstatement':renewal?'renewal':'offline-evidence';
+   await api('/admin/api/merchant-applications/'+merchant.id+'/'+action,'POST',{...values,
     source:source.value,validUntil:expiry.value+'T23:59:59+08:00',previousEvidenceId:merchant.offlineEvidenceId||null,verified:true});
-   notify(renewal?'商家续核已保存':'线下核验记录已保存，待确认开通');
+   notify(reinstatement?'商家资质已恢复':renewal?'商家续核已保存':'线下核验记录已保存，待确认开通');
    if(renewal)await onSaved();
    else {await reload();if(onSaved)await onSaved();}
   }catch(error){notify(error.message);}finally{save.disabled=false;}
  });
  return details;
 }
+async function revokeMerchantQualification(merchant,scope){
+ const note=await adminPrompt('填写已核对的资质撤销依据及工单引用');
+ if(!note||!await adminConfirm('确认撤销「'+merchant.name+'」的主体资质。门店和可预约服务将停止公开，商家仍可处理已确认预约。'))return;
+ await api('/admin/api/merchant-applications/'+merchant.id+'/qualification-revocation','POST',{
+  previousEvidenceId:merchant.offlineEvidenceId||null,note,confirmed:true
+ });
+ notify('商家资质已撤销');
+ if(scope.value==='due')scope.value='revoked';
+ await loadMerchantRenewals();
+}
 let merchantRenewalGeneration=0;
 async function loadMerchantRenewals(cursor=''){
  const section=el('merchant-renewals');
  if(!section)return;
  const generation=++merchantRenewalGeneration;
- const paging=el('merchant-renewal-paging'),list=el('merchant-renewal-list');
+ const paging=el('merchant-renewal-paging'),list=el('merchant-renewal-list'),scope=el('merchant-qualification-scope');
  section.hidden=!(canRole('verifier')&&currentAdminAccount);
  paging.replaceChildren();list.replaceChildren();
- if(section.hidden)return;
+ if(section.hidden){scope.value='due';return;}
  try{
-  const data=await api('/admin/api/merchant-renewals'+(cursor?'?cursor='+encodeURIComponent(cursor):''));
+  const data=await api('/admin/api/merchant-renewals?scope='+scope.value+(cursor?'&cursor='+encodeURIComponent(cursor):''));
   if(generation!==merchantRenewalGeneration)return;
   renderItems('merchant-renewal-list',data.items,(root,item)=>{
    const expiry=item.validUntil&&new Date(item.validUntil);
    const date=expiry?expiry.toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai'}):'';
-   const validity=date?(expiry<=new Date()?'已到期 '+date:'有效期至 '+date):'待补录有效期';
+   const validity=item.revokedAt?'已撤销':date?(expiry<=new Date()?'已到期 '+date:'有效期至 '+date):'待补录有效期';
    const card=row(root,item.name,item.district+' · '+validity);
    card.append(offlineEvidenceEditor(item,()=>loadMerchantRenewals(),{renewal:true}));
+   if(!item.revokedAt)card.append(button('撤销资质',()=>revokeMerchantQualification(item,scope),true));
   });
   if(cursor)paging.append(button('返回第一页',()=>loadMerchantRenewals()));
   if(data.hasMore)paging.append(button('下一页',()=>loadMerchantRenewals(data.nextCursor)));
@@ -265,6 +280,7 @@ el('login-form').addEventListener('submit',async e=>{
  }catch(error){notify(error.message);}finally{submit.disabled=false;}
 });
 el('refresh').addEventListener('click',()=>reload().catch(e=>notify(e.message)));connected();
+el('merchant-qualification-scope')?.addEventListener('change',()=>loadMerchantRenewals());
 
 el('region-form').addEventListener('submit',async e=>{e.preventDefault();const name=el('region-name').value.trim();try{await api('/admin/api/regions','POST',{name});el('region-name').value='';notify('地区已创建');await reload();}catch(err){notify(err.message);}});
 

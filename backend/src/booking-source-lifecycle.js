@@ -3,6 +3,8 @@
 const {transaction} = require('./points-repository');
 
 const cancellationReason = 'industry_source_unavailable';
+const bookingSourceUnavailable = error => error.code === 'P0001'
+  && ['LINKED_SERVICE_UNAVAILABLE', 'MERCHANT_SUBJECT_UNAVAILABLE'].includes(error.message);
 
 function attachBookingSourceLifecycle(repo, pool) {
   repo.endUnavailableIndustryBookings = (bookingIds = null) => transaction(pool, async client => {
@@ -81,4 +83,4 @@ function attachBookingSourceLifecycle(repo, pool) {
   return repo;
 }
 
-module.exports = {attachBookingSourceLifecycle, cancellationReason};
+module.exports = {attachBookingSourceLifecycle, cancellationReason, bookingSourceUnavailable};

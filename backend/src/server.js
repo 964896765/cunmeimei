@@ -490,12 +490,24 @@ function createApp({repo,areas,allowDevLogin=false,adminPassword='',superAdminPa
   if(m==='GET'&&p==='/admin/api/merchant-renewals'){
    const session=admin(req),pagination=require('./cursor-page');
    if(!session.accountId||!repo.merchantRenewals)fail(403,'PERSONAL_VERIFIER_REQUIRED','续核资料须由个人核验账号查看');
+   const scope=url.searchParams.get('scope')||'due';
+   if(!['due','all','revoked'].includes(scope))fail(400,'INVALID_SCOPE','资质筛选范围无效');
    const opts=pagination.options(url);
-   return json(res,200,pagination.pack(await repo.merchantRenewals(opts),opts));
+   return json(res,200,pagination.pack(await repo.merchantRenewals(opts,scope),opts));
   }
-  if(m==='POST'&&/^\/admin\/api\/merchant-applications\/[0-9a-f-]{36}\/(?:offline-evidence|renewal)$/i.test(p)){
+  if(m==='POST'&&/^\/admin\/api\/merchant-applications\/[0-9a-f-]{36}\/qualification-revocation$/i.test(p)){
+   const session=admin(req,true),id=p.split('/')[4],v=await body(req);
+   if(!session.accountId||!repo.revokeMerchantQualification)fail(403,'PERSONAL_VERIFIER_REQUIRED','主体撤销须由个人核验账号办理');
+   if(!uuid(id)||v.confirmed!==true||(v.previousEvidenceId!==null&&!uuid(v.previousEvidenceId)))
+    fail(400,'VERIFICATION_REQUIRED','请确认已核对撤销依据及当前材料版本');
+   const note=require('./trust-policy').note(v.note);
+   if(!await repo.revokeMerchantQualification(id,{previousEvidenceId:v.previousEvidenceId,note},session))
+    fail(409,'APPLICATION_STALE','商家状态或材料版本已变化，请刷新后重试');
+   return json(res,200,{ok:true});
+  }
+  if(m==='POST'&&/^\/admin\/api\/merchant-applications\/[0-9a-f-]{36}\/(?:offline-evidence|renewal|qualification-reinstatement)$/i.test(p)){
    const session=admin(req,true),id=p.split('/')[4],v=await body(req),policy=require('./trust-policy');
-   const renewal=p.toLowerCase().endsWith('/renewal');
+   const action=p.split('/').at(-1).toLowerCase(),renewal=action!=='offline-evidence';
    if(!session.accountId||!repo.recordMerchantOfflineEvidence)fail(403,'PERSONAL_VERIFIER_REQUIRED','线下收件须由个人核验账号登记');
    if(!uuid(id)||v.verified!==true||!['original_document','official_registry','issuer_confirmation'].includes(v.source)||
      (v.previousEvidenceId!==null&&!uuid(v.previousEvidenceId)))fail(400,'VERIFICATION_REQUIRED','请提交实际核验的材料、来源和当前版本');
@@ -503,7 +515,8 @@ function createApp({repo,areas,allowDevLogin=false,adminPassword='',superAdminPa
    if(!/^[A-Z0-9-]{15,40}$/i.test(materials.registrationCode)||policy.redact(materials.registrationCode)!==materials.registrationCode||
      policy.redact(materials.licenseHolder)!==materials.licenseHolder)fail(400,'INVALID_MERCHANT_REGISTRATION','仅填写经营主体登记信息，请勿填写个人身份证号或手机号');
    const application=await repo.recordMerchantOfflineEvidence(id,{...materials,source:v.source,previousEvidenceId:v.previousEvidenceId,
-    evidenceReference:policy.reference(v.evidenceReference),summary:policy.note(v.summary),validUntil:policy.future(v.validUntil)},session,{renewal});
+    evidenceReference:policy.reference(v.evidenceReference),summary:policy.note(v.summary),validUntil:policy.future(v.validUntil)},
+    session,{renewal,reinstatement:action==='qualification-reinstatement'});
    if(!application)fail(409,'APPLICATION_STALE','商家状态或材料版本已变化，请刷新后重试');
    return json(res,201,{application});
   }

@@ -8,6 +8,7 @@ const {isBookableSlot,isValidSlotInstant}=require('./booking-window');
 const {randomBytes,createHash}=require('node:crypto');
 const {ApiError}=require('./rules');
 const {transaction}=require('./points-repository');
+const {bookingSourceUnavailable}=require('./booking-source-lifecycle');
 
 async function findOrCreateIdentity(client,provider,openid){
  await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',[provider+':'+openid]);
@@ -125,7 +126,7 @@ function createPgRepository(connectionString, options={}){
   await c.query("UPDATE booking_requests SET status='expired',updated_at=now() WHERE service_id=$1 AND requested_at=$2 AND status='pending_confirm' AND hold_expires_at <= now()",[v.serviceId,v.requestedAt]);
   const r=await c.query("INSERT INTO booking_requests(user_id,service_id,requested_at,remark,hold_expires_at) SELECT $1,s.id,$3,$4,clock_timestamp()+interval '30 minutes' FROM service_catalog s JOIN service_regions r ON r.name=s.district AND r.enabled=true WHERE s.id=$2 AND s.status='published' AND public_service_source_ok(s.id) AND $3::timestamptz > clock_timestamp()+interval '10 minutes' RETURNING *, (SELECT title FROM service_catalog WHERE id=service_id) AS service_title",[uid,v.serviceId,v.requestedAt,v.remark]);await c.query('COMMIT');return r.rows[0]?book(r.rows[0]):(!isBookableSlot(v.requestedAt)?{error:'slot_expired'}:null);
   }catch(e){await c.query('ROLLBACK');
-   if(e.code==='P0001'&&e.message==='LINKED_SERVICE_UNAVAILABLE')return {error:'service_unavailable'};
+   if(bookingSourceUnavailable(e))return {error:'service_unavailable'};
    if(e.code==='23505'&&e.constraint==='uq_booking_active_slot'){
     // The partial unique index is the final concurrency arbiter. If OUR OWN booking
     // already won (e.g. network timeout + retry), report the original booking.

@@ -1,4 +1,5 @@
 'use strict';
+const {bookingSourceUnavailable}=require('./booking-source-lifecycle');
 const crypto=require('node:crypto');
 const {ApiError,text,uuid}=require('./rules');
 const {isBookableSlot,isValidSlotInstant}=require('./booking-window');
@@ -45,7 +46,7 @@ function attachPgBookingSubmissions(repo,pool){
    try{
     row=(await c.query("INSERT INTO booking_requests(user_id,service_id,requested_at,remark,hold_expires_at) SELECT $1,s.id,$3,$4,clock_timestamp()+interval '30 minutes' FROM service_catalog s JOIN service_regions r ON r.name=s.district AND r.enabled WHERE s.id=$2 AND s.status='published' AND public_service_source_ok(s.id) AND $3::timestamptz > clock_timestamp()+interval '10 minutes' RETURNING *, (SELECT title FROM service_catalog WHERE id=service_id) AS service_title",[uid,v.serviceId,v.requestedAt,v.remark])).rows[0];
    }catch(error){
-    if(error.code==='P0001'&&error.message==='LINKED_SERVICE_UNAVAILABLE'){await c.query('ROLLBACK TO SAVEPOINT booking_claim');return await reject('SERVICE_NOT_AVAILABLE');}
+    if(bookingSourceUnavailable(error)){await c.query('ROLLBACK TO SAVEPOINT booking_claim');return await reject('SERVICE_NOT_AVAILABLE');}
     if(error.code!=='23505'||error.constraint!=='uq_booking_active_slot')throw error;
     await c.query('ROLLBACK TO SAVEPOINT booking_claim');
     row=(await c.query("SELECT b.*,s.title AS service_title FROM booking_requests b JOIN service_catalog s ON s.id=b.service_id WHERE b.user_id=$1 AND b.service_id=$2 AND b.requested_at=$3 AND b.status IN ('pending_confirm','confirmed') AND (b.status='confirmed' OR b.hold_expires_at>clock_timestamp()) FOR SHARE OF b",[uid,v.serviceId,v.requestedAt])).rows[0];

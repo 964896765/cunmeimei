@@ -1,6 +1,7 @@
 'use strict';
 const {hasRole}=require('./admin-permissions');
 const {requireCurrentMerchantSubject}=require('./operations-pg');
+const {bookingSourceUnavailable}=require('./booking-source-lifecycle');
 const {ApiError,text,uuid}=require('./rules'),{transaction}=require('./points-repository');
 const fail=(code,message,status=409)=>{throw new ApiError(status,code,message);};
 function attachIndustryServices(repo,pool){
@@ -46,6 +47,7 @@ function attachIndustryServices(repo,pool){
    await c.query('SELECT id FROM industry_credentials WHERE user_id=$1 FOR SHARE',[l.owner_id]);
    await c.query('SELECT id FROM verified_merchants WHERE id=$1 FOR SHARE',[l.merchant_id]);
    await c.query('SELECT id FROM merchant_members WHERE merchant_id=$1 AND user_id=$2 FOR SHARE',[l.merchant_id,l.owner_id]);
+   await requireCurrentMerchantSubject(c,l.merchant_id);
    if(!(await c.query('SELECT 1 FROM industry_service_eligibility WHERE id=$1',[l.id])).rows.length)fail('SERVICE_SOURCE_CHANGED','原内容、专项资质或商家权限已经失效');
   }
   const changed=await c.query("UPDATE service_catalog SET status=$2 WHERE id=$1 AND status='pending_review' RETURNING id",[sid,v.status]);if(!changed.rowCount)fail('SERVICE_LINK_CHANGED','服务状态已变化');
@@ -56,7 +58,7 @@ function attachIndustryServices(repo,pool){
  const originalPublic=repo.publicIndustryEntry;repo.publicIndustryEntry=async id=>{const item=await originalPublic(id);if(!item)return null;const l=(await pool.query("SELECT s.id FROM industry_service_eligibility l JOIN service_catalog s ON s.id=l.service_id AND s.status='published' WHERE l.entry_id=$1",[id])).rows[0];return {...item,bookableServiceId:l?.id||null};};
  const originalReview=repo.reviewService;repo.reviewService=async(sid,...args)=>{if((await pool.query('SELECT 1 FROM industry_service_links WHERE service_id=$1',[sid])).rows.length)fail('SERVICE_LINK_REVIEW_REQUIRED','请从统一待办核对本项目来源及专项范围后审核');return originalReview(sid,...args);};
  const originalEdit=repo.editMerchantService;if(originalEdit)repo.editMerchantService=async(uid,mid,sid,...args)=>{if((await pool.query('SELECT 1 FROM industry_service_links WHERE service_id=$1',[sid])).rows.length)fail('SERVICE_SOURCE_EDIT_REQUIRED','请修改原行业业务并审核新版，历史预约保留原内容');return originalEdit(uid,mid,sid,...args);};
- const originalBooking=repo.actOnMerchantBooking;repo.actOnMerchantBooking=async(...args)=>{try{return await originalBooking(...args);}catch(e){if(e.code==='P0001'&&e.message==='LINKED_SERVICE_UNAVAILABLE')fail('SERVICE_NOT_AVAILABLE','原业务或资格已失效，不能确认新预约');throw e;}};
+ const originalBooking=repo.actOnMerchantBooking;repo.actOnMerchantBooking=async(...args)=>{try{return await originalBooking(...args);}catch(e){if(bookingSourceUnavailable(e))fail('SERVICE_NOT_AVAILABLE','原业务或资格已失效，不能确认新预约');throw e;}};
  const originalQueue=repo.serviceQueue;repo.serviceQueue=async()=>Promise.all((await originalQueue()).map(async s=>({...s,industryLink:(await pool.query('SELECT * FROM industry_service_links WHERE service_id=$1',[s.id])).rows[0]||null})));
  return repo;
 }
