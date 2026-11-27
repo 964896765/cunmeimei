@@ -198,6 +198,18 @@ test('map city switches immediately recenter and never query an old viewport res
  page.setData({items:[{id:'old-context'}],markers:[{id:1}]});storage.set('city_life_acceptance_mode',true);page.onShow();assert.equal(page.data.items.length,0);assert.equal(page.data.markers.length,0);
 });
 
+test('the discovery globe opens the Xiangyang merchant map without carrying recruitment filters',()=>{
+ const {page}=client('map',async()=>({items:[]}));
+ page.onLoad({entry:'discover',type:'job',categoryId:'C02G01S01',q:'招聘',days:7});
+ page.onShow();
+ assert.equal(page.data.spatial,true);
+ assert.equal(page.data.type,'merchant');
+ assert.equal(page.data.cityCode,'420600');
+ assert.equal(page.data.q,'');
+ assert.ok(page.data.latitude>31&&page.data.latitude<33);
+ assert.ok(page.data.scopeNotice.includes('商家'));
+});
+
 test('home retains the manually chosen city when configuration is offline',async()=>{
  const {page,storage}=client('home',async()=>{throw Error('offline');});storage.set('city_life_browse_city',{cityCode:'441900',label:'东莞市'});
  await page.onShow();assert.equal(page.data.region,'东莞市');assert.equal(page.data.error,'offline');

@@ -86,7 +86,9 @@ test('publish toolbar offers project search and publishing tools without map nav
 test('all three funeral groups open by default and can be closed independently',()=>{
  const {page}=publish();
  const select=id=>page.selectCategory({currentTarget:{dataset:{id}}});
+ page.setHeroCollapsed(true);
  select('C23');
+ assert.equal(page.data.heroCollapsed,false);
  const ids=page.data.groups.map(group=>group.id);
  assert.deepEqual(Array.from(ids),['C23G01','C23G02','C23G03']);
  assert.equal(page.data.funeralGroupsOpen,true);

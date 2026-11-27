@@ -1,7 +1,7 @@
 <view class="theme-root discover-root {{pageCompact?'discover-compact':''}} {{themeClass}}" style="{{themeStyle}};{{layoutStyle}};--channel-header-height:{{headerHeight}}px">
  <page-header id="navigation-header" title="发现同城" transparent="{{true}}" large-text="{{displayPreferences.largeText}}" bind:measure="headerMeasured"/>
- <view class="discovery-hero {{(!cityCode||cityCode==='420600')&&!heroImageFailed?'has-scene':''}}">
-  <image wx:if="{{(!cityCode||cityCode==='420600')&&!heroImageFailed}}" class="discovery-scene" src="/assets/home-xiangyang.webp" mode="aspectFill" binderror="heroImageFailed" aria-hidden="true"/>
+ <view class="discovery-hero {{!heroImageFailed?'has-scene':''}}">
+  <image wx:if="{{!heroImageFailed}}" class="discovery-scene" src="/assets/discover-peach-blossom.webp" mode="aspectFill" binderror="heroImageFailed" aria-hidden="true"/>
   <image wx:else class="discovery-city-art" src="/assets/discover-city-pearl.png" mode="aspectFit" aria-hidden="true"/>
   <view class="discovery-hero-copy"><view>发现身边 · 本地生活</view><text>招聘求职 · 房屋租售 · 二手闲置 · 生活服务</text></view>
  </view>

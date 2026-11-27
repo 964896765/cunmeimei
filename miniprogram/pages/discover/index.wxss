@@ -112,7 +112,7 @@
 .discovery-hero { display:flex; align-items:center; min-height:196rpx; margin:10rpx 15rpx 9rpx; border:1rpx solid var(--glass-line); border-radius:32rpx; box-shadow:var(--glass-shadow); }
 .discovery-hero>.discovery-scene { inset:0; display:block; width:100%; height:100%; }
 .discovery-hero>.discovery-city-art { right:18rpx; bottom:-8rpx; width:172rpx; height:178rpx; filter:drop-shadow(0 8rpx 10rpx #59375829); }
-.discovery-hero.has-scene::after { position:absolute; inset:0; content:''; background:linear-gradient(92deg,#23152fbb,#41224a6b 50%,transparent 90%); pointer-events:none; }
+.discovery-hero.has-scene::after { position:absolute; inset:0; content:''; background:linear-gradient(90deg,#fff4eeb3,#fff2ec40 51%,transparent 75%); pointer-events:none; }
 .discovery-hero:not(.has-scene) { background:var(--glass-surface); color:var(--ink); }
 .theme-prism:not(.material-clear) .discovery-hero:not(.has-scene) { background:linear-gradient(111deg,#fffefd 8%,#fff2f8 58%,#eaeeff); }
 .discovery-hero-copy { z-index:2; width:78%; padding:22rpx 30rpx; }
@@ -120,10 +120,9 @@
 .discovery-hero-copy>view { font-size:39rpx; font-weight:690; letter-spacing:.7rpx; line-height:1.25; }
 .discovery-hero-copy>text { max-width:none; margin-top:11rpx; font-size:23rpx; line-height:1.5; }
 .discovery-hero:not(.has-scene) .discovery-hero-copy>text { color:var(--muted); }
-.discovery-hero.has-scene .discovery-hero-copy { text-shadow:0 1rpx 6rpx #2d193fa1; }
 .theme-dark .discovery-hero { color:var(--on-action); }
-.theme-dark .discovery-hero.has-scene::after { background:#180d31a1; }
-.theme-dark .discovery-hero.has-scene .discovery-hero-copy { color:#fff; }
+.discovery-hero.has-scene { color:#382330; background:#fae8e7; }
+.discovery-hero.has-scene .discovery-hero-copy>text { color:#654c55; }
 .theme-prism .discover-sticky,.theme-prism .discover-toolbar { background:transparent; }
 .theme-prism.discover-compact .discover-sticky { background:var(--card-glass); box-shadow:0 5rpx 16rpx #47375b12; }
 .discover-toolbar { --channel-fill:transparent; --channel-accent:var(--prism-highlight,var(--link)); padding:0 12rpx; border-bottom:1rpx solid var(--glass-line); }

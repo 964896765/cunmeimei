@@ -1,13 +1,27 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const tick=()=>new Promise(r=>setImmediate(r));
-function client(){
+function client({platform='ios',apiBaseUrl='http://127.0.0.1:3101'}={}){
  const store=new Map(),requests=[],routes=[],faults={};let pages=[{route:'pages/detail/index',options:{id:'public-id',secret:'never-persist'},data:{comment:'private draft'}}],api,broker,loginCalls=0;
- const wx={getStorageSync:k=>store.get(k)||'',setStorageSync:(k,v)=>{if(faults.key===k)throw Error('storage unavailable');store.set(k,v);},removeStorageSync:k=>store.delete(k),nextTick:f=>f(),login:o=>{loginCalls++;o.success({code:'temporary-code'});},request:o=>requests.push(o),navigateTo:o=>{routes.push(o.url);pages.push({route:o.url.slice(1).split('?')[0]});},navigateBack:o=>{if(faults.navigation){o.fail?.({});return;}pages.pop();pages.at(-1)?.onShow?.();o.success?.();},switchTab:o=>{pages=[{route:o.url.slice(1)}];o.success?.();},redirectTo:o=>{if(faults.navigation){o.fail?.({});return;}pages[pages.length-1]={route:o.url.slice(1).split('?')[0]};o.success?.();}};
+ const wx={getDeviceInfo:()=>({platform}),getStorageSync:k=>store.get(k)||'',setStorageSync:(k,v)=>{if(faults.key===k)throw Error('storage unavailable');store.set(k,v);},removeStorageSync:k=>store.delete(k),nextTick:f=>f(),login:o=>{loginCalls++;o.success({code:'temporary-code'});},request:o=>requests.push(o),navigateTo:o=>{routes.push(o.url);pages.push({route:o.url.slice(1).split('?')[0]});},navigateBack:o=>{if(faults.navigation){o.fail?.({});return;}pages.pop();pages.at(-1)?.onShow?.();o.success?.();},switchTab:o=>{pages=[{route:o.url.slice(1)}];o.success?.();},redirectTo:o=>{if(faults.navigation){o.fail?.({});return;}pages[pages.length-1]={route:o.url.slice(1).split('?')[0]};o.success?.();}};
  const load=(file,requireFn)=>{const s={module:{exports:{}},wx,getCurrentPages:()=>pages,require:requireFn,setTimeout,Uint8Array,ArrayBuffer};vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../../miniprogram/utils/'+file+'.js'),'utf8'),s);return s.module.exports;};
- broker=load('auth-intent',()=>{});api=load('api',name=>name==='./auth-intent'?broker:{mode:'server',devLogin:false,apiBaseUrl:'http://127.0.0.1:3101'});
+ broker=load('auth-intent',()=>{});api=load('api',name=>name==='./auth-intent'?broker:{mode:'server',devLogin:false,devUser:'fixture-preview',apiBaseUrl});
  return {store,requests,routes,api,get broker(){return broker;},faults,cold(saved){pages=[{route:'pages/login/index'}];store.set('city_life_auth_intent_v1',saved);broker=load('auth-intent',()=>{});},get pages(){return pages;},get loginCalls(){return loginCalls;},answer(i,statusCode,data){requests[i].success({statusCode,data});},async accept(userId='owner-a'){const intent=broker.restore(),r=await api.completeLogin(intent.nonce,{consent:true});await broker.finish(intent.nonce,r);}};
 }
+test('test login requires a DevTools loopback connection and explicit server capability',async()=>{
+ const advertised={localPreviewAvailable:true};
+ const local=client({platform:'devtools'});
+ assert.equal(local.api.canUsePreviewLogin(advertised),true);
+ assert.equal(local.api.canUsePreviewLogin({localPreviewAvailable:false}),false);
+ assert.equal(client().api.canUsePreviewLogin(advertised),false);
+ assert.equal(client({platform:'devtools',apiBaseUrl:'https://example.test'}).api.canUsePreviewLogin(advertised),false);
+ const intent=local.broker.restore();
+ const result=local.api.completeLogin(intent.nonce,{},undefined,true);
+ assert.equal(local.requests[0].url,'http://127.0.0.1:3101/api/v1/dev/login');
+ assert.equal(local.loginCalls,0);
+ local.answer(0,200,{userId:'local-preview-id',token:'temporary-preview-token-123'});
+ assert.equal((await result).userId,'local-preview-id');
+});
 test('guests browse without wx.login; restricted requests share visible login and keep only safe return context',async()=>{
  const c=client(),pub=c.api.request('GET','/api/v1/feed');c.answer(0,200,{items:[]});await pub;assert.equal(c.loginCalls,0);assert.equal(c.routes.length,0);
  const a=c.api.request('POST','/save',{body:'do not persist'},true),b=c.api.request('GET','/private',null,true);assert.equal(c.routes.length,1);assert.equal(c.loginCalls,0);const stored=JSON.stringify([...c.store.values()]);assert.ok(!stored.includes('private draft'));assert.ok(!stored.includes('do not persist'));assert.ok(!stored.includes('secret'));

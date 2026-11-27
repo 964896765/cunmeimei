@@ -6,22 +6,25 @@ Page({
  onUnload(){this.disposed=true;if(!this.finishing)auth.leave(this.intent?.nonce);},
  async load(){
   try{
-   const docs=await api.request('GET','/api/v1/legal');
+   const response=await api.request('GET','/api/v1/legal');
    if(this.disposed)return;
+   const localPreview=api.canUsePreviewLogin(response)&&!(response.configured&&response.wechatAvailable);
+   const docs={...response,localPreview};
    const previous=this.data.docs;
-   const changed=!previous||['hash','configured','wechatAvailable','smsAvailable'].some(key=>previous[key]!==docs[key]);
-   this.setData({...(changed?{docs}:{}),error:docs.configured&&docs.wechatAvailable?'':'登录服务尚未就绪，可以先浏览公开内容。'});
-   wx.getPrivacySetting?.({success:r=>{if(!this.disposed)this.setData({needPrivacy:!!r.needAuthorization});}});
+   const changed=!previous||['hash','configured','wechatAvailable','smsAvailable','localPreview'].some(key=>previous[key]!==docs[key]);
+   this.setData({...(changed?{docs}:{}),error:docs.localPreview||docs.configured&&(docs.wechatAvailable||docs.smsAvailable)?'':'登录服务尚未就绪，可以先浏览公开内容。'});
+   if(!localPreview)wx.getPrivacySetting?.({success:r=>{if(!this.disposed)this.setData({needPrivacy:!!r.needAuthorization});}});
   }catch(e){if(!this.disposed)this.setData({error:e.message});}
  },
  async login(e){
-  if(this.data.busy||!this.data.docs?.configured)return;
   const {docs}=this.data;
+  const preview=e?.detail?.preview===true&&docs?.localPreview===true;
+  if(this.data.busy||!preview&&!docs?.configured)return;
   this.setData({busy:true,error:''});
   try{
    const result=await api.completeLogin(this.intent.nonce,{
     consent:true,termsVersion:docs.termsVersion,privacyVersion:docs.privacyVersion,legalHash:docs.hash
-   },e?.detail?.sms);
+   },e?.detail?.sms,preview);
    if(this.disposed)return;
    this.finishing=true;
    await auth.finish(this.intent.nonce,result);

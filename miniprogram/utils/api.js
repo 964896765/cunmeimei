@@ -2,8 +2,14 @@
 const config=require('./runtime');
 const KEY='city_life_v2_auth_token';
 const online=()=>config.mode==='server';
+const loopback=/^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/;
+function isDevtoolsLoopback(){
+ if(!online()||!loopback.test(config.apiBaseUrl))return false;
+ try{return (wx.getDeviceInfo?.()||wx.getSystemInfoSync?.())?.platform==='devtools';}catch{return false;}
+}
+const canUsePreviewLogin=docs=>docs?.localPreviewAvailable===true&&isDevtoolsLoopback();
 function baseUrl(){
- if(!config.apiBaseUrl || !/^https:\/\//.test(config.apiBaseUrl)&&!/^(http:\/\/localhost|http:\/\/127\.0\.0\.1)(:\d+)?$/.test(config.apiBaseUrl))throw Error('服务端地址未配置为 HTTPS');
+ if(!config.apiBaseUrl || !/^https:\/\//.test(config.apiBaseUrl)&&!loopback.test(config.apiBaseUrl))throw Error('服务端地址未配置为 HTTPS');
  return config.apiBaseUrl.replace(/\/$/,'');
 }
 function raw(method,path,data,token,options={}){return new Promise((resolve,reject)=>{
@@ -32,11 +38,11 @@ async function smsRequest(action,input){
  return result;
 }
 function login(options={}){if(hasSession()&&!options.force)return Promise.resolve(wx.getStorageSync(KEY));if(signInPromise)return signInPromise;let attempt;attempt=require('./auth-intent').request(options).finally(()=>{if(signInPromise===attempt)signInPromise=null;});signInPromise=attempt;return attempt;}
-function completeLogin(nonce,consent,sms){const broker=require('./auth-intent');if(!broker.isCurrent(nonce))return Promise.reject(authError('AUTH_CANCELLED','原登录操作已取消'));if(exchange?.nonce===nonce)return exchange.promise;
+function completeLogin(nonce,consent,sms,preview=false){const broker=require('./auth-intent');if(!broker.isCurrent(nonce))return Promise.reject(authError('AUTH_CANCELLED','原登录操作已取消'));if(exchange?.nonce===nonce)return exchange.promise;
  const version=sessionVersion,started=identity(),startedExpiry=wx.getStorageSync(EXPIRY);let attempt;attempt=(async()=>{
   let r;
   if(sms)r=await smsRequest('verify',{...sms,...consent,purpose:'signin'});
-  else if(config.devLogin)r=await raw('POST','/api/v1/dev/login',{devUser:config.devUser});
+  else if(config.devLogin||preview&&isDevtoolsLoopback())r=await raw('POST','/api/v1/dev/login',{devUser:config.devUser});
   else r=await raw('POST','/api/v1/auth/wechat',{code:await wechatCode(),...consent});
   const current=identity();if(version!==sessionVersion||current.owner!==started.owner||current.token!==started.token||!broker.isCurrent(nonce))throw authError('AUTH_CANCELLED','原登录操作已取消');
   if(typeof r.token!=='string'||r.token.length<16||typeof r.userId!=='string'||!r.userId)throw Error('登录响应无效，请重试');
@@ -93,6 +99,7 @@ function hasSession(){const expiry=Number(wx.getStorageSync(EXPIRY)||0);return !
 async function logout(){const started=identity();sessionVersion++;signInPromise=null;require('./auth-intent').cancel();require('./auth-intent').cancelPhone();let serverRevoked=!started.token;try{if(started.token)await raw('POST','/api/v1/auth/logout',{},started.token);serverRevoked=true;}catch(e){if(['SESSION_EXPIRED','LOGIN_REQUIRED'].includes(e.code))serverRevoked=true;}finally{const current=identity();if(current.owner===started.owner&&current.token===started.token&&!signInPromise){wx.removeStorageSync(KEY);wx.removeStorageSync('city_life_user_id');wx.removeStorageSync(EXPIRY);}}return {serverRevoked};}
 function showError(e){wx.showToast({title:e.message||'请求失败',icon:'none',duration:2500});}
 module.exports={online,request,login,completeLogin,logout,hasSession,uploadLicense,uploadMemorialProof,showError};
+module.exports.canUsePreviewLogin=canUsePreviewLogin;
 module.exports.sendSmsCode=input=>smsRequest('send',input);
 module.exports.verifySmsPhone=input=>smsRequest('verify',{...input,purpose:'bind',phoneConsent:true});
 module.exports.revokeVerifiedPhone=async (reauth)=>{

@@ -22,13 +22,18 @@ Page({
  data:{refinements:{},pinChannel:true,spatial:true,channelName:'商家',cityCode:'',districtCode:'',cityLabel:'选择地区',q:'',type:'merchant',latitude:35.8617,longitude:104.1954,scale:4,markers:[],items:[],clusterItems:[],total:0,selectedId:'',anchor:'',drawer:'half',dirty:false,loading:false,locating:false,hasMore:false,mapUnavailable:false,error:'',geoError:'',filters:{...filters.defaults},draftFilters:{...filters.defaults},rangeMode:'current',draftRange:'current',filterOptions:filterChoices('merchant',true),filterCount:0,filterOpen:false},
  onLoad(opts={}){
   const scope=browse.common({...opts,q:decodeQuery(opts.q),categoryId:decodeQuery(opts.categoryId)});
-  this.initialScope=scope.cityCode?scope:null;
-  const type=channels.some(channel=>channel.id===scope.type)?scope.type:(channelFor(scope.categoryId)||'merchant'),spatial=hasPins(type);
-  const value={...filters.defaults,days:scope.days,images:scope.images,sort:mapSort(type,opts.sourceSort&&!spatial?opts.sourceSort:scope.sort,spatial)};
-  if(spatial&&opts.publisher==='verified')value.publisher='verified';
-  const selected=refinements.normalize(scope.refinements||{},type);
-  this.setData({type,pinChannel:spatial,spatial,channelName:channelName(type),refinements:selected,q:scope.q,categoryId:categoryInChannel(scope.categoryId,type),filterOptions:filterChoices(type,spatial),filters:value,filterCount:countFilters(value,selected),
-   scopeNotice:Number(opts.sourceRadius)>0||opts.sourceSort==='distance'?'已带入发现页筛选，距离条件改为按地图视野查询。':''});
+  const sourceType=channels.some(channel=>channel.id===scope.type)?scope.type:(channelFor(scope.categoryId)||'merchant');
+  const fromDiscover=opts.entry==='discover';
+  const useMapChannel=fromDiscover&&!hasPins(sourceType);
+  const type=useMapChannel?'merchant':sourceType,spatial=hasPins(type);
+  const browseCity=scope.cityCode?scope:context.current();
+  this.initialScope=fromDiscover?{cityCode:browseCity.cityCode||'420600',districtCode:browseCity.districtCode||''}:scope.cityCode?scope:null;
+  const value=useMapChannel?{...filters.defaults}:{...filters.defaults,days:scope.days,images:scope.images,sort:mapSort(type,opts.sourceSort&&!spatial?opts.sourceSort:scope.sort,spatial)};
+  if(spatial&&!useMapChannel&&opts.publisher==='verified')value.publisher='verified';
+  const selected=useMapChannel?{}:refinements.normalize(scope.refinements||{},type);
+  const scopeNotice=useMapChannel?'地图展示已公开位置的商家和服务。':
+   Number(opts.sourceRadius)>0||opts.sourceSort==='distance'?'已带入发现页筛选，距离条件改为按地图视野查询。':'';
+  this.setData({type,pinChannel:spatial,spatial,channelName:channelName(type),refinements:selected,q:useMapChannel?'':scope.q,categoryId:useMapChannel?'':categoryInChannel(scope.categoryId,type),filterOptions:filterChoices(type,spatial),filters:value,filterCount:countFilters(value,selected),scopeNotice});
  },
  onShow(){
   this.visible=true;

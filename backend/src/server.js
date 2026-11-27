@@ -56,6 +56,12 @@ function createApp({repo,areas,allowDevLogin=false,adminPassword='',superAdminPa
  function fail(status,code,message){throw new ApiError(status,code,message);}
  async function body(req){const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>32*1024)fail(413,'TOO_LARGE','请求数据超过 32KB 限制');chunks.push(chunk);}if(!size)return {};let data;try{data=new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks,size));}catch{fail(400,'INVALID_JSON','请求内容不是有效 UTF-8');}try{const parsed=JSON.parse(data);if(!parsed||Array.isArray(parsed)||typeof parsed!=='object')throw Error();return parsed;}catch{fail(400,'INVALID_JSON','请求内容不是 JSON 对象');}}
  async function issueSession(provider,identifier,consent=null){const userId=await repo.upsertIdentity(provider,identifier);const token=crypto.randomBytes(32).toString('base64url');await repo.newSession(userId,sha256(token),new Date(Date.now()+7*86400e3).toISOString(),consent);return {token,expiresIn:604800,userId};}
+ function localPreviewLogin(req){
+  const remote=(req.socket.remoteAddress||'').replace('::ffff:','');
+  return !production&&allowDevLogin&&['127.0.0.1','::1'].includes(remote)&&
+   /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(req.headers.host||'')&&
+   ['x-real-ip','x-forwarded-for','forwarded'].every(header=>req.headers[header]===undefined);
+ }
  async function user(req){const auth=req.headers.authorization||'';if(!/^Bearer [A-Za-z0-9_-]{32,100}$/.test(auth))fail(401,'LOGIN_REQUIRED','请先登录');const uid=await repo.authenticate(sha256(auth.slice(7)));if(!uid)fail(401,'SESSION_EXPIRED','登录已过期');return uid;}
 
  function cookie(req){return (req.headers.cookie||'').split(';').map(x=>x.trim()).find(x=>x.startsWith('citylife_admin='))?.slice(15)||'';}
@@ -126,11 +132,10 @@ function createApp({repo,areas,allowDevLogin=false,adminPassword='',superAdminPa
   if(m==='GET'&&p==='/api/v1/config'){const regions=await allRegions();const categories=await repo.listCategories();return json(res,200,{areas:regions.filter(r=>r.enabled).map(r=>r.name),categories,features:{memorialPublic:memorialPublicEnabled&&!!repo.memorialSave,forumPublishing:false,publicInteractions:false,practicalInformation:true,benefitMode:'points_only',bookingPurpose:'service_request',businessProgressPurpose:'mutual_progress_record',publishingApproved:!production||platformPublishApproved,industryWorkflows:!!repo.saveIndustryEntry,businessProgress:!!repo.createBusinessCase,industryServiceBooking:!!repo.connectIndustryService,benefitRedemption:!!repo.redeemBenefit,selfPromotion:!!repo.applyPromotion,jobs:!!repo.saveIndustryEntry,payments:false,realtimeChat:false,textContactChat:!!repo.sendChat,phoneVerification:phoneConfigured,smsVerification:!!smsAuth,identityVerification:'manual_external_evidence',machineImageReview:'not_configured_manual_required',merchantCertification:'manual_review',merchantOperations:true,reports:true,licenseUpload:production?'disabled_pending_security_review':'private_development',bookingSlots:'single_capacity_30min_hold'}});}
   if(m==='GET'&&p==='/api/v1/publication-notice')return json(res,200,require('./publication-notice').document());
   if(m==='GET'&&/^\/admin\/api\/publication-records\/[0-9a-f-]{36}$/i.test(p)){admin(req);const records=await repo.publicationRecords(p.split('/').at(-1));if(!records)fail(404,'NOT_FOUND','发布信息不存在');return json(res,200,records);}
-  if(m==='GET'&&p==='/api/v1/legal')return json(res,200,{...legalDocs,wechatAvailable:!!wechatAppId&&!!wechatSecret,smsAvailable:!!smsAuth});
+  if(m==='GET'&&p==='/api/v1/legal')return json(res,200,{...legalDocs,wechatAvailable:!!wechatAppId&&!!wechatSecret,smsAvailable:!!smsAuth,localPreviewAvailable:localPreviewLogin(req)});
   if(m==='POST'&&p==='/api/v1/auth/wechat'){limitLogin(req);const v=await body(req),consent=require('./legal-documents').consent(v,legalDocs),code=text(v.code,512,4);return json(res,200,await issueSession('wechat_miniapp',await wechatAuthenticate(code),consent));}
   if(m==='POST'&&p==='/api/v1/dev/login'){
-    const remote=(req.socket.remoteAddress||'').replace('::ffff:','');if(production||!allowDevLogin||!['127.0.0.1','::1'].includes(remote)||
-      req.headers['x-real-ip']!==undefined||req.headers['x-forwarded-for']!==undefined||req.headers.forwarded!==undefined)fail(404,'NOT_FOUND','接口不存在');
+    if(!localPreviewLogin(req))fail(404,'NOT_FOUND','接口不存在');
     limitLogin(req);const v=await body(req);return json(res,200,await issueSession('dev_local',text(v.devUser,80,3)));
   }
   if(m==='GET'&&p==='/api/v1/geo/reverse'){limitGeo(req);const latitude=geography.number(url.searchParams.get('latitude'),-90,90),longitude=geography.number(url.searchParams.get('longitude'),-180,180);return json(res,200,await geoProvider.reverse(latitude,longitude));}

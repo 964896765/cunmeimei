@@ -3,7 +3,10 @@
 <view class="container publish-page">
 <block>
  <view class="publish-hero-slot {{heroCollapsed?'is-collapsed':''}}" data-region="hero" bindtouchstart="onBrowseTouchStart" bindtouchmove="onBrowseTouchMove" bindtouchend="onBrowseTouchEnd" bindtouchcancel="onBrowseTouchCancel">
-  <view class="publish-hero"><view class="publish-hero-copy"><view>发布本地信息</view><text>27个行业 · 418个细分类目</text></view><image src="/assets/publish-checklist.webp" mode="aspectFit" aria-hidden="true"/></view>
+  <view class="publish-hero">
+   <image class="publish-hero-scene" src="{{selectedCategory==='C23'?'/assets/publish-chrysanthemum.webp':'/assets/publish-camellia.webp'}}" mode="aspectFill" aria-hidden="true"/>
+   <view class="publish-hero-copy"><view>发布本地信息</view><text>27个行业 · 418个细分类目</text></view>
+  </view>
  </view>
  <view class="publish-toolbar {{toolsOpen?'has-menu':''}} {{heroCollapsed?'pinned-surface':''}}">
   <view class="publish-search-row {{projectSearchOpen?'project-search-panel':''}}">

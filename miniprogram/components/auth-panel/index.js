@@ -7,6 +7,7 @@ Component({
   agreement(e){this.setData({agreed:e.detail.value.includes('consent')});},
   chooseMode(e){if(!this.properties.busy&&this.properties.docs?.smsAvailable)this.setData({mode:e.currentTarget.dataset.mode});},
   login(){if(this.data.agreed&&!this.properties.busy&&!this.properties.needPrivacy&&this.properties.docs?.configured&&this.properties.docs?.wechatAvailable)this.triggerEvent('login');},
+  previewLogin(){if(!this.properties.busy&&this.properties.docs?.localPreview)this.triggerEvent('login',{preview:true});},
   privacyAgreed(){if(this.data.agreed&&!this.properties.busy&&this.properties.docs?.configured&&this.properties.docs?.wechatAvailable)this.triggerEvent('login');},
   smsPrivacyAgreed(){this.triggerEvent('smsprivacy');},
   smsLogin(e){if(this.data.agreed&&!this.properties.busy&&!this.properties.needPrivacy&&this.properties.docs?.smsAvailable)this.triggerEvent('login',{sms:e.detail});},
