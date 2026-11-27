@@ -28,6 +28,31 @@ test('home preserves eligible ad images and reports cached content when a refres
  await c.page.load();assert.equal(c.page.data.banners.length,1);fail=true;await c.page.load();assert.equal(c.page.data.banners.length,1);assert.ok(c.page.data.banners[0].cover);assert.equal(c.page.data.cached,true);assert.ok(c.page.data.error);assert.equal(c.page.data.loading,false);
 });
 
+test('home refresh keeps the active guide or banner and follows a reordered banner by ID', async () => {
+ let response={banners:[],news:[]};
+ const c=client('home',async()=>response);
+ await c.page.load();
+ c.page.changeBanner({detail:{current:2}});
+ const refresh=c.page.load();
+ assert.equal(c.page.data.bannerIndex,2);
+ await refresh;
+ assert.equal(c.page.data.bannerIndex,2);
+
+ const first={...news,id:'first-banner'}, second={...news,id:'second-banner'}, third={...news,id:'third-banner'};
+ response={banners:[first,second,third],news:[]};
+ await c.page.load();
+ assert.equal(c.page.data.bannerIndex,0);
+ c.page.changeBanner({detail:{current:1}});
+ response={banners:[first,third,second],news:[]};
+ await c.page.load();
+ assert.equal(c.page.data.bannerIndex,2);
+ assert.equal(c.page.data.banners[c.page.data.bannerIndex].id,second.id);
+ response={banners:[first],news:[]};
+ await c.page.load();
+ c.page.changeBanner({detail:{current:2}});
+ assert.equal(c.page.data.bannerIndex,0);
+});
+
 test('home restores cached ads after reopening, filters their schedule and isolates cities', async () => {
  const c=client('home',async()=>{throw Error('network');});
  const active={...news,kind:'ad',imageId:'image-1'};

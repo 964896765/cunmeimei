@@ -54,6 +54,13 @@ Page({
     if (this.data.feedTab==='nearby') context.push(city.districtCode);
     return JSON.stringify(context);
   },
+  bannerState(banners) {
+    const currentItems = this.data.banners.length ? this.data.banners : this.data.guides;
+    const incomingItems = banners.length ? banners : this.data.guides;
+    const activeId = currentItems[this.data.bannerIndex]?.id;
+    const nextIndex = Math.max(0, incomingItems.findIndex(item => item.id === activeId));
+    return nextIndex === this.data.bannerIndex ? {banners} : {banners, bannerIndex:nextIndex};
+  },
   async load() {
     const version = this.version = (this.version || 0) + 1;
     const context = this.context();
@@ -70,8 +77,8 @@ Page({
     const newsFrom = items => (Array.isArray(items) ? items : []).filter(valid).map(item => ({...item, dateText:Number.isFinite(Date.parse(item.createdAt || item.startsAt)) ? new Date(Date.parse(item.createdAt || item.startsAt) + 8*3600e3).toISOString().slice(0,10) : ''}));
     const cachedHome = sameContext ? this.data : stored;
     this.setData({
-      loading:true, error:'', cached:false, bannerIndex:0,
-      banners:bannersFrom(cachedHome.banners), news:newsFrom(cachedHome.news),
+      loading:true, error:'', cached:false,
+      ...this.bannerState(bannersFrom(cachedHome.banners)), news:newsFrom(cachedHome.news),
       ...(!sameContext ? {feed:(Array.isArray(savedFeed?.items) ? savedFeed.items : []).map(item => ({...present.item(item),isSaved:false,favoriteKnown:!api.hasSession()})), featured:[]} : {}),
       nearbyNeedsCity:needsCity
     });
@@ -97,7 +104,7 @@ Page({
     if (feedResponse.status === 'fulfilled') cache.write('home-feed:' + context, {items:feedResponse.value.items || []}, wx);
     this.setData({
       areas:results[0].status === 'fulfilled' ? results[0].value.areas || [] : [],
-      region:city.label, banners, news, feed, featured:feed, loading:false,
+      region:city.label, ...this.bannerState(banners), news, feed, featured:feed, loading:false,
       cached:results.some(result => result.status === 'rejected') && !!(banners.length || news.length || feed.length),
       error:[...new Set(results.filter(result => result.status === 'rejected').map(result => result.reason.message || '首页暂未更新'))].join('；')
     });
@@ -107,7 +114,13 @@ Page({
       this.refreshTimer = setTimeout(() => { if (this.visible) this.load(); },next);
     }
   },
-  changeBanner(event) { this.setData({bannerIndex:event.detail.current}); },
+  changeBanner(event) {
+    const index = Number(event.detail.current);
+    const length = this.data.banners.length || this.data.guides.length;
+    if (Number.isInteger(index) && index >= 0 && index < length && index !== this.data.bannerIndex) {
+      this.setData({bannerIndex:index});
+    }
+  },
   guideImageError() { this.setData({guidePhotoFailed:true}); },
   changeFeed(event) {
     const id = event.currentTarget.dataset.id;
