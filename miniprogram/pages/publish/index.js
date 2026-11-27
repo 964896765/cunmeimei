@@ -99,7 +99,6 @@ Page({
  onUnload(){layout.hide(this);this._disposed=true;this._configVersion=(this._configVersion||0)+1;},
  showHelp(){this.setData({toolsOpen:false});wx.showModal({title:'发布常见问题',content:'选择行业后查看细分类目和发布条件。居民信息提交后由平台审核，企业招聘和专项服务需要主体或资质核验。未完成的内容可保存到草稿箱，审核进度可在发布进度中查询。',showCancel:false,confirmText:'知道了'});},
  selectCategory(e){this._browseGesture=null;const selectedCategory=e.currentTarget.dataset.id,category=this.data.categories.find(x=>x.id===selectedCategory);if(!category||selectedCategory===this.data.selectedCategory)return;this._projectOffset=0;this.setData({selectedCategory,funeralGroupsOpen:true,collapsedFuneralGroups:{},projectQuery:'',...directory(selectedCategory,'',this._availability),projectScrollTop:1},()=>{this.setData({projectScrollTop:0});this.getTabBar?.()?.refresh?.();});},
- openMap(){wx.navigateTo({url:"/pages/map/index"});},
  toggleFuneralGroups(){this.setData({funeralGroupsOpen:!this.data.funeralGroupsOpen});},
  toggleGroup(e){
   this._browseGesture=null;

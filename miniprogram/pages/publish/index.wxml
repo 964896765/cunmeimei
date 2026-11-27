@@ -9,9 +9,6 @@
   <view class="publish-search-row {{projectSearchOpen?'project-search-panel':''}}">
    <button wx:if="{{!projectSearchOpen}}" class="publish-search-entry" bindtap="toggleProjectSearch"><view class="search-dot"></view><text>搜索分类，如二手手机、房屋出租</text></button>
    <view wx:else class="project-search-box"><view class="search-dot" aria-hidden="true"></view><input class="project-search-input" adjust-position="{{false}}" value="{{projectQuery}}" focus="{{projectSearchFocused}}" maxlength="80" placeholder="搜索项目名称或别名" bindinput="searchProjects" aria-label="搜索发布项目名称或别名"/><button wx:if="{{projectQuery}}" class="project-search-clear" bindtap="clearProjectSearch" aria-label="清空项目搜索">×</button></view>
-   <button wx:if="{{!projectSearchOpen}}" class="publish-map-entry" bindtap="openMap" hover-class="publish-map-pressed" aria-label="地图找信息">
-    <image src="/assets/publish-map-entry.png" mode="aspectFit" aria-hidden="true"/>
-   </button>
    <button class="publish-tools-toggle {{toolsOpen?'is-open':''}}" bindtap="toggleTools" aria-label="发布工具" aria-haspopup="menu" aria-expanded="{{toolsOpen}}"><view></view><view></view><view></view><view></view></button>
    <button wx:if="{{projectSearchOpen}}" class="project-search-cancel" bindtap="closeProjectSearch">取消</button>
   </view>

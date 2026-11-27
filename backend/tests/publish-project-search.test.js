@@ -70,11 +70,13 @@ test('directory keeps all 27 categories / 83 groups / 418 projects',()=>{
  assert.equal(groupCount,83);assert.equal(projectCount,418);
 });
 
-test("publish opens the existing map as a page that can return to the category browser", () => {
- const {page,routes}=publish();
- page.openMap();
- assert.deepEqual(routes, ["/pages/map/index"]);
- assert.equal(page.data.selectedCategory, "C04");
+test('publish toolbar offers project search and publishing tools without map navigation',()=>{
+ const {page}=publish();
+ const markup=fs.readFileSync(path.resolve(__dirname,'../../miniprogram/pages/publish/index.wxml'),'utf8');
+ assert.match(markup,/class="publish-search-entry" bindtap="toggleProjectSearch"/);
+ assert.match(markup,/class="publish-tools-toggle[^"]*" bindtap="toggleTools"/);
+ assert.doesNotMatch(markup,/openMap|publish-map-entry|\/pages\/map\//);
+ assert.equal(page.openMap,undefined);
 });
 
 test('all three funeral groups open by default and can be closed independently',()=>{
