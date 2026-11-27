@@ -119,14 +119,14 @@
 .home-dock-row { display:flex; align-items:center; gap:7rpx; }
 .dock-icon,.dock-panel.is-open { border:1rpx solid var(--glass-line); background:var(--glass-surface); box-shadow:var(--glass-shadow); pointer-events:auto; }
 .dock-icon { display:grid; place-items:center; width:62rpx; height:62rpx; min-width:32px; min-height:32px; padding:0; margin:0; border-radius:20rpx; border-color:var(--home-edge); background:var(--home-panel); color:var(--link); }
-.dock-glyph { --dock-glyph-size:46rpx; display:block; width:var(--dock-glyph-size); height:var(--dock-glyph-size); overflow:hidden; }
+.dock-glyph { --dock-glyph-size:41rpx; display:block; width:var(--dock-glyph-size); height:var(--dock-glyph-size); overflow:hidden; }
 /* Clip the source image above the glyph box so only its theme-colored silhouette shows. */
 .dock-glyph image { display:block; width:100%; height:100%; filter:drop-shadow(0 var(--dock-glyph-size) 0 currentColor); transform:translateY(-100%); }
 .dock-crown {
- width:40rpx; height:32rpx; background:currentColor;
+ width:36rpx; height:29rpx; background:currentColor;
  clip-path:polygon(evenodd,
   0 19%,26% 43%,50% 2%,74% 43%,100% 19%,86% 94%,14% 94%,0 19%,
-  11% 35%,22% 84%,78% 84%,89% 35%,72% 54%,50% 18%,28% 54%,11% 35%);
+  7% 31%,19% 88%,81% 88%,93% 31%,73% 50%,50% 12%,27% 50%,7% 31%);
 }
 .dock-panel { display:flex; align-items:center; flex-shrink:0; width:0; height:62rpx; overflow:hidden; border-radius:20rpx; transition:width 180ms ease; }
 .dock-panel.is-open { width:min(565rpx,calc(100vw - 112rpx)); background:var(--card-glass); }
