@@ -1,0 +1,8 @@
+{
+  "navigationStyle": "custom",
+  "navigationBarTitleText": "爱心传递",
+  "usingComponents": {
+    "page-header": "/components/page-header/index",
+    "charity-symbol": "./symbol/index"
+  }
+}

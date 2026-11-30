@@ -53,6 +53,7 @@
 .content-group{padding-top:24rpx}
 .location-group{border-bottom:1rpx solid var(--form-line);padding-bottom:30rpx}
 .location-control{background:var(--background)!important;border:2rpx solid var(--form-line)!important}
+.location-change{width:auto;margin:0;font-size:26rpx;text-align:left;color:var(--link)}
 .safety-note{padding-top:26rpx}
 .publish-form .primary{border-radius:999rpx}
 .form-actions{padding-top:24rpx}

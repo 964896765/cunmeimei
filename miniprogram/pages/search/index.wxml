@@ -1,3 +1,4 @@
+<import src="../../templates/sort-options.wxml"/>
 <view class="theme-root search-root {{themeClass}}" style="{{themeStyle}}">
  <page-header id="navigation-header" title="搜索" transparent="{{true}}" back="{{true}}" back-label="返回上一页" large-text="{{displayPreferences.largeText}}" bind:back="goBack"/>
  <view class="search-fixed-header">
@@ -5,8 +6,8 @@
   <view class="query-filters" role="group" aria-label="搜索条件">
    <button class="query-chip city-filter {{cityCode?'is-selected':''}}" bindtap="chooseCity" hover-class="query-chip-pressed" aria-label="浏览城市，{{cityCode?cityLabel:'选择城市'}}"><image class="query-location" src="/assets/icons/location-{{iconPalette||'prism'}}.png" mode="aspectFit" aria-hidden="true"/><text class="query-label">{{cityCode?cityLabel:'选择城市'}}</text><view class="filter-chevron" aria-hidden="true"/></button>
    <picker mode="selector" range="{{types}}" range-key="name" value="{{typeIndex}}" bindchange="changeType" aria-label="选择搜索频道"><view class="query-chip filter {{type!=='all'?'is-selected':''}}" hover-class="query-chip-pressed"><text class="query-label">{{type==='all'?'全部频道':type==='community'?'历史社区':types[typeIndex].name}}</text><view class="filter-chevron" aria-hidden="true"/></view></picker>
-   <picker mode="selector" range="{{sortNames}}" value="{{sortIndex}}" bindchange="chooseSort" aria-label="选择排序方式"><view class="query-chip filter {{sort!=='recommended'?'is-selected':''}}" hover-class="query-chip-pressed"><text class="query-label">{{sort==='price_low'?'价格升序':sort==='price_high'?'价格降序':sortNames[sortIndex]}}</text><view class="filter-chevron" aria-hidden="true"/></view></picker>
-   <button class="query-chip advanced-button {{categoryId||districtCode||days||radiusKm||images!=='all'||publisher==='verified'||hasRefinements?'filtered':''}}" bindtap="toggleAdvanced" hover-class="query-chip-pressed" aria-label="高级筛选" aria-expanded="{{advancedOpen}}"><view class="sliders" aria-hidden="true"><view></view><view></view><view></view></view><text>筛选</text></button>
+   <button id="search-sort" class="query-chip filter {{sort!=='recommended'?'is-selected':''}}" bindtap="openSort" hover-class="query-chip-pressed" aria-label="选择排序方式" aria-expanded="{{sortTarget==='main'}}"><text class="query-label">{{sort==='price_low'?'价格升序':sort==='price_high'?'价格降序':sortNames[sortIndex]}}</text><view class="filter-chevron" aria-hidden="true"/></button>
+   <button class="query-chip advanced-button {{filterCount?'filtered':''}}" bindtap="toggleAdvanced" hover-class="query-chip-pressed" aria-label="{{filterCount?'筛选，已选'+filterCount+'项':'筛选搜索结果'}}" aria-expanded="{{advancedOpen}}"><view class="sliders" aria-hidden="true"><view></view><view></view><view></view></view><text>筛选{{filterCount?' '+filterCount:''}}</text></button>
   </view>
   <active-conditions wx:if="{{searched}}" channel="{{type}}" horizontal="{{true}}" refinements="{{refinements}}" id="active-conditions" keyword="{{submittedQ}}" category-id="{{categoryId}}" district-code="{{districtCode}}" days="{{days}}" images="{{images}}" radius-km="{{radiusKm}}" publisher="{{publisher}}" hide="q" large-text="{{displayPreferences.largeText}}" bind:remove="removeCondition" bind:reset="clear"/>
  </view>
@@ -16,7 +17,7 @@
    <view wx:if="{{historyNotice}}" class="notice history-notice" role="status">{{historyNotice}}</view>
    <block wx:if="{{!searched}}">
     <view class="landing-section"><view class="landing-heading"><text class="section-title">最近搜索</text><button class="clear-recent" wx:if="{{recentTerms.length}}" bindtap="clearHistory" aria-label="清空最近搜索"><view class="trash-mark" aria-hidden="true"></view></button></view><view class="recent-list" wx:if="{{recentTerms.length}}"><button wx:for="{{recentTerms}}" wx:key="*this" data-term="{{item}}" bindtap="chooseTerm">{{item}}</button></view><view wx:else class="landing-empty">暂无搜索记录</view></view>
-    <view class="landing-section"><view class="landing-heading"><text class="section-title">热门搜索</text><text class="section-caption">本地热门</text></view><view wx:if="{{popularTerms.length}}" class="popular-list"><button wx:for="{{popularTerms}}" wx:key="term" data-term="{{item.term}}" bindtap="chooseTerm"><text class="popular-rank">{{index<9?'0':''}}{{index+1}}</text><text>{{item.term}}</text></button></view><view wx:else class="landing-empty">{{landingLoading?'正在加载真实搜索数据…':cityCode?'暂无足够的本地热搜数据':'暂无本地热搜数据'}}</view></view>
+    <view class="landing-section"><view class="landing-heading"><text class="section-title">热门搜索</text></view><view wx:if="{{popularTerms.length}}" class="popular-list"><button wx:for="{{popularTerms}}" wx:key="term" data-term="{{item.term}}" bindtap="chooseTerm"><text class="popular-rank">{{index<9?'0':''}}{{index+1}}</text><text>{{item.term}}</text></button></view><view wx:else class="landing-empty">{{landingLoading?'正在加载热门搜索…':'暂无本地热搜'}}</view></view>
     <view wx:if="{{landingError||error}}" class="landing-retry" role="alert"><text>{{landingError||error}}</text><button bindtap="retryLanding">重试</button></view>
    </block>
    <block wx:else>
@@ -26,7 +27,7 @@
     <view wx:if="{{queryDirty}}" class="state-panel" role="status"><text>关键词已修改，点击搜索或选择条件查看结果。</text><button class="btn light" bindtap="search">搜索当前条件</button></view>
     <feedback-state wx:elif="{{loading&&!items.length}}" kind="loading" description="正在查找相关信息…"/>
     <feedback-state wx:elif="{{error&&!items.length}}" kind="error" title="搜索暂时无法完成" description="{{error}}" action-text="重新加载" bind:action="retry"/>
-    <feedback-state wx:elif="{{!items.length&&!memorials.length}}" kind="empty" title="暂未找到相关内容" description="可移除上方条件，或更换关键词与地区。" compact="{{false}}" large-text="{{displayPreferences.largeText}}" action-text="浏览当前城市全部信息" bind:action="browseAll"/>
+    <feedback-state wx:elif="{{!items.length&&!memorials.length}}" kind="empty" title="暂未找到相关内容" description="可移除上方条件，或更换关键词与地区。" compact="{{false}}" large-text="{{displayPreferences.largeText}}" action-text="{{publicOnly?(filterCount?'重置筛选':''):'浏览当前城市全部信息'}}" bind:action="browseAll"/>
     <block wx:else>
      <view wx:if="{{items.length}}" class="result-heading">搜索结果</view>
      <content-card id="search-result-{{item.id}}" theme="{{displayPreferences.theme}}" icon-palette="{{iconPalette}}" wx:for="{{items}}" wx:key="id" item="{{item}}" bind:open="open"/>
@@ -39,7 +40,13 @@
  <bottom-sheet id="search-filter-sheet" structured="{{true}}" open="{{advancedOpen}}" label="筛选搜索结果" dismissible="{{true}}" bind:close="closeAdvanced">
   <view slot="header" class="landing-heading sheet-heading"><text class="section-title">筛选搜索结果</text><button class="sheet-close" bindtap="closeAdvanced" aria-label="关闭筛选">关闭</button></view>
   <view class="advanced-scroll">
-   <browse-filters id="browse-refinements" channel="{{type}}" category-id="{{draftCategoryId}}" city-code="{{cityCode}}" district-code="{{draftDistrictCode}}" disabled="{{filterBusy}}" large-text="{{displayPreferences.largeText}}" bind:category="draftCategory" bind:district="draftDistrict"/>
+   <view class="filter-selectors">
+    <picker id="filter-channel" range="{{types}}" range-key="name" value="{{draftTypeIndex}}" disabled="{{filterBusy}}" bindchange="changeDraftType">
+     <view class="filter-select"><text class="filter-select-label">搜索频道</text><view class="filter-select-value"><text class="query-label">{{types[draftTypeIndex].name}}</text><view class="filter-chevron" aria-hidden="true"/></view></view>
+    </picker>
+    <button id="filter-sort" class="filter-select" data-draft="{{true}}" bindtap="openSort" disabled="{{filterBusy}}" aria-expanded="{{sortTarget==='draft'}}"><text class="filter-select-label">排序方式</text><view class="filter-select-value"><text class="query-label">{{draftSortOptions[draftSortIndex].name}}</text><view class="filter-chevron" aria-hidden="true"/></view></button>
+   </view>
+   <browse-filters id="browse-refinements" channel="{{draftType}}" category-id="{{draftCategoryId}}" city-code="{{cityCode}}" district-code="{{draftDistrictCode}}" disabled="{{filterBusy}}" large-text="{{displayPreferences.largeText}}" bind:category="draftCategory" bind:district="draftDistrict"/>
    <view wx:for="{{businessFilters}}" wx:for-item="group" wx:key="key" class="filter-section">
     <view class="field-label">{{group.label}}</view>
     <text wx:if="{{group.hint}}" class="filter-hint">{{group.hint}}</text>
@@ -48,9 +55,13 @@
    <view class="filter-section"><view class="field-label">发布时间</view><view class="filter-options"><button wx:for="{{dateOptions}}" wx:key="value" class="filter-chip {{draftDays===item.value?'selected':''}}" data-value="{{item.value}}" bindtap="chooseDate" disabled="{{filterBusy}}" aria-pressed="{{draftDays===item.value}}">{{item.label}}</button></view></view>
    <view class="filter-section"><view class="field-label">图片条件</view><view class="filter-options"><button wx:for="{{imageOptions}}" wx:key="value" class="filter-chip {{draftImages===item.value?'selected':''}}" data-value="{{item.value}}" bindtap="chooseImages" disabled="{{filterBusy}}" aria-pressed="{{draftImages===item.value}}">{{item.label}}</button></view></view>
    <view wx:if="{{mapScoped}}" class="filter-section"><view class="field-label">发布者</view><view class="filter-options"><button class="filter-chip {{draftPublisher==='all'?'selected':''}}" data-value="all" bindtap="choosePublisher">全部</button><button class="filter-chip {{draftPublisher==='verified'?'selected':''}}" data-value="verified" bindtap="choosePublisher">已核验主体</button></view></view>
-   <view wx:if="{{!mapScoped&&canFilterDistance}}" class="filter-section"><view class="field-label">距离范围</view><view class="filter-options"><button wx:for="{{radiusOptions}}" wx:key="value" class="filter-chip {{draftRadius===item.value?'selected':''}}" data-value="{{item.value}}" bindtap="chooseRadius" disabled="{{filterBusy}}" aria-pressed="{{draftRadius===item.value}}">{{item.label}}</button></view><view class="notice">以授权定位为中心，仅筛选所选地区内具有公开位置的商家与可预约服务。</view></view>
+   <view wx:if="{{draftCanLocate}}" class="filter-section"><view class="field-label">距离范围</view><view class="filter-options"><button wx:for="{{radiusOptions}}" wx:key="value" class="filter-chip {{draftRadius===item.value?'selected':''}}" data-value="{{item.value}}" bindtap="chooseRadius" disabled="{{filterBusy}}" aria-pressed="{{draftRadius===item.value}}">{{item.label}}</button></view><view class="filter-hint">以授权定位为中心，筛选所选地区内有公开位置的商家和可预约服务。</view></view>
    <feedback-state wx:if="{{filterError}}" kind="error" description="{{filterError}}" compact="{{true}}" large-text="{{displayPreferences.largeText}}"/>
   </view>
   <view slot="footer" class="filter-actions"><button class="btn light" bindtap="resetAdvanced" disabled="{{filterBusy}}">重置</button><button class="btn" bindtap="applyAdvanced" loading="{{filterBusy}}" disabled="{{filterBusy}}">{{filterBusy?'正在定位…':'查看结果'}}</button></view>
+ </bottom-sheet>
+ <bottom-sheet open="{{!!sortTarget}}" label="排序方式" dismissible="{{true}}" bind:close="closeSort">
+  <view slot="header" class="sort-heading"><text class="section-title">排序方式</text><button class="sort-close" bindtap="closeSort">关闭</button></view>
+  <template is="sort-options" data="{{options:sortTarget==='draft'?draftSortOptions:sortOptions,selected:sortTarget==='draft'?draftSortOptions[draftSortIndex].code:sort,busy:sortBusy,error:sortError}}"/>
  </bottom-sheet>
 </view>

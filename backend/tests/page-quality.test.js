@@ -11,7 +11,7 @@ function client(name, request, session = true) {
  const storage = new Map([['city_life_v2_auth_token', session ? 'test-session' : '']]);
  const app = {globalData: {exploreTarget: ''}};
  const timers = new Map(),routes=[];
- let definition, timerId = 0, locationRequest;
+ let definition, geo, timerId = 0, locationRequest;
  const api = {online: () => true, hasSession: () => !!storage.get('city_life_v2_auth_token'), request, showError() {}};
  const sandbox = {
   Page(value) { definition = value; }, getApp: () => app,
@@ -30,7 +30,7 @@ function client(name, request, session = true) {
    if (name.endsWith('/presentation')) return {item: item => ({...item, category: '测试分类'}),media:url=>url||''};
    if (name.endsWith('/map-filters')) return require('../../miniprogram/utils/map-filters');
    if (name.endsWith('/map-preview')) return require('../../miniprogram/utils/map-preview');
-   if (name.endsWith('/geo-context')) return {current:()=>({cityCode:'',districtCode:'',label:'选择城市',...(storage.get('city_life_browse_city')||{})})};
+   if (name.endsWith('/geo-context')) return geo;
    if (name.endsWith('/shortcuts')) return {load:()=>[],items:()=>[],pages:()=>[{id:'quick-0',items:[]}]};
    if (name.endsWith('/map-markers')) return require('../../miniprogram/utils/map-markers');
    if (name.endsWith('/business-templates')) return require('../../miniprogram/utils/business-templates');
@@ -51,6 +51,7 @@ function client(name, request, session = true) {
    return {};
   }
  };
+ geo=require('./helpers/geo-context')(sandbox.wx);
  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../miniprogram/pages', name, 'index.js'), 'utf8'), sandbox);
  const page = {data: structuredClone(definition.data), updates: 0, setData(update) { Object.assign(this.data, update); this.updates++; }};
  for (const [key, method] of Object.entries(definition)) if (typeof method === 'function') page[key] = method.bind(page);
@@ -144,7 +145,7 @@ test('a missing native map callback ends loading and exposes the list fallback',
  const {page, timers} = client('map', async () => { throw Error('HTTP must wait for a map viewport'); });
  page.ready = true;
  page.map = {getRegion(){}};
- page.setData({cityCode:'310100'});
+ page.setData({cityCode:'420600'});
  const pending = page.searchArea();
  assert.equal(page.data.loading, true);
  assert.equal(timers.size, 1);
@@ -188,13 +189,13 @@ test('map defaults to half view, uses the seven shared channels and searches wit
  assert.equal(page.locate,undefined);
 });
 
-test('map city switches immediately recenter and never query an old viewport response',async()=>{
+test('map switches between Xiangyang districts and ignores an old viewport response',async()=>{
  const requests=[],state=client('map',async(method,url)=>{requests.push(url);return {items:[]};}),{page,storage}=state;
- storage.set('city_life_browse_city',{cityCode:'310100',districtCode:'',label:'上海市'});page.onShow();assert.ok(page.data.latitude>31&&page.data.latitude<32);assert.ok(page.data.longitude>121&&page.data.longitude<122);
+ storage.set('city_life_browse_city',{cityCode:'420600',districtCode:'',label:'襄阳市'});page.onShow();assert.ok(page.data.latitude>31&&page.data.latitude<33);assert.ok(page.data.longitude>111&&page.data.longitude<113);
  let region;page.map={getRegion:options=>{region=options;}};page.ready=true;
- const pending=page.searchArea();storage.set('city_life_browse_city',{cityCode:'441900',districtCode:'',label:'东莞市'});page.onShow();
+ const pending=page.searchArea();storage.set('city_life_browse_city',{cityCode:'420600',districtCode:'420602'});page.onShow();
  region.success({southwest:{latitude:30,longitude:120},northeast:{latitude:32,longitude:122}});await pending;
- assert.equal(requests.length,0);assert.equal(page.data.cityCode,'441900');assert.ok(page.data.longitude>113&&page.data.longitude<114);assert.equal(page.data.drawer,'half');
+ assert.equal(requests.length,0);assert.equal(page.data.cityCode,'420600');assert.equal(page.data.districtCode,'420602');assert.equal(page.data.drawer,'half');
  page.setData({items:[{id:'old-context'}],markers:[{id:1}]});storage.set('city_life_acceptance_mode',true);page.onShow();assert.equal(page.data.items.length,0);assert.equal(page.data.markers.length,0);
 });
 
@@ -211,8 +212,8 @@ test('the discovery globe opens the Xiangyang merchant map without carrying recr
 });
 
 test('home retains the manually chosen city when configuration is offline',async()=>{
- const {page,storage}=client('home',async()=>{throw Error('offline');});storage.set('city_life_browse_city',{cityCode:'441900',label:'东莞市'});
- await page.onShow();assert.equal(page.data.region,'东莞市');assert.equal(page.data.error,'offline');
+ const {page,storage}=client('home',async()=>{throw Error('offline');});storage.set('city_life_browse_city',{cityCode:'420600',label:'襄阳市'});
+ await page.onShow();assert.equal(page.data.region,'襄阳市');assert.equal(page.data.error,'offline');
 });
 
 test('home dock only shows newly listed public merchants from the selected city', async () => {
@@ -241,27 +242,27 @@ test('home nearby feed uses the selected district without asking for GPS', async
   return {items:[]};
  },false);
  await page.changeFeed({currentTarget:{dataset:{id:'nearby'}}});
- assert.equal(page.data.nearbyNeedsCity,true);
- assert.equal(requests.length,0);
+ assert.equal(page.data.nearbyNeedsCity,false);
+ assert.equal(requests[0].get('cityCode'),'420600');
+ assert.equal(requests[0].get('districtCode'),'');
 
  storage.set('city_life_browse_city',{cityCode:'420600',districtCode:'420602',label:'襄阳市 · 襄城区'});
  await page.onShow();
- assert.equal(page.data.cityName,'襄阳');
- assert.equal(page.data.showCityScene,true);
+ assert.equal(page.data.guides[0].title,'发现襄阳');
  assert.equal(page.data.nearbyNeedsCity,false);
  assert.equal(requests[0].get('cityCode'),'420600');
- assert.equal(requests[0].get('districtCode'),'420602');
+ assert.equal(requests[1].get('districtCode'),'420602');
  assert.equal(gps(),undefined);
 
  await page.changeFeed({currentTarget:{dataset:{id:'latest'}}});
- assert.equal(requests[1].get('districtCode'),'');
- assert.equal(requests[1].get('sort'),'latest');
+ assert.equal(requests[2].get('districtCode'),'');
+ assert.equal(requests[2].get('sort'),'latest');
 });
 
 test('discovery industry targets preserve city, apply category to queries and survive map/detail round trips',async()=>{
  const requests=[],{page,app,storage,routes}=client('discover',async(method,url)=>{if(url.startsWith('/api/v1/me/saved-state?'))return {savedIds:[]};requests.push(url);return url.includes('/config')?{areas:['中心街道']}:{items:[row('in-industry')],pagination:{hasMore:false}};});
- storage.set('city_life_browse_city',{cityCode:'310100',districtCode:'310101',label:'上海市 · 黄浦区'});app.globalData.exploreTarget='all';app.globalData.exploreCategoryTarget={id:'C04'};await page.onShow();
- const first=new URL(requests.find(x=>x.includes('/feed')),'http://test');assert.equal(first.searchParams.get('categoryId'),'C04');assert.equal(first.searchParams.get('cityCode'),'310100');assert.equal(first.searchParams.get('districtCode'),'310101');assert.equal(page.data.categoryName,'二手闲置');assert.equal(page.data.type,'all');
+ storage.set('city_life_browse_city',{cityCode:'420600',districtCode:'420602',label:'襄阳市 · 襄城区'});app.globalData.exploreTarget='all';app.globalData.exploreCategoryTarget={id:'C04'};await page.onShow();
+ const first=new URL(requests.find(x=>x.includes('/feed')),'http://test');assert.equal(first.searchParams.get('categoryId'),'C04');assert.equal(first.searchParams.get('cityCode'),'420600');assert.equal(first.searchParams.get('districtCode'),'420602');assert.equal(page.data.categoryName,'二手闲置');assert.equal(page.data.type,'all');
  const count=requests.filter(x=>x.includes('/feed')).length;page.onHide();await page.onShow();assert.equal(requests.filter(x=>x.includes('/feed')).length,count);assert.equal(page.data.filtered[0].id,'in-industry');
  page.openMap();const mapQuery=new URL(routes.at(-1),'http://test');assert.equal(mapQuery.searchParams.get('categoryId'),'C04');assert.equal(page.data.categoryId,'C04');
  app.globalData.exploreTarget='all';app.globalData.exploreCategoryTarget={id:'C27'};await page.onShow();assert.equal(new URL(requests.at(-1),'http://test').searchParams.get('categoryId'),'C27');assert.equal(page.data.categoryName,'金融保险');
@@ -269,7 +270,7 @@ test('discovery industry targets preserve city, apply category to queries and su
 });
 
 test('map gestures invalidate an older viewport response and synchronize native zoom for clusters',async()=>{
- const old=deferred();const {page}=client('map',()=>old.promise);page.version=1;page.bounds={west:112,east:114,south:22,north:24};page.setData({cityCode:'441900'});
+ const old=deferred();const {page}=client('map',()=>old.promise);page.version=1;page.bounds={west:112,east:114,south:22,north:24};page.setData({cityCode:'420600'});
  const pending=page.fetchPage(1,1);page.regionChanged({type:'end',detail:{causedBy:'scale',scale:16}});
  assert.equal(page.data.scale,16);assert.equal(page.data.dirty,true);assert.equal(page.data.loading,false);
  old.resolve({items:[{id:'old-map-point',latitude:23,longitude:113,type:'service'}]});await pending;
@@ -284,7 +285,7 @@ test('map channel switches cancel stale results and keep markers aligned to the 
   return type==='service'?old.promise:{items:[{id:'new',latitude:23,longitude:113,type:'merchant'}]};
  });
  page.onLoad({type:'service'});
- page.version=1;page.bounds={west:112,east:114,south:22,north:24};page.setData({cityCode:'441900'});
+ page.version=1;page.bounds={west:112,east:114,south:22,north:24};page.setData({cityCode:'420600'});
  const pending=page.fetchPage(1,1);page.ready=true;page.map={getRegion:({success})=>success({southwest:{longitude:112,latitude:22},northeast:{longitude:114,latitude:24}})};
  await page.changeType({currentTarget:{dataset:{type:'merchant'}}});
  old.resolve({items:[{id:'old',latitude:23,longitude:113,type:'service'}]});
@@ -459,11 +460,11 @@ test('changed region and navigation category refresh discovery instead of reusin
  const {page, storage, app} = client('discover', async (method, url) => {
   if (url === '/api/v1/config') return {areas: ['中心街道']};
   const params = new URL(url, 'http://local').searchParams;
-  queries.push([params.get('area'), params.get('channel')||'all']); return feed([]);
+  queries.push([params.get('districtCode'), params.get('channel')||'all']); return feed([]);
  });
- await page.onShow(); storage.set('area', '中心街道'); await page.onShow();
+ await page.onShow(); storage.set('city_life_browse_city',{cityCode:'420600',districtCode:'420602'}); await page.onShow();
  app.globalData.exploreTarget = 'housing'; await page.onShow();
- assert.deepEqual(queries, [['全部地区', 'job'], ['中心街道', 'job'], ['中心街道', 'housing']]);
+ assert.deepEqual(queries, [['', 'job'], ['420602', 'job'], ['420602', 'housing']]);
 });
 
 test('unloaded detail and discovery pages ignore late network results', async () => {
@@ -483,10 +484,10 @@ test('search refresh retains its local region and decodes Chinese navigation que
   if(url==='/api/v1/config')return {areas:['中心街道','北区']};
   queries.push(new URL(url,'http://local').searchParams);return feed(['one']);
  });
- page.onLoad({q:encodeURIComponent('家电维修'),area:encodeURIComponent('中心街道')});
- await page.onShow();page.setData({area:'北区'});await page.onPullDownRefresh();
- assert.equal(queries[0].get('q'),'家电维修');assert.equal(queries[0].get('area'),'中心街道');
- assert.equal(queries[1].get('area'),'北区');assert.equal(page.data.area,'北区');
+ page.onLoad({q:encodeURIComponent('家电维修'),cityCode:'420600',districtCode:'420602'});
+ await page.onShow();await page.changeArea({detail:{value:page.data.areas.indexOf('樊城区')}});await page.onPullDownRefresh();
+ assert.equal(queries[0].get('q'),'家电维修');assert.equal(queries[0].get('districtCode'),'420602');
+ assert.equal(queries.at(-1).get('districtCode'),'420606');assert.equal(page.data.area,'樊城区');
 });
 
 test('unified search starts idle with only real popular terms, and rejects a late result after typing',async()=>{
@@ -498,7 +499,7 @@ test('unified search starts idle with only real popular terms, and rejects a lat
   if(method==='POST')return {recorded:false};
   return pending.promise;
  });
- storage.set('city_life_browse_city',{cityCode:'441900',label:'东莞市'});
+ storage.set('city_life_browse_city',{cityCode:'420600',label:'襄阳市'});
  page.onLoad({});await page.onShow();assert.equal(page.data.searched,false);assert.equal(page.data.featured,undefined);assert.equal(page.data.popularTerms.length,0);
  assert.equal(queries.filter(x=>x.startsWith('/api/v1/feed')).length,0);
  page.input({detail:{value:'家电维修'}});assert.equal(page.data.searched,false);
@@ -516,23 +517,23 @@ test('recent search records deduplicate, cap history, and exclude sensitive or i
 });
 
 test('a late distance-sort location cannot override a subsequent channel selection',async()=>{
- const c=client('search',async()=>({items:[],pagination:{hasMore:false}}));c.page.onLoad({cityCode:'441900',type:'service',q:'保洁'});
+ const c=client('search',async()=>({items:[],pagination:{hasMore:false}}));c.page.onLoad({cityCode:'420600',type:'service',q:'保洁'});
  const index=c.page.data.sortOptions.findIndex(x=>x.code==='distance'),pending=c.page.chooseSort({detail:{value:index}});assert.ok(c.gps());
  await c.page.changeType({detail:{value:c.page.data.types.findIndex(x=>x.id==='job')}});c.gps().success({latitude:23,longitude:113});await pending;assert.equal(c.page.data.type,'job');assert.notEqual(c.page.data.sort,'distance');assert.notEqual(c.page.data.latitude,23);
 });
 
 test('search region picker follows the browsing district and its current selected index',async()=>{
  const {page,storage}=client('search',async(method,url)=>url==='/api/v1/config'?{areas:[]}:{items:[],pagination:{hasMore:false}});
- storage.set('city_life_browse_city',{cityCode:'441900',districtCode:'441900004',label:'东莞市 · 南城街道'});
- page.onLoad({});await page.onShow();assert.equal(page.data.area,'南城街道');assert.equal(page.data.areas[page.data.areaIndex],'南城街道');
+ storage.set('city_life_browse_city',{cityCode:'420600',districtCode:'420606',label:'襄阳市 · 樊城区'});
+ page.onLoad({});await page.onShow();assert.equal(page.data.area,'樊城区');assert.equal(page.data.areas[page.data.areaIndex],'樊城区');
  await page.changeArea({detail:{value:0}});assert.equal(page.data.area,'全部地区');assert.equal(page.data.districtCode,'');assert.equal(page.data.areaIndex,0);
- storage.set('city_life_browse_city',{cityCode:'441900',districtCode:'441900003',label:'东莞市 · 东城街道'});
- await page.onShow();assert.equal(page.data.area,'东城街道');assert.equal(page.data.areas[page.data.areaIndex],'东城街道');
+ storage.set('city_life_browse_city',{cityCode:'420600',districtCode:'420607',label:'襄阳市 · 襄州区'});
+ await page.onShow();assert.equal(page.data.area,'襄州区');assert.equal(page.data.areas[page.data.areaIndex],'襄州区');
 });
 
 test('advanced search applies time and verified distance together, only on Apply, and resets unsupported radius',async()=>{
  const requests=[],state=client('search',async(method,url)=>{requests.push(url);return {items:[],pagination:{hasMore:false}};}),{page}=state;
- page.setData({cityCode:'441900',areas:['全部地区','南城街道'],q:'保洁',submittedQ:'保洁',searched:true,type:'service',canFilterDistance:true});page.toggleAdvanced();
+ page.setData({cityCode:'420600',areas:['全部地区','樊城区'],q:'保洁',submittedQ:'保洁',searched:true,type:'service',canFilterDistance:true});page.toggleAdvanced();
  page.chooseDate({currentTarget:{dataset:{value:7}}});page.chooseRadius({currentTarget:{dataset:{value:50}}});assert.equal(requests.length,0);assert.equal(page.data.days,0);
  const applying=page.applyAdvanced();assert.equal(page.data.filterBusy,true);state.gps().success({latitude:23,longitude:113});await applying;
  const query=new URL(requests.at(-1),'http://test').searchParams;assert.equal(query.get('days'),'7');assert.equal(query.get('radiusKm'),'50');assert.equal(query.get('latitude'),'23');assert.equal(page.data.advancedOpen,false);
@@ -552,7 +553,7 @@ test('category-scoped browsing works without a keyword, and resetting keeps a su
  const queries=[],{page}=client('search',async(method,url)=>{if(method==='GET')queries.push(new URL(url,'http://test').searchParams);return feed([]);});
  page.onLoad({type:'used',categoryId:'C04',q:'   '});assert.equal(page.data.searched,true);
  await page.search();assert.equal(queries.length,1);assert.equal(queries[0].get('categoryId'),'C04');
- page.setData({q:'  二手手机  ',cityCode:'310100'});await page.search();assert.equal(page.data.submittedQ,'二手手机');
+ page.setData({q:'  二手手机  ',cityCode:'420600'});await page.search();assert.equal(page.data.submittedQ,'二手手机');
  const firstAnchor=page.data.scrollAnchor;await page.chooseSort({detail:{value:1}});
  assert.equal(queries.at(-1).get('q'),'二手手机');assert.notEqual(page.data.scrollAnchor,firstAnchor);
  page.toggleAdvanced();page.chooseDate({currentTarget:{dataset:{value:7}}});page.chooseImages({currentTarget:{dataset:{value:'with'}}});
@@ -560,7 +561,7 @@ test('category-scoped browsing works without a keyword, and resetting keeps a su
  page.toggleAdvanced();page.chooseImages({currentTarget:{dataset:{value:'with'}}});await page.applyAdvanced();
  assert.equal(queries.at(-1).get('images'),'with');assert.equal(queries.at(-1).get('q'),'二手手机');
  await page.clear();assert.equal(page.data.q,'二手手机');assert.equal(page.data.submittedQ,'二手手机');assert.equal(page.data.searched,true);
- assert.equal(queries.at(-1).get('cityCode'),'310100');assert.equal(queries.at(-1).get('q'),'二手手机');assert.equal(queries.at(-1).get('images'),null);assert.equal(page.data.categoryId,'');
+ assert.equal(queries.at(-1).get('cityCode'),'420600');assert.equal(queries.at(-1).get('q'),'二手手机');assert.equal(queries.at(-1).get('images'),null);assert.equal(page.data.categoryId,'');
 });
 
 test('search retries a failed next page without dropping prior results or the submitted keyword',async()=>{

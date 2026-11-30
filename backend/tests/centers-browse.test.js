@@ -2,16 +2,28 @@
 const {acceptedConsent}=require('./helpers/publication-confirmation');
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const browse=require('../../miniprogram/utils/browse-query'),catalog=require('../../miniprogram/utils/classification'),geo=require('../../miniprogram/utils/geography');
-const city='441900',district=geo.findCity(city).districts[0].code,box={west:113,east:114,south:22,north:23};
+const clientGeo=require('./helpers/geo-context');
+const city=geo.serviceCity.code,district=geo.serviceCity.districts[0].code,box={west:111,east:113,south:31,north:33};
 function page(name,handler){const store=new Map([['city_life_user_id','owner'],['city_life_v2_auth_token','token'],['city_life_browse_city',{cityCode:city,districtCode:district}]]),app={globalData:{}},calls=[],routes=[],modals=[],events=[];let definition;
  const api={online:()=>true,hasSession:()=>!!store.get('city_life_v2_auth_token'),logout:async()=>{calls.push({method:'POST',url:'/api/v1/auth/logout'});store.delete('city_life_v2_auth_token');return {serverRevoked:true};},showError:e=>calls.push({error:e.message}),request:async(method,url,data)=>{calls.push({method,url,data});if(handler)return handler(method,url,data);if(url==='/api/v1/config')return {areas:['中心街道'],categories:['used','housing','service','merchant','community'].map(id=>({id,enabled:true})),features:{industryWorkflows:true,publishingApproved:true}};return {items:[],pagination:{hasMore:false}};}};
  const nav={search:(...args)=>routes.push(args),publish:id=>routes.push({publish:id}),personalCenter:section=>routes.push({center:section})};
  const wx={setClipboardData:o=>calls.push({clipboard:o.data}),getStorageSync:k=>store.get(k)||'',setStorageSync:(k,v)=>store.set(k,v),showModal:o=>modals.push(o),showActionSheet:o=>modals.push(o),navigateTo:o=>{routes.push(o.url);o.complete?.();},switchTab:o=>routes.push(o.url),navigateBack:()=>routes.push('back'),showToast(){},enableAlertBeforeUnload(){},disableAlertBeforeUnload(){}};
+ const geoContext=clientGeo(wx);
  const flowBox={module:{exports:{}},wx,require:()=>api,getCurrentPages:()=>[p]};vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../../miniprogram/utils/workflow-client.js'),'utf8'),flowBox);
- const stub={Page:d=>definition=d,getApp:()=>app,wx,setTimeout,clearTimeout,getCurrentPages:()=>[p],require:n=>n.endsWith('/workflow-client')?flowBox.module.exports:n.endsWith('/api')?api:n.endsWith('/theme')?{current:()=>({theme:'prism'}),apply(){}}:n.endsWith('/navigation')?nav:n.endsWith('/points-workspace')?{initialState:{},open(){this.setData({mode:'points'});}}:n.endsWith('/personal-profile')?{fields:()=>({}),avatar(){}}:n.endsWith('/geo-context')?{current:()=>store.get('city_life_browse_city')||{cityCode:'',districtCode:''}}:n.endsWith('/tab-bar')?{context:()=>store.get('city_life_user_id')+':'+store.get('city_life_v2_auth_token'),setUnread(){},visibility(){}}:n.endsWith('/verification')?{selectProject:async id=>routes.push({resident:id}),open:()=>routes.push('verification')}:n.endsWith('/presentation')?{item:x=>x,media:x=>x}:require('../../miniprogram/utils/'+n.split('/').pop())};
+ const stub={Page:d=>definition=d,getApp:()=>app,wx,setTimeout,clearTimeout,getCurrentPages:()=>[p],require:n=>n.endsWith('/workflow-client')?flowBox.module.exports:n.endsWith('/api')?api:n.endsWith('/theme')?{current:()=>({theme:'prism'}),apply(){}}:n.endsWith('/navigation')?nav:n.endsWith('/points-workspace')?{initialState:{},open(){this.setData({mode:'points'});}}:n.endsWith('/personal-profile')?{fields:()=>({}),avatar(){}}:n.endsWith('/geo-context')?geoContext:n.endsWith('/tab-bar')?{context:()=>store.get('city_life_user_id')+':'+store.get('city_life_v2_auth_token'),setUnread(){},visibility(){}}:n.endsWith('/verification')?{selectProject:async id=>routes.push({resident:id}),open:()=>routes.push('verification')}:n.endsWith('/presentation')?{item:x=>x,media:x=>x}:require('../../miniprogram/utils/'+n.split('/').pop())};
  let p;vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../../miniprogram/pages/'+name+'/index.js'),'utf8'),stub);p={route:'pages/'+name+'/index',data:structuredClone(definition.data),setData(v,done){Object.assign(this.data,v);done?.();},getOpenerEventChannel:()=>({emit:(name,value)=>events.push({name,value})})};for(const [k,v]of Object.entries(definition))if(typeof v==='function')p[k]=v.bind(p);return {page:p,api,app,store,calls,routes,modals,events,wx};
 }
-test('personal workspace has exactly two integrated centers and all service tabs are addressable',()=>{const c=page('me');c.page.openServiceCenter();assert.equal(c.page.data.mode,'service');for(const tab of ['mine','sent','received','credentials','reports']){c.page.openServiceSection({currentTarget:{dataset:{section:tab}}});assert.ok(c.routes.at(-1).endsWith('?tab='+tab));const industry=page('industry');industry.page.onLoad({tab});assert.equal(industry.page.data.tab,tab);}for(const tab of ['offers','orders','promotion']){c.page.openCommerce({currentTarget:{dataset:{tab}}});assert.ok(c.routes.at(-1).endsWith('?tab='+tab));}const text=fs.readFileSync(path.resolve(__dirname,'../../miniprogram/pages/me/index.wxml'),'utf8'),main=text.slice(text.indexOf('class="profile-entry"'));assert.ok(main.includes('积分中心')&&main.includes('服务中心'));assert.ok(!main.includes('bindtap="openIndustry"'));assert.ok(!main.includes('bindtap="openCommerce"'));});
+test('merchant service center focuses on merchant operations and industry records retain their own routes',()=>{
+ const c=page('me');c.page.openServiceCenter();assert.equal(c.page.data.mode,'service');
+ for(const tab of ['mine','sent','received','credentials','reports']){const industry=page('industry');industry.page.onLoad({tab});assert.equal(industry.page.data.tab,tab);}
+ for(const tab of ['offers','orders','promotion']){c.page.openCommerce({currentTarget:{dataset:{tab}}});assert.ok(c.routes.at(-1).endsWith('?tab='+tab));}
+ const markup=fs.readFileSync(path.resolve(__dirname,'../../miniprogram/pages/me/index.wxml'),'utf8');
+ const start=markup.indexOf(`<block wx:elif="{{mode==='service'}}">`);
+ const end=markup.indexOf(`<block wx:elif="{{mode==='business'}}">`,start);
+ const service=markup.slice(start,end);
+ assert.deepEqual([...service.matchAll(/bindtap="([^"]+)"/g)].map(match=>match[1]),['goMerchant','openCommerce']);
+ assert.match(markup,/商家服务/);assert.match(markup,/积分中心/);
+});
 test('all 418 projects retain explicit access rules and load their existing resident or industry publishing flow',async()=>{const c=page('publish');await c.page.onShow();assert.equal(c.page.data.configReady,true);for(const project of catalog.projects){if(require('../../miniprogram/utils/product-scope').isForumProject(project.id)){const before=c.routes.length;await c.page.chooseProject({currentTarget:{dataset:{id:project.id}}});assert.equal(c.routes.length,before);continue;}await c.page.chooseProject({currentTarget:{dataset:{id:project.id}}});const target=c.routes.at(-1);if(catalog.kindsFor(project.id).length)assert.equal(target.resident,project.id);else assert.equal(target,'/pages/industry/index?projectId='+project.id);}assert.equal(c.modals.length,3);});
 test('failed publishing configuration does not claim a project is closed or navigate to a guessed form',async()=>{const c=page('publish',async()=>{throw Error('configuration offline');});await c.page.onShow();await c.page.chooseProject({currentTarget:{dataset:{id:catalog.projects[0].id}}});assert.equal(c.page.data.configReady,false);assert.equal(c.routes.length,0);assert.equal(c.modals.length,0);assert.ok(c.calls.some(x=>x.error));});
 test('category picker resolves all industries, groups and projects without bridging their full definitions',()=>{for(const project of catalog.projects){const p=browse.categoryColumns(project.id);assert.equal(p.columns[2][p.value[2]].id,project.id);assert.equal(browse.category(project.id).industryId,project.categoryId);assert.ok(!JSON.stringify(p).includes('publication'));}assert.equal(browse.categoryColumns('').columns[0].length,28);assert.equal(browse.common({cityCode:city,districtCode:'310101'}).districtCode,'');});
@@ -38,6 +50,34 @@ test('search and map round trips keep service conditions and explicitly clear re
  assert.equal(map.page.data.filterCount,0);
 });
 test('map viewport cannot silently expand into citywide results when missing or mismatched',async()=>{const c=page('search');c.page.onLoad({cityCode:city,fromMap:'1',...box});c.page.version=1;c.page.setData({cityCode:'310100'});await c.page.search();assert.equal(c.calls.length,0);assert.ok(c.page.data.error.includes('地图范围'));assert.throws(()=>browse.mapUrl({cityCode:city}),/地图范围/);});
+test('old non-Xiangyang links cannot reopen a closed city or its map bounds',async()=>{
+ const search=page('search');
+ search.page.onLoad({cityCode:'310100',districtCode:'310101',fromMap:'1',...box});
+ await search.page.onShow();
+ assert.equal(search.page.data.cityCode,city);
+ assert.equal(search.page.mapBounds,null);
+ assert.ok(!search.calls.some(call=>call.url?.startsWith('/api/v1/map?')));
+ const map=page('map');
+ map.page.onLoad({cityCode:'310100',districtCode:'310101'});
+ await map.page.onShow();
+ assert.equal(map.page.data.cityCode,city);
+ assert.notEqual(map.page.data.districtCode,'310101');
+});
+test('region selection only offers Xiangyang and ignores a foreign district',()=>{
+ const region=page('regions');
+ region.store.set('city_life_browse_city',{cityCode:'310100',districtCode:'310101'});
+ region.page.onLoad();
+ region.page.onShow();
+ assert.equal(region.page.data.cityName,'襄阳市');
+ assert.equal(region.page.data.selectedDistrict,'');
+ assert.deepEqual(Array.from(region.page.data.districts,d=>d.code),['',...geo.serviceCity.districts.map(d=>d.code)]);
+ region.page.choose('310101');
+ assert.equal(region.routes.length,0);
+ region.page.choose('420606');
+ assert.equal(region.store.get('city_life_browse_city').cityCode,city);
+ assert.equal(region.store.get('city_life_browse_city').districtCode,'420606');
+ assert.deepEqual(region.routes,['/pages/home/index']);
+});
 test('public API includes approved legacy community content in public channel without exposing it on a map',async t=>{const repo=require('../src/memory-repository').createMemoryRepository();await repo.seedRegions(['中心街道']);const uid=await repo.upsertIdentity('dev_local','public-bridge-test'),p=await repo.createPublication(uid,{publicationConsent:acceptedConsent(),type:'community',title:'隔离邻里频道验收',attributes:{categoryId:'C08G01S01'},description:'只用于测试旧信息与公共频道的查询一致性',district:'中心街道',price:''});await repo.reviewPublication(p.id,'published','');let query;repo.listPublicLocations=async value=>{query=value;return [];};const server=require('../src/server').createApp({repo,areas:['中心街道']});await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(()=>new Promise(r=>server.close(r)));const origin='http://127.0.0.1:'+server.address().port,feed=await (await fetch(origin+'/api/v1/feed?type=public')).json();assert.ok(feed.items.some(x=>x.id===p.id));const response=await fetch(origin+browse.mapUrl({cityCode:city,districtCode:district,bounds:box,categoryId:'C03',publisher:'verified',images:'with',days:7}));assert.equal(response.status,200);assert.equal(query.publisher,'verified');assert.equal(query.districtCode,district);assert.equal(query.west,box.west);assert.equal((await response.json()).items.length,0);});
 
 test('industry form back allows continued editing and never leaves after an unacknowledged save',async()=>{const c=page('industry');c.page.onLoad({});c.page.loadedClean=true;c.page.cleanForm=JSON.stringify(c.page.data.form);c.page.setData({mode:'form',form:{...c.page.data.form,title:'未保存的表单'}});c.page.back();await c.modals[0].success({tapIndex:2});c.modals[0].complete();assert.equal(c.routes.length,0);assert.equal(c.page.data.form.title,'未保存的表单');c.page.save=async()=>undefined;c.page.back();await c.modals[1].success({tapIndex:0});assert.equal(c.routes.length,0);});
@@ -67,6 +107,35 @@ test('changing channel preserves independent refinements and clears incompatible
 test('blank search exposes refinements and applying them executes the real scoped list',async()=>{
  const c=page('search');c.page.onLoad({cityCode:city});c.page.toggleAdvanced();assert.equal(c.page.data.advancedOpen,true);c.page.chooseDate({currentTarget:{dataset:{value:1}}});await c.page.applyAdvanced();
  const q=new URL(c.calls.at(-1).url,'http://test').searchParams;assert.equal(q.get('q'),'');assert.equal(q.get('days'),'1');assert.equal(q.get('cityCode'),city);assert.equal(c.page.data.searched,true);
+});
+
+test('search stages a channel, business filters and sort in one sheet before querying',async()=>{
+ const c=page('search');c.page.onLoad({cityCode:city,districtCode:district,type:'service',q:'本地',sort:'distance',latitude:23,longitude:113,radiusKm:5});
+ const housing=c.page.data.types.findIndex(x=>x.id==='housing');
+ c.page.toggleAdvanced();
+ c.page.changeDraftType({detail:{value:housing}});
+ assert.equal(c.page.data.type,'service');
+ assert.equal(c.page.data.draftRadius,0);
+ assert.equal(c.page.data.draftCanLocate,false);
+ assert.ok(c.page.data.businessFilters.find(x=>x.key==='price').options.some(x=>x.disabled));
+ c.page.closeAdvanced();
+ assert.equal(c.calls.length,0);
+ c.page.toggleAdvanced();
+ assert.equal(c.page.data.draftType,'service');
+ c.page.changeDraftType({detail:{value:housing}});
+ for(const [key,value] of [['intent','出租'],['price','lt1000']])c.page.chooseBusinessFilter({currentTarget:{dataset:{key,value}}});
+ c.page.openSort({currentTarget:{dataset:{draft:true}}});
+ c.page.selectSort({currentTarget:{dataset:{code:'price_low'}}});
+ assert.equal(c.page.data.sortTarget,'');
+ assert.equal(c.page.data.advancedOpen,true);
+ assert.equal(c.calls.length,0);
+ await c.page.applyAdvanced();
+ const query=new URL(c.calls.at(-1).url,'http://test').searchParams;
+ for(const [key,value] of Object.entries({type:'housing',sort:'price_low',q:'本地',districtCode:district}))assert.equal(query.get(key),value);
+ assert.deepEqual(JSON.parse(query.get('refinements')),{intent:'出租',price:'lt1000'});
+ assert.equal(query.has('latitude'),false);
+ assert.equal(c.page.data.filterCount,3);
+ assert.equal(c.page.data.advancedOpen,false);
 });
 
 test('fresh directed discovery clears previous refinements while an ordinary tab return keeps them',async()=>{
@@ -111,12 +180,12 @@ test('map carries the discovery channel and uses city listings only for channels
  s.page.chooseCity();assert.equal(s.events.at(-1).name,'mapChooseCity');assert.equal(s.routes.at(-1),'back');
 });
 
-test('returning from citywide map search keeps the latest district and channel filters after changing city',async()=>{
+test('returning from citywide map search keeps the latest district and channel filters after changing the Xiangyang browsing district',async()=>{
  const c=page('map');
  c.page.onLoad({type:'job',cityCode:city});
  await c.page.onShow();
- const next=geo.findCity('310100');
- const first=next.districts[0].code,second=next.districts[1].code;
+ const next=geo.serviceCity;
+ const first=next.districts[2].code,second=next.districts[1].code;
  c.store.set('city_life_browse_city',{cityCode:next.code,districtCode:first});
  c.page.applySearchContext({cityCode:next.code,districtCode:first,type:'housing',categoryId:'C05',q:'第一次'});
  c.page.applySearchContext({cityCode:next.code,districtCode:second,type:'housing',categoryId:'C05',q:'第二次',sort:'price_low'});
@@ -176,15 +245,15 @@ test('map positioning stays on the same browsing city and ignores late coordinat
  const pending=c.page.locateHere();
  assert.equal(c.page.data.locating,true);
  c.page.onHide();
- finishLocation({latitude:22.98,longitude:113.7});
+ finishLocation({latitude:32.03,longitude:112.14});
  await pending;
  assert.equal(c.page.data.latitude,before);
  assert.equal(c.page.data.locating,false);
  await c.page.onShow();
- c.wx.getLocation=({success})=>success({latitude:22.98,longitude:113.7});
+ c.wx.getLocation=({success})=>success({latitude:32.03,longitude:112.14});
  await c.page.locateHere();
  assert.equal(c.page.data.cityCode,city);
- assert.equal(c.page.data.latitude,22.98);
+ assert.equal(c.page.data.latitude,32.03);
  assert.equal(c.page.data.scale,14);
  assert.equal(c.calls.length,0);
 });

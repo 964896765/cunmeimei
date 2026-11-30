@@ -38,7 +38,7 @@
   </view>
   <view class="project-column" data-region="project" bindtouchstart="onBrowseTouchStart" bindtouchmove="onBrowseTouchMove" bindtouchend="onBrowseTouchEnd" bindtouchcancel="onBrowseTouchCancel"><scroll-view class="project-content" scroll-y="true" scroll-top="{{projectScrollTop}}" bindscroll="onProjectScroll" enhanced="true" show-scrollbar="{{false}}">
     <button wx:if="{{selectedCategory==='C23'}}" class="funeral-banner" bindtap="toggleFuneralGroups" aria-expanded="{{funeralGroupsOpen}}">
-     <image class="funeral-banner-art" src="/assets/memorial-landscape.jpg" mode="aspectFill" aria-hidden="true"/>
+     <image class="funeral-banner-art" src="/assets/memorial-landscape.webp" mode="aspectFill" aria-hidden="true"/>
      <text>殡葬服务</text><view class="funeral-toggle"><text>{{funeralGroupsOpen?'收起分类':'展开分类'}}</text><view class="group-chevron {{funeralGroupsOpen?'expanded':''}}"/></view>
     </button>
     <block wx:if="{{selectedCategory!=='C23'||funeralGroupsOpen}}"><view wx:for="{{groups}}" wx:key="id" wx:for-item="group" class="project-group-section">

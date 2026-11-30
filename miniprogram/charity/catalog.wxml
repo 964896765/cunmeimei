@@ -1,0 +1,37 @@
+<template name="categoryGrid">
+ <view class="section-card project-categories" role="group" aria-label="按类别筛选项目">
+  <button wx:for="{{categories}}" wx:key="id" class="{{projectCategory===item.id?'category-selected':''}}" data-id="{{item.id}}" bindtap="chooseProjectCategory" aria-pressed="{{projectCategory===item.id}}">
+   <view class="category-art {{item.projectIcon?'category-art-custom':''}} {{item.id==='other'?'category-art-other':''}}"><image src="/charity/assets/{{item.projectIcon||'category-'+item.id+'.jpg'}}" mode="aspectFill" aria-hidden="true"/></view><text>{{item.label}}</text>
+  </button>
+ </view>
+</template>
+
+<template name="catalogCard">
+ <button class="charity-project-tile catalog-card" data-id="{{project.id}}" bindtap="openProject">
+  <view class="catalog-media">
+   <image wx:if="{{project.coverUrl&&!mediaFailed[project.id]}}" src="{{project.coverUrl}}" mode="aspectFill" lazy-load="{{true}}" data-id="{{project.id}}" binderror="failProjectMedia"/>
+   <image wx:elif="{{project.coverCategory}}" src="/charity/assets/category-{{project.coverCategory}}.jpg" mode="aspectFill" aria-hidden="true"/>
+   <view wx:else class="project-cover-fallback"><image src="/assets/charity-droplet.png" mode="aspectFit" aria-hidden="true"/></view>
+  </view>
+  <view class="project-content">
+   <view class="catalog-caption">
+    <text class="project-title">{{project.title}}</text>
+    <view class="catalog-tags">
+     <text wx:if="{{donation&&project.categoryLabel}}" class="charity-status tone-rose">{{project.categoryLabel}}</text>
+     <text wx:if="{{project.status==='closed'}}" class="charity-status tone-success">已结项</text>
+     <text wx:elif="{{donation&&project.canDonate}}" class="charity-status tone-rose">筹集中</text>
+     <text wx:elif="{{!donation&&project.canDonate}}" class="charity-status tone-rose">可捐助</text>
+     <text wx:if="{{!donation&&project.acceptsAid}}" class="charity-status tone-info">受理援助</text>
+    </view>
+   </view>
+   <view class="project-purpose">{{project.purpose}}</view>
+   <view class="catalog-institution"><charity-symbol name="building" size="{{25}}"/><text>{{donation?'接收机构':'执行机构'}}</text> {{project.partner}}</view>
+   <view class="catalog-totals"><text wx:if="{{project.goal}}">筹集目标 <text>¥{{project.goal}}</text></text><text>净入账 <text>¥{{project.netAmount}}</text></text></view>
+   <view class="catalog-footer">
+    <view wx:if="{{project.goal}}" class="charity-progress {{project.status==='closed'?'project-settled':''}}"><view class="charity-progress-track" aria-hidden="true"><view style="width:{{project.progress}}%"/></view><text>{{project.progress}}%</text></view>
+    <text wx:else class="catalog-status">{{project.status==='closed'?'执行结果可查':'项目公示'}}</text>
+    <text class="catalog-detail">查看详情 ›</text>
+   </view>
+  </view>
+ </button>
+</template>

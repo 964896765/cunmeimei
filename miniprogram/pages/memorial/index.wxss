@@ -1,3 +1,4 @@
+@import "../../styles/detail-feedback.wxss";
 .memorial-page {
   min-height: 100vh;
   background: var(--background);

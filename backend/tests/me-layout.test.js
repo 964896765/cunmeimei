@@ -52,6 +52,33 @@ test('personal workspace exposes four real counts and keeps draft loading indepe
  assert.ok(markup.includes('bindtap="openDrafts"'));
 });
 
+test('personal workspace opens business groups and routes to their actual records',()=>{
+ const {page,routes}=client(async()=>({}));
+ assert.deepEqual(Array.from(page.data.businessEntries,entry=>entry.label),['业务往来','业务资料','业务进度','业务善后']);
+ for(const {section} of page.data.businessEntries){
+  page.openBusinessGroup({currentTarget:{dataset:{section}}});
+  assert.equal(page.data.mode,'business');
+  page.openBusinessLink({currentTarget:{dataset:{route:page.data.businessGroup[0].route}}});
+ }
+ page.openCommerce({currentTarget:{dataset:{tab:'promotion'}}});
+ assert.deepEqual(routes,['/pages/industry/index?tab=sent&group=dealings','/pages/industry/index?tab=credentials&group=materials','/pages/business/index?filter=active','/pages/business/index?filter=disputed','/pages/commerce/index?tab=promotion']);
+});
+
+test('personal workspace business icons differ from the statistics and settings glyphs across themes',()=>{
+ const {page}=client(async()=>({}));
+ const markup=fs.readFileSync(path.join(__dirname,'../../miniprogram/pages/me/index.wxml'),'utf8');
+ const main=markup.slice(markup.indexOf('<block wx:else><view class="main-center">'));
+ const existing=[...main.matchAll(/\/assets\/icons\/center-([a-z]+)-{{/g)].map(result=>result[1]);
+ const business=page.data.businessEntries.map(entry=>entry.icon);
+ const all=[...existing,...business];
+ assert.equal(new Set(all).size,all.length);
+ for(const icon of business){
+  for(const theme of ['prism','gentle','warm','quiet','dark','clear']){
+   assert.ok(fs.existsSync(path.join(__dirname,'../../miniprogram/assets/icons','center-'+icon+'-'+theme+'.png')));
+  }
+ }
+});
+
 test('personal workspace keeps the original groups with unique actions and one avatar and verification editor',()=>{
  const markup=fs.readFileSync(path.join(__dirname,'../../miniprogram/pages/me/index.wxml'),'utf8');
  const main=markup.slice(markup.indexOf('<block wx:else><view class="main-center">'));
@@ -68,8 +95,22 @@ test('personal workspace keeps the original groups with unique actions and one a
  const account=markup.slice(markup.indexOf("<block wx:elif=\"{{mode==='account'}}\""),markup.indexOf("<block wx:elif=\"{{mode==='help'}}\""));
  assert.equal((account.match(/bindtap="openVerification"/g)||[]).length,1);
  const help=markup.slice(markup.lastIndexOf("mode==='help'"),markup.lastIndexOf("mode==='about'"));
- assert.match(help,/bindtap="showAbout"/);
- assert.match(account,/wx:if="{{hasSession}}" id="account-signout"[^>]*bindtap="signout"/);
+ assert.doesNotMatch(help,/bindtap="showAbout"|bindtap="openLegal"/);
+ assert.match(help,/open-type="feedback"/);
+ const about=markup.slice(markup.indexOf('<block wx:elif="{{mode===\'about\'}}">'),markup.indexOf('<block wx:else><view class="main-center">'));
+ assert.deepEqual([...about.matchAll(/data-kind="([^"]+)" bindtap="openLegal"/g)].map(match=>match[1]),['terms','privacy','publication']);
+ assert.doesNotMatch(account,/bindtap="signout"|bindtap="exitOtherDevices"|bindtap="openPersonalData"/);
+ assert.match(main,/id="account-signout"[^>]*bindtap="signout"/);
+ assert.equal((markup.match(/bindtap="signout"/g)||[]).length,1);
+ assert.doesNotMatch(markup,/退出其他设备/);
+ assert.doesNotMatch(help+about,/bindtap="openPersonalData"/);
+ assert.match(main,/个人数据信息/);
+});
+
+test('About links to the shared legal reader and the publication notice',()=>{
+ const {page,routes}=client(async()=>({}));
+ for(const kind of ['terms','privacy','publication','unsupported'])page.openLegal({currentTarget:{dataset:{kind}}});
+ assert.deepEqual(routes,['/pages/legal/index?kind=terms','/pages/legal/index?kind=privacy','/pages/legal/index?kind=publication']);
 });
 
 

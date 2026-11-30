@@ -1,0 +1,46 @@
+<block wx:if="{{section==='collection-records'||recordTab==='requests'||recordTab==='supplies'||recordTab==='collection'}}">
+ <feedback-state wx:if="{{requestsError}}" kind="error" compact="{{true}}" large-text="{{displayPreferences.largeText}}" description="{{requestsError}}" action-text="重试" data-kind="requests" bind:action="retryOwn"/>
+ <view wx:elif="{{requestsBusy&&!requests.length}}" class="notice">正在读取办理记录…</view>
+ <view wx:elif="{{!requests.length}}" class="section-card">
+  <view class="section-title">{{recordTab==='supplies'?'暂无物资援助记录':'暂无办理记录'}}</view>
+  <view class="notice">提交援助需求、公益提议或监督反馈后，可查看进度及答复。</view>
+  <button class="btn light" data-section="collect" bindtap="selectSection">前往爱心筹集</button>
+ </view>
+ <view wx:if="{{actionError}}" class="charity-error" role="alert">{{actionError}}</view>
+ <view wx:if="{{requests.length}}" class="record-timeline">
+  <block wx:for="{{requests}}" wx:key="id">
+   <view wx:if="{{index===0||requests[index-1].month!==item.month}}" class="timeline-month">{{item.month}}</view>
+   <view class="charity-record timeline-card" id="record-{{item.id}}">
+    <view class="timeline-content">
+     <view class="timeline-art"><image wx:if="{{item.coverCategory}}" src="/charity/assets/category-{{item.coverCategory}}.jpg" mode="aspectFill" aria-hidden="true"/><view wx:else class="timeline-placeholder"><charity-symbol name="{{item.kind==='oversight'?'message':'hand'}}" size="{{42}}"/></view></view>
+     <view class="timeline-copy">
+      <view class="charity-row"><text class="charity-record-title">{{item.details.title||(item.kind==='proposal'?'公益提议':item.projectTitle||'援助需求')}}</text><text class="charity-status tone-{{item.statusTone}}">{{item.statusText}}</text></view>
+      <view class="timeline-caption"><text class="project-category">{{item.kind==='proposal'?'公益提议':item.kind==='oversight'?'监督反馈':item.details.aidMethod==='supplies'?'物资援助':'爱心筹集'}}</text><text wx:if="{{item.feedbackLabel||item.categoryLabel||item.purposeLabel}}" class="charity-status tone-info">{{item.feedbackLabel||item.categoryLabel||item.purposeLabel}}</text></view>
+      <view class="timeline-meta"><view class="record-date"><charity-symbol name="calendar" size="{{24}}"/><text>{{item.date}}</text></view><button class="link" data-id="{{item.id}}" bindtap="toggleRecord" aria-expanded="{{recordOpen===item.id}}">{{recordOpen===item.id?'收起':'查看记录 ›'}}</button></view>
+     </view>
+    </view>
+    <view wx:if="{{recordOpen===item.id}}" class="timeline-body">
+     <view class="body-copy">{{item.details.description||item.label}}</view>
+     <view wx:if="{{item.details.supportDetail}}" class="notice">{{item.details.supportDetail}}</view>
+     <view wx:if="{{item.response}}" class="charity-response"><text class="field-label">处理答复</text><text>{{item.response}}</text></view>
+     <view class="inline-tools">
+      <button wx:if="{{item.projectId||item.relatedProjectId}}" class="link" data-section="projects" data-project="{{item.projectId||item.relatedProjectId}}" bindtap="selectSection" disabled="{{busy}}">查看关联项目 ›</button>
+      <button wx:if="{{item.status==='submitted'}}" class="link" data-id="{{item.id}}" bindtap="withdraw" disabled="{{busy||requestsBusy}}">撤回{{item.kind==='aid'?'申请':item.kind==='proposal'?'建议':'反馈'}}</button>
+     </view>
+    </view>
+   </view>
+  </block>
+ </view>
+ <button wx:if="{{requestsMore}}" class="btn light" data-kind="requests" bindtap="moreOwn" disabled="{{requestsBusy}}">{{requestsBusy?'正在读取…':'更多记录'}}</button>
+ <view wx:elif="{{requests.length}}" class="notice timeline-end">已显示全部记录</view>
+</block>
+<view wx:if="{{section==='mine'&&(recordTab==='donations'||recordTab==='volunteer')}}" class="section-card">
+ <view class="section-title charity-accent-title">{{recordTab==='donations'?'捐助记录与凭证':'志愿服务记录'}}</view>
+ <view class="notice">{{recordTab==='donations'?'请通过接收机构官方渠道查询个人捐助记录、凭证及票据。':'请联系项目的执行机构，查询已确认的服务记录及志愿时长。'}}</view>
+ <button class="btn light" data-section="{{recordTab==='donations'?'donate':'projects'}}" bindtap="selectSection">{{recordTab==='donations'?'查找官方捐助渠道':'查找项目执行机构'}}</button>
+</view>
+<view wx:if="{{section==='mine'}}" class="mine-other">
+ <button class="outline-action" data-id="follows" bindtap="chooseRecordTab" aria-pressed="{{recordTab==='follows'}}"><charity-symbol name="heart" size="{{27}}"/>关注项目</button>
+ <button class="outline-action" data-id="donations" bindtap="chooseRecordTab" aria-pressed="{{recordTab==='donations'}}"><charity-symbol name="file" size="{{27}}"/>证书/凭证</button>
+ <button class="outline-action" bindtap="showFootprints"><charity-symbol name="clock" size="{{27}}"/>爱心足迹</button>
+</view>

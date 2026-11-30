@@ -5,7 +5,7 @@ const validPhone=value=>/^1[3-9]\d{9}$/.test(value);
 const validCode=value=>/^\d{6}$/.test(value);
 
 Component({
- properties:{purpose:{type:String,value:'bind'},change:Boolean,enabled:Boolean,busy:Boolean,docs:Object,largeText:Boolean},
+ properties:{purpose:{type:String,value:'bind'},change:Boolean,enabled:Boolean,locked:Boolean,busy:Boolean,docs:Object,largeText:Boolean},
  data:{fields:{current:empty(),previous:empty()},sending:'',message:'',isError:false},
  lifetimes:{
   attached(){this._live=true;this._cooldowns=new Map();this._clock=setInterval(()=>this.updateCountdown(),1000);},

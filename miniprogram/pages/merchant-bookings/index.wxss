@@ -1,3 +1,4 @@
+@import "../../styles/personal-workspace.wxss";
 .booking-actions{gap:12rpx;margin-top:15rpx}.booking-actions .btn{flex:1}
 
 /* VM page composition. */

@@ -1,0 +1,45 @@
+<view class="section-card collection-form">
+ <view class="section-title panel-title"><charity-symbol name="checklist"/>筹集信息</view>
+ <feedback-state wx:if="{{error||detailError||participationError}}" kind="error" compact="{{true}}" description="{{error||detailError||participationError}}" action-text="重试" bind:action="retryOversight"/>
+ <view wx:if="{{aidSent||pending}}" class="charity-callout" role="status">{{aidSent?'援助需求已提交，可查询处理进度。':'此项目已有援助记录正在处理。'}}<button class="link" bindtap="resetAidProject" disabled="{{busy}}">{{aidSent?'登记其他援助需求':'改为由机构协助匹配'}}</button></view>
+ <block wx:else>
+  <view class="feedback-form-row"><text>筹集类型 <text class="required">*</text></text><view class="choice-row">
+   <button wx:for="{{collectKinds}}" wx:key="id" data-id="{{item.id}}" bindtap="chooseCollectKind" disabled="{{busy}}" aria-pressed="{{aidFor===item.id}}"><view class="choice-dot {{aidFor===item.id?'chosen':''}}"/>{{item.short}}</button>
+  </view></view>
+  <view class="feedback-form-row aid-important"><text>援助分类 <text class="required">*</text></text><picker range="{{aidOptions}}" range-key="label" disabled="{{busy}}" bindchange="aidInput" aria-label="援助分类"><view class="field charity-picker">{{aidKinds[aidChoice]||'请选择援助分类'}}<view class="charity-caret"/></view></picker></view>
+  <view class="feedback-form-row"><text>受理项目<text class="field-optional">（选填）</text></text><view>
+   <picker range="{{aidProjectOptions}}" range-key="title" disabled="{{busy||detailLoading}}" bindchange="chooseAidProject" aria-label="选择受理项目"><view class="field charity-picker"><text>{{detail.title||(detailLoading?'正在读取项目…':'由合作机构协助匹配')}}</text><view class="charity-caret"/></view></picker>
+   <view class="inline-tools"><view class="notice brief-hint">{{detail?(detail.aidRegion?'受理范围：'+detail.aidRegion:'该项目暂未开放援助。'):'可由合作机构协助匹配。'}}</view>
+    <button wx:if="{{hasMore}}" class="link" bindtap="moreProjects" disabled="{{loading||busy}}">更多项目</button>
+    <button wx:if="{{detail}}" class="link" data-section="projects" data-project="{{detail.id}}" bindtap="selectSection" disabled="{{busy}}">查看项目公示 ›</button>
+   </view>
+  </view></view>
+  <view class="feedback-form-row aid-important"><text>所需援助 <text class="required">*</text></text><view class="charity-segments aid-methods">
+   <button wx:for="{{aidMethods}}" wx:key="id" data-id="{{item.id}}" class="{{aidMethod===item.id?'active':''}}" bindtap="chooseAidMethod" disabled="{{busy}}" aria-pressed="{{aidMethod===item.id}}"><charity-symbol name="{{item.icon}}" size="{{28}}"/>{{item.label}}</button>
+  </view></view>
+  <view class="aid-text-block support-detail">
+   <view class="aid-field-title">{{aidMethod==='supplies'?'物资需求':aidMethod==='services'?'服务需求':'资金需求'}} <text class="required">*</text></view>
+   <view class="feedback-description-input"><textarea class="field-area" value="{{supportDetail}}" maxlength="300" bindinput="aidSupportInput" disabled="{{busy}}" aria-label="所需援助详情" placeholder="{{aidMethod==='supplies'?'填写物资名称、数量和用途，例如书包 2 个。':aidMethod==='services'?'填写所需的服务、频次和用途。':'填写所需金额、预计用途及原因。'}}"/><text>{{supportDetail.length}} / 300</text></view>
+  </view>
+  <view class="aid-text-block aid-important">
+   <view class="aid-field-title">需求说明 <text class="required">*</text></view>
+   <view class="feedback-description-input"><textarea class="field-area" value="{{draft}}" maxlength="500" bindinput="input" disabled="{{busy}}" aria-label="需求说明" placeholder="说明困难原因和希望获得的帮助，至少 8 个字。"/><text>{{draft.length}} / 500</text></view>
+  </view>
+  <view class="feedback-form-row aid-important"><text>所在地区 <text class="required">*</text></text><picker range="{{districts}}" range-key="name" disabled="{{busy}}" bindchange="chooseAidDistrict" aria-label="襄阳区县"><view class="field charity-picker">{{regionLabel?'湖北省 襄阳市 '+regionLabel:'湖北省 襄阳市 · 选择区县'}}<view class="charity-caret"/></view></picker></view>
+  <view class="feedback-form-row"><text>紧急程度 <text class="required">*</text></text><view class="choice-row">
+   <button wx:for="{{urgencyOptions}}" wx:key="id" data-id="{{item.id}}" bindtap="chooseUrgency" disabled="{{busy}}" aria-pressed="{{urgency===item.id}}"><view class="choice-dot {{urgency===item.id?'chosen':''}}"/>{{item.label}}</button>
+  </view></view>
+  <view class="feedback-form-row"><text>证明材料</text><button class="field proof-guide" bindtap="aidProof"><charity-symbol name="file" size="{{29}}"/><text class="proof-label">查看机构的材料提交指引</text><text class="link" aria-hidden="true">›</text></button></view>
+ </block>
+ <view wx:if="{{actionError}}" class="charity-error" role="alert">{{actionError}}</view>
+<block wx:if="{{!aidSent&&!pending}}">
+ <view class="aid-consent"><checkbox-group bindchange="aidConsentInput"><label><checkbox value="aid" checked="{{aidConsent}}" color="#a33143" disabled="{{busy}}"/><text>我已阅读申请确认及隐私说明，承诺所填信息真实、完整、有效。{{aidFor==='other'?'我已取得对方授权。':''}}</text></label></checkbox-group></view>
+ <view class="inline-tools aid-reading"><button class="link" bindtap="openAidConsent">援助申请确认</button><button class="link" bindtap="showPrivacy">隐私说明</button></view>
+ <view class="charity-callout inline-disclosure aid-compliance"><charity-symbol name="info"/><text>合规提示</text><view>公益资金由具备资质的合作机构依法管理。证件、病历或收款信息请通过机构官方渠道提交。</view></view>
+ <view wx:if="{{ready&&!enabled}}" class="notice">合作机构完成核验后开放登记。遇到紧急困难，可联系所在地街道、乡镇或民政部门。</view>
+ <button class="btn reference-submit" data-action="request" bindtap="participate" disabled="{{!enabled||!!error||!!detailError||!aidChoice||!regionCode||supportDetail.length<2||draft.length<8||!aidConsent||busy||detailLoading||participationBusy||!!participationError||(detailId&&(!detail.aidRegion||detail.status!=='open'))}}">{{busy?'正在提交…':'提交援助需求'}}</button>
+</block>
+</view>
+<view class="collection-links">
+ <button class="link" data-section="collection-records" bindtap="selectSection" disabled="{{busy}}">我的筹集记录 ›</button>
+</view>

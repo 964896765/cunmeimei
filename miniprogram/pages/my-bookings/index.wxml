@@ -1,6 +1,6 @@
 <view class="theme-root {{themeClass}}" style="{{themeStyle}}">
 <page-header id="navigation-header" title="管理我的预约" back="{{true}}" large-text="{{displayPreferences.largeText}}" bind:back="returnToMe"/>
-<view class="container"><view class="subtitle">{{online?'预约意向与确认状态。':'演示预约记录与状态。'}}</view>
+<view class="container workspace-shell"><view class="subtitle">{{online?'预约意向与确认状态。':'演示预约记录与状态。'}}</view>
 <feedback-state wx:if="{{recoveryError}}" kind="error" description="{{recoveryError}}" compact="{{true}}" large-text="{{displayPreferences.largeText}}" action-text="重新读取待核对申请" bind:action="loadRecoveries"/>
 <view wx:for="{{pendingItems}}" wx:key="clientKey" class="state-panel booking-pending-entry" role="status"><view class="list-title">{{item.title}} · 待核对</view><view class="list-desc">{{item.date}} {{item.time}}（北京时间）</view><view class="notice">上次申请结果尚未确认，请先核对。</view><button class="btn light" bindtap="resumePending" data-id="{{item.serviceId}}">继续核对原申请</button></view>
 <feedback-state wx:if="{{loading}}" kind="loading" description="正在读取预约记录…" compact="{{true}}" large-text="{{displayPreferences.largeText}}"/>

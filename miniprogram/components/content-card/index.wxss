@@ -82,3 +82,10 @@
 .home-list.theme-prism .price,.discovery.theme-prism .listing-price { color:var(--prism-highlight,var(--price)); }
 
 .home-list,.home-list.theme-prism { margin:0; padding:14rpx 12rpx; border:0; border-bottom:1rpx solid var(--border); border-radius:0; background:transparent; box-shadow:none; }
+
+.category-preview { flex:none; display:flex; align-items:center; justify-content:center; width:94rpx; min-height:94rpx; border-radius:20rpx; background:var(--soft); }
+.category-preview image { width:46rpx; height:46rpx; }
+.discovery .category-preview,.home-list .category-preview { align-self:center; background:var(--glass-tile,var(--soft)); }
+.home-list .category-preview { width:82rpx; min-height:82rpx; }
+.compact .category-preview { width:100%; min-height:130rpx; border-radius:0; }
+.content-card .listing-location text,.content-card .meta { overflow:hidden; text-overflow:ellipsis; }

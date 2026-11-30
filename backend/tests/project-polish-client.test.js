@@ -53,6 +53,20 @@ test('home refresh keeps the active guide or banner and follows a reordered bann
  assert.equal(c.page.data.bannerIndex,0);
 });
 
+test('home names Xiangyang on the first guide and keeps three distinct packaged photos', async () => {
+ const c=client('home',async()=>({banners:[],news:[],items:[]}));
+ await c.page.onShow();
+ assert.equal(c.page.data.guides[0].title,'发现襄阳');
+ const guides=c.page.data.guides;
+ assert.equal(guides.length,3);
+ assert.equal(new Set(guides.map(guide=>guide.photo)).size,3);
+ for(const guide of guides)assert.ok(fs.existsSync(path.join(__dirname,'../../miniprogram',guide.photo)));
+ c.page.guideImageError({currentTarget:{dataset:{id:'service'}}});
+ assert.equal(c.page.data.failedGuidePhotos.service,true);
+ assert.equal(c.page.data.failedGuidePhotos.nearby,undefined);
+ assert.equal(c.page.data.failedGuidePhotos.share,undefined);
+});
+
 test('home restores cached ads after reopening, filters their schedule and isolates cities', async () => {
  const c=client('home',async()=>{throw Error('network');});
  const active={...news,kind:'ad',imageId:'image-1'};

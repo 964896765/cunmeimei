@@ -10,7 +10,7 @@ const clone=value=>JSON.parse(JSON.stringify(value));
 function cachedPhotoPath(path){if(!path)return '';try{wx.getFileSystemManager().accessSync(path);return path;}catch{return '';}}
 function fingerprint(d){return JSON.stringify([d.kind,d.title,d.detail,d.price,d.district,d.attributes,d.photos.map(x=>x.id),d.clientKey,d.contactSettings]);}
 Page({
- data:{publicationConsent:null,consentRevision:0,contactSettings:{publicPhone:false,allowMessages:true,phoneConsent:false},trust:{},loading:true,loadFailed:false,showForm:false,kind:'used',projectName:'信息',breadcrumb:'',title:'',detail:'',price:'',amount:'',district:'',districts:[],attributes:{},photos:[],photoCount:0,canAddPhoto:true,clientKey:'',agreed:false,preview:false,error:'',submitting:false,uploading:false,saving:false,previewFields:[],previewFieldCount:0,publisherName:'',scopeRequired:false,showExitDialog:false,fromDraft:false,draftError:'',publishCities:geography.cities.map(x=>({code:x.code,name:x.name})),publishCityName:'',administrativeDistricts:[],publishDistrictName:'',focusedField:'',online:api.online()},
+ data:{publicationConsent:null,consentRevision:0,contactSettings:{publicPhone:false,allowMessages:true,phoneConsent:false},trust:{},loading:true,loadFailed:false,showForm:false,kind:'used',projectName:'信息',breadcrumb:'',title:'',detail:'',price:'',amount:'',district:'',districts:[],attributes:{},photos:[],photoCount:0,canAddPhoto:true,clientKey:'',agreed:false,preview:false,error:'',submitting:false,uploading:false,saving:false,previewFields:[],previewFieldCount:0,publisherName:'',scopeRequired:false,showExitDialog:false,fromDraft:false,draftError:'',publishCityOpen:false,publishCityName:'',administrativeDistricts:[],publishDistrictName:'',focusedField:'',online:api.online()},
  async onLoad(options){this._options=options||{};this._openedFromDraft=['local','account'].includes(this._options.restore);this._sessionImageIds=new Set();await this.initialize();},
  onShow(){require('../../utils/theme').apply(this);if(this._draftOwner)api.request('GET','/api/v1/me/trust',null,true,this._draftOwner).then(trust=>{if(this.active())this.setData({trust});}).catch(()=>{});if(this._draftOwner&&owner()!==this._draftOwner){this._suspended=true;this.setData({error:'账号已切换，请返回后重新打开表单。',showForm:false});}},
  onHide(){this._recovery?.flush();},
@@ -35,7 +35,7 @@ Page({
    else{
     const project=registry.find(this._options.categoryId),kind=registry.kindsFor(project?.id)[0];
     if(!kind||!schemas.get(kind))throw Error('此项目尚未开放发布，请返回选择其他项目。');
-    const attributes={categoryId:project.id,categoryVersion:registry.source.version,templateCode:schemas.get(kind).businessCode,templateVersion:schemas.currentVersion(kind)};
+    const attributes={cityCode:geography.serviceCity.code,categoryId:project.id,categoryVersion:registry.source.version,templateCode:schemas.get(kind).businessCode,templateVersion:schemas.currentVersion(kind)};
     if(kind!=='community')attributes.priceMode='amount';
     if(kind==='used'){attributes.itemCategory=project.name;attributes.goodsIntent='出售';}
     if(kind==='service')attributes.serviceType=project.name;
@@ -53,7 +53,7 @@ Page({
   this.setData({projectName:project?.name||({used:'二手闲置',housing:'房产信息',service:'服务需求',community:'社区信息'}[d.kind]),breadcrumb:project?[project.categoryName,project.group,project.name].join(' / '):'历史草稿',goodsIntents:schemas.goodsIntents,amount:d.price==='面议'?(d.amount||''):d.price});
   this.syncPublishCity();
  },
- syncPublishCity(){const city=geography.findCity(this.data.attributes.cityCode),district=geography.findDistrict(this.data.attributes.districtCode);this.setData({publishCityName:city?.name||'',administrativeDistricts:city?.districts||[],publishDistrictName:district?.cityCode===city?.code?district?.name||'':''});},
+ syncPublishCity(){const city=geography.openCity(this.data.attributes.cityCode),district=geography.findDistrict(this.data.attributes.districtCode);this.setData({publishCityOpen:!!city,publishCityName:city?.name||'',administrativeDistricts:city?.districts||[],publishDistrictName:district?.cityCode===city?.code?district?.name||'':''});},
  async restoreDraft(){
   const items=localDrafts.list(this._draftOwner),draft=this._options.draftId?items.find(x=>x.clientKey===this._options.draftId):items[0];
   if(!draft)throw Error('这份本机草稿不存在或已被移除。');
@@ -95,7 +95,7 @@ Page({
   }catch(e){if(this.active())this.setData({draftError:'保存失败：'+(e.code==='DRAFT_CONFLICT'?'账号草稿已被其他设备更新，原草稿未覆盖；请继续编辑或稍后重新读取。':e.message)});return false;}
   finally{if(this.active())this.setData({saving:false});}
  },
- validate(){const d=this.data;let error=schemas.formError(d.kind,{...d,imageIds:d.photos.map(x=>x.id)});if(!error&&!geography.findCity(d.attributes.cityCode))error='请确认这条信息所属的城市。';if(!error&&d.attributes.districtCode&&geography.findDistrict(d.attributes.districtCode)?.cityCode!==d.attributes.cityCode)error='区县或镇街与所选城市不一致。';if(!error&&!d.districts.includes(d.district)){this.setData({scopeRequired:true});error='请选择平台已开放的发布范围。';}if(!error&&(d.uploading||d.photos.some(x=>!x.id||!x.path)))error='请等待照片上传完成，或重试读取失败的照片。';this.setData({error});return !error;},
+ validate(){const d=this.data;let error=schemas.formError(d.kind,{...d,imageIds:d.photos.map(x=>x.id)});if(!error&&!geography.openCity(d.attributes.cityCode))error='目前仅开放襄阳市。请确认这条信息属于襄阳后再发布。';if(!error&&d.attributes.districtCode&&geography.findDistrict(d.attributes.districtCode)?.cityCode!==d.attributes.cityCode)error='区县或镇街与所选城市不一致。';if(!error&&!d.districts.includes(d.district)){this.setData({scopeRequired:true});error='请选择平台已开放的发布范围。';}if(!error&&(d.uploading||d.photos.some(x=>!x.id||!x.path)))error='请等待照片上传完成，或重试读取失败的照片。';this.setData({error});return !error;},
  previewPost(){require('../../utils/publication-consent').reset(this);
   if(!this.editable()||this.data.uploading||!this.validate())return;
   const facts=display.describe(this.data.kind,this.data.attributes,this.data.price,this.data.district);this.setData({preview:true,agreed:false,previewFields:facts.displayFields,previewFieldCount:facts.displayFieldCount,previewPrice:facts.priceText,previewLocation:facts.locationText,photoCount:this.data.photos.length,focusedField:''});wx.pageScrollTo({scrollTop:0,duration:0});
@@ -129,7 +129,7 @@ Page({
  },
  changeAmount(e){if(!this.editable()||this.data.attributes.priceMode==='negotiable')return;this.setData({amount:e.detail.value,price:e.detail.value});this.changed();},
  toggleNegotiable(){if(!this.editable())return;const negotiating=this.data.attributes.priceMode!=='negotiable';this.setData({'attributes.priceMode':negotiating?'negotiable':'amount',price:negotiating?'面议':this.data.amount});this.changed();},
- choosePublishCity(e){if(!this.editable())return;const city=this.data.publishCities[Number(e.detail.value)];if(!city)return;this.setData({'attributes.cityCode':city.code,'attributes.districtCode':''});this.syncPublishCity();this.changed();},
+ choosePublishCity(){if(!this.editable())return;this.setData({'attributes.cityCode':geography.serviceCity.code,'attributes.districtCode':''});this.syncPublishCity();this.changed();},
  chooseAdministrativeDistrict(e){if(!this.editable())return;const district=this.data.administrativeDistricts[Number(e.detail.value)];if(!district)return;this.setData({'attributes.districtCode':district.code,publishDistrictName:district.name});this.changed();},
  changeDistrict(e){if(!this.editable())return;const district=this.data.districts[Number(e.detail.value)];if(!district)return;this.setData({district});this.changed();},
  choosePhotos(){if(!this.editable()||this.data.uploading||this.data.photos.length>=6)return;const session=require('../../utils/tab-bar').context();require('../../utils/image-picker').chooseImages({count:6-this.data.photos.length,mediaType:['image'],sizeType:['compressed'],success:async r=>{if(!this.active())return;this.setData({uploading:true,error:''});try{for(const f of r.tempFiles){if(!this.active())break;const image=await api.uploadImage(f.tempFilePath,session);if(!this.active())break;this._sessionImageIds.add(image.id);this.setData({photos:[...this.data.photos,{id:image.id,path:f.tempFilePath}]});this.changed();}}catch(e){if(this.active())this.setData({error:e.message+'，请重新选择照片。'});}finally{if(this.active())this.setData({uploading:false});}}});},

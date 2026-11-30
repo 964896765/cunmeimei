@@ -1,0 +1,77 @@
+<view class="home-charity-upper">
+ <image class="charity-hero" src="/charity/assets/home-hero.png" mode="widthFix" role="img" aria-label="爱心传递，汇聚点滴善意，帮助有需要的人"/>
+
+ <view class="home-charity-stats" role="group" aria-label="公益公示统计">
+  <view class="home-charity-stat">
+   <view class="home-stat-heading"><charity-symbol name="layers" size="{{31}}"/><text>累计项目</text></view>
+   <view class="home-stat-value">{{homeOverview?homeOverview.projectCount:'—'}}<text wx:if="{{homeOverview}}" class="home-stat-unit"> 个</text></view>
+  </view>
+  <view class="home-charity-stat" aria-label="累计帮扶，暂无公示数据">
+   <view class="home-stat-heading"><charity-symbol name="users" size="{{31}}"/><text>累计帮扶</text></view>
+   <view class="home-stat-value">—</view>
+  </view>
+  <view class="home-charity-stat" aria-label="{{'公示资金，'+(homeOverview?'人民币 '+homeOverview.netAmount+' 元':'暂无公示数据')+'，按入账扣除退款统计'}}">
+   <view class="home-stat-heading"><charity-symbol name="coins" size="{{31}}"/><text>公示资金</text></view>
+   <view class="home-stat-value {{homeOverview&&homeOverview.netAmount.length>11?'home-stat-long':''}}">{{homeOverview?'¥'+homeOverview.netAmount:'—'}}</view>
+  </view>
+  <view class="home-charity-stat" aria-label="志愿服务，暂无公示时长">
+   <view class="home-stat-heading"><charity-symbol name="heart" size="{{31}}"/><text>志愿服务</text></view>
+   <view class="home-stat-value">—</view>
+  </view>
+ </view>
+
+ <view class="home-primary-grid" role="group" aria-label="公益功能">
+  <button wx:for="{{actions}}" wx:key="id" id="charity-{{item.id}}" class="home-charity-entry" data-section="{{item.id}}" bindtap="selectSection" disabled="{{busy}}" aria-label="{{item.label+'，'+item.caption}}">
+   <charity-symbol wx:if="{{displayPreferences.theme==='dark'||displayPreferences.theme==='clear'}}" name="{{item.icon}}" size="{{43}}"/>
+   <view wx:else class="home-action-art home-action-{{item.id}}" aria-hidden="true"><image src="/charity/assets/home-action-atlas.png" mode="scaleToFill"/></view>
+   <view class="home-entry-copy"><text class="home-entry-title">{{item.label}}</text><text class="home-entry-caption">{{item.caption}}</text></view>
+   <view class="home-entry-arrow" aria-hidden="true"/>
+  </button>
+ </view>
+</view>
+
+<view class="home-charity-panel home-project-panel">
+ <view class="home-panel-heading"><view class="home-panel-title">公益项目公示</view><button class="home-panel-link" data-section="projects" bindtap="selectSection" disabled="{{busy}}">查看全部项目 <text aria-hidden="true">›</text></button></view>
+ <feedback-state wx:if="{{error}}" kind="error" compact="{{true}}" large-text="{{displayPreferences.largeText}}" description="{{error}}" action-text="重新加载" bind:action="loadProjects"/>
+ <view wx:elif="{{loading&&!ready}}" class="home-project-empty" role="status">正在读取项目公示…</view>
+ <view wx:elif="{{!listed.length}}" class="home-project-empty">{{enabled?'暂无已公示项目。':'合作机构及官方渠道核验完成后将在这里公示。'}}</view>
+ <block wx:else>
+  <button wx:for="{{listed}}" wx:key="id" class="home-project-row" data-id="{{item.id}}" bindtap="openProject" disabled="{{busy}}" aria-label="查看{{item.title}}详情">
+   <view class="home-project-cover">
+    <image wx:if="{{item.coverUrl&&!mediaFailed[item.id]}}" src="{{item.coverUrl}}" mode="aspectFill" lazy-load="{{true}}" data-id="{{item.id}}" binderror="failProjectMedia" aria-hidden="true"/>
+    <image wx:elif="{{item.coverCategory}}" src="/charity/assets/category-{{item.coverCategory}}.jpg" mode="aspectFill" aria-hidden="true"/>
+    <charity-symbol wx:else name="hand" size="{{44}}"/>
+   </view>
+   <view class="home-project-copy">
+    <view class="home-project-title">{{item.title}}</view>
+    <view class="home-project-description"><text wx:if="{{item.categoryLabel}}" class="home-project-tag">{{item.categoryLabel}}</text><text class="home-project-purpose">{{item.purpose}}</text></view>
+    <view wx:if="{{item.goal||item.status==='closed'}}" class="home-project-progress {{item.status==='closed'?'is-closed':''}}">
+     <block wx:if="{{item.goal}}"><text>筹集进度</text><text class="home-progress-value">{{item.progress}}%</text><view class="home-progress-track" aria-hidden="true"><view style="width:{{item.progress}}%"/></view></block>
+     <text wx:if="{{item.status==='closed'}}" class="home-project-done">已结项</text>
+    </view>
+   </view>
+   <view class="home-project-amounts"><view>已筹集 <text>¥{{item.netAmount}}</text></view><view wx:if="{{item.goal}}" class="home-project-goal">目标 ¥{{item.goal}}</view><view class="home-project-detail" aria-hidden="true">查看详情 ›</view></view>
+  </button>
+ </block>
+</view>
+
+<view class="home-charity-panel">
+ <view class="home-panel-heading"><view class="home-panel-title">参与与办理</view></view>
+ <view class="home-guide-list">
+  <button wx:for="{{homeGuides}}" wx:key="id" class="home-charity-entry" data-section="{{item.id}}" bindtap="selectSection" disabled="{{busy}}">
+   <view class="home-guide-icon"><charity-symbol name="{{item.icon}}" size="{{34}}"/></view>
+   <view class="home-entry-copy"><text class="home-entry-title">{{item.label}}</text><text class="home-entry-caption">{{item.caption}}</text></view>
+   <view class="home-entry-arrow" aria-hidden="true"/>
+  </button>
+ </view>
+</view>
+
+<view class="home-charity-panel">
+ <view class="home-panel-heading"><view class="home-panel-title">爱心说明</view></view>
+ <view class="home-charity-principles">
+  <view wx:for="{{homePrinciples}}" wx:key="label" class="home-principle">
+   <view class="home-principle-icon"><charity-symbol name="{{item.icon}}" size="{{34}}"/></view>
+   <view class="home-entry-copy"><text class="home-entry-title">{{item.label}}</text><text class="home-entry-caption">{{item.caption}}</text></view>
+  </view>
+ </view>
+</view>

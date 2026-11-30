@@ -1,0 +1,58 @@
+<template name="statementList">
+ <view class="section-card ledger-overview">
+  <view class="charity-row ledger-heading">
+   <view class="ledger-title"><charity-symbol name="ledger" size="{{50}}"/><view><view class="section-title">公益资金公开账本</view><view class="notice">{{detailId?detail.title:'公开 · 透明 · 可追溯'}}</view></view></view>
+   <button class="outline-action ledger-rules" bindtap="showLedgerRules"><charity-symbol name="info" size="{{25}}"/>资金管理说明</button>
+  </view>
+  <view class="ledger-balance">
+   <view class="ledger-balance-main"><button class="balance-help" bindtap="showBalanceMeaning" aria-label="查看当前总余额、未承诺余额及承诺待拨付说明">当前总余额 <charity-symbol name="info" size="{{27}}"/></button><view class="ledger-balance-number">{{statementMeta?'¥'+statementMeta.currentBalance:'—'}}</view></view>
+   <view class="ledger-custody"><charity-symbol name="coins" size="{{43}}"/><view><view>资金统一管理</view><text>由合作公益机构监管</text></view></view>
+  </view>
+  <view class="charity-totals ledger-metrics">
+   <view><charity-symbol name="receiptGreen" size="{{42}}"/><view><text>累计收入</text><view class="receipt">{{statementTotals?'¥'+statementTotals.receiptCents:'—'}}</view></view></view>
+   <view><charity-symbol name="expense" size="{{42}}"/><view><text>累计支出</text><view>{{statementTotals?'¥'+statementTotals.expenseCents:'—'}}</view></view></view>
+   <view><charity-symbol name="coins" size="{{42}}"/><view><button class="balance-help" bindtap="showBalanceMeaning">未承诺余额 <charity-symbol name="info" size="{{20}}"/></button><view class="balance-breakdown">{{statementTotals?'¥'+statementTotals.balanceCents:'—'}}</view></view></view>
+   <view><charity-symbol name="clock" size="{{42}}"/><view><button class="balance-help" bindtap="showBalanceMeaning">承诺待拨付 <charity-symbol name="info" size="{{20}}"/></button><view class="balance-breakdown">{{statementTotals?'¥'+statementTotals.reservedCents:'—'}}</view></view></view>
+  </view>
+  <view class="ledger-refund"><view><charity-symbol name="refundWarm" size="{{30}}"/>累计退款 <text class="charity-number">{{statementTotals?'¥'+statementTotals.refundCents:'—'}}</text></view><text>金额以机构公开凭证为准</text></view>
+ </view>
+
+ <view class="charity-segments ledger-filters" aria-label="流水类型">
+  <button wx:for="{{ledgerFilters}}" wx:key="id" class="{{item.id===ledgerKind?'active':''}}" data-id="{{item.id}}" bindtap="chooseLedgerKind" aria-pressed="{{item.id===ledgerKind}}">{{item.label}}</button>
+ </view>
+ <view id="ledger-pickers" class="ledger-pickers">
+  <picker range="{{ledgerPeriods}}" range-key="label" bindchange="chooseLedgerPeriod" aria-label="流水时间范围"><view class="outline-action picker-action"><charity-symbol name="calendar" size="{{28}}"/><text>时间 · {{ledgerPeriodLabel}}</text><view class="charity-caret"/></view></picker>
+  <picker range="{{ledgerProjectOptions}}" range-key="title" bindchange="chooseLedgerProject" disabled="{{ledgerProjectsBusy||ledgerProjectOptions.length<2}}" aria-label="选择项目"><view class="outline-action picker-action"><charity-symbol name="layers" size="{{28}}"/><text>项目 · {{detailId?detail.title:ledgerProjectLabel}}</text><view class="charity-caret"/></view></picker>
+ </view>
+ <view wx:if="{{ledgerProjectMore||ledgerProjectsError}}" class="inline-tools">
+  <button wx:if="{{ledgerProjectMore}}" class="link" bindtap="moreLedgerProjects" disabled="{{ledgerProjectsBusy}}">更多可选项目</button>
+  <button wx:if="{{ledgerProjectsError}}" class="link" bindtap="loadLedgerProjects">重试项目列表</button>
+ </view>
+ <view id="ledger-statement-list" class="section-card ledger-statements">
+  <feedback-state wx:if="{{statementsError}}" kind="error" compact="{{true}}" description="{{statementsError}}" action-text="重新加载" bind:action="loadStatements"/>
+  <view wx:elif="{{statementsBusy&&!statements.length}}" class="notice">正在读取资金明细…</view>
+  <view wx:elif="{{statementsReady&&!statementTotals}}" class="notice">合作机构完成核验并公示项目后，可查看公开账本。</view>
+  <view wx:elif="{{!statements.length}}" class="notice">所选范围内暂无已公示流水。</view>
+  <view wx:for="{{statements}}" wx:key="id" class="ledger-entry">
+   <button class="statement-row" data-id="{{item.id}}" bindtap="toggleStatement" aria-expanded="{{statementOpen===item.id}}">
+    <view class="ledger-symbol entry-{{item.kind}}"><charity-symbol name="{{item.icon}}" size="{{32}}"/></view>
+    <view class="statement-main"><view>{{item.description}}</view><view class="statement-meta"><text>{{item.occurredOn}}</text><text class="statement-kind">类型：{{item.label}}</text></view></view>
+    <view class="ledger-entry-action"><text class="charity-number amount-{{item.kind}}">{{item.amount}}</text><text class="evidence-link">{{statementOpen===item.id?'收起凭证':'查看凭证 ›'}}</text></view>
+   </button>
+   <view wx:if="{{statementOpen===item.id}}" class="statement-detail">
+    <view class="notice">{{item.projectTitle}} · 凭证 {{item.reference}}{{item.relatedReference?' · 关联 '+item.relatedReference:''}}</view>
+    <view class="inline-tools"><button class="link" data-url="{{item.evidenceUrl}}" bindtap="copyLink">复制公开凭证链接</button><button wx:if="{{!detailId}}" class="link" data-section="ledger" data-project="{{item.projectId}}" bindtap="selectSection">查看本项目账本</button></view>
+   </view>
+  </view>
+  <button wx:if="{{statementsMore}}" class="btn light" bindtap="moreEntries" disabled="{{statementsBusy}}">更多流水</button>
+ </view>
+ <view class="section-card ledger-metadata">
+  <view><view class="ledger-meta-label"><charity-symbol name="building" size="{{28}}"/>资金管理机构</view><text>{{statementMeta.partner||'以各项目机构公示为准'}}</text></view>
+  <view><view class="ledger-meta-label"><charity-symbol name="calendar" size="{{28}}"/>最近公示日期</view><text>{{statementMeta.lastPublishedOn||'暂无公示日期'}}</text></view>
+  <view><view class="ledger-meta-label"><charity-symbol name="chart" size="{{28}}"/>统计范围</view><text>{{statementMeta.firstDate?statementMeta.firstDate+' 至 '+statementMeta.lastDate:'暂无统计日期'}}</text></view>
+ </view>
+ <view class="ledger-shortcuts">
+  <button class="outline-action" bindtap="showDonorDirectory"><charity-symbol name="users"/>捐助名册</button>
+  <button class="btn reference-submit" bindtap="showPublicEvidence"><view class="ledger-file-icon" aria-hidden="true"/>公开凭证</button>
+ </view>
+</template>

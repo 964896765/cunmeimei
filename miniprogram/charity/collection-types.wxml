@@ -1,0 +1,7 @@
+<view wx:if="{{section==='collect'||section==='aid'||section==='proposal'}}" class="charity-options collect-types" aria-label="筹集类型">
+ <button wx:for="{{collectKinds}}" wx:key="id" class="{{((section==='collect'||section==='aid')&&aidFor===item.id||section==='proposal'&&item.id==='proposal')?'selected-option':''}}" data-id="{{item.id}}" bindtap="chooseCollectKind" disabled="{{busy}}" aria-pressed="{{(section==='collect'||section==='aid')&&aidFor===item.id||section==='proposal'&&item.id==='proposal'}}">
+  <charity-symbol name="{{item.icon}}" size="{{48}}"/>
+  <text>{{item.label}}</text><text class="collect-caption">{{item.caption}}</text>
+  <text wx:if="{{(section==='collect'||section==='aid')&&aidFor===item.id||section==='proposal'&&item.id==='proposal'}}" class="option-check" aria-hidden="true">✓</text>
+ </button>
+</view>

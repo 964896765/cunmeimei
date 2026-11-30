@@ -4,7 +4,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const {ApiError} = require('./rules');
 
-const version = 'publication-1.0-20261114';
+const version = 'publication-1.1-20261128';
 const content = fs.readFileSync(path.join(__dirname, '../legal/publication-notice.md'), 'utf8');
 const hash = crypto.createHash('sha256').update(content).digest('hex');
 

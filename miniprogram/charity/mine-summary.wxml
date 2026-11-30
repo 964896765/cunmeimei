@@ -1,0 +1,18 @@
+<block wx:if="{{section==='mine'}}">
+ <view class="section-card mine-profile">
+  <image class="mine-avatar" wx:if="{{avatarSrc}}" src="{{avatarSrc}}" mode="aspectFill"/>
+  <view class="mine-avatar mine-avatar-fallback" wx:else aria-hidden="true">{{profile.displayName?profile.displayName[0]:'♡'}}</view>
+  <view class="mine-profile-copy"><view>{{signedIn?(profile.displayName||'我的资料'):'未登录'}}</view><text>{{signedIn?(profile.bio||'查看我的公益参与记录'):'登录后查看个人参与记录与答复'}}</text></view>
+  <button class="outline-action" wx:if="{{signedIn}}" bindtap="editProfile">编辑资料</button>
+ </view>
+ <view wx:if="{{signedIn}}" class="section-card mine-overview">
+  <view class="mine-totals mine-four">
+   <button data-id="donations" bindtap="chooseRecordTab"><charity-symbol name="coins" size="{{32}}"/><text class="mine-label">累计捐助</text><text class="mine-value mine-lookup">机构查询</text></button>
+   <view><charity-symbol name="layers" size="{{32}}"/><text class="mine-label">参与项目</text><text class="mine-value">{{mySummary?mySummary.projects:'—'}}<text class="mine-unit"> 个</text></text></view>
+   <button data-id="collection" bindtap="chooseRecordTab"><charity-symbol name="hand" size="{{32}}"/><text class="mine-label">援助登记</text><text class="mine-value">{{mySummary?mySummary.aidRequests:'—'}}<text class="mine-unit"> 次</text></text></button>
+   <button data-id="volunteer" bindtap="chooseRecordTab"><charity-symbol name="clock" size="{{32}}"/><text class="mine-label">志愿服务</text><text class="mine-value mine-lookup">机构查询</text></button>
+  </view>
+  <view wx:if="{{summaryError}}" class="notice">{{summaryError}} <button class="link" bindtap="loadSummary">重试</button></view>
+ </view>
+ <view wx:if="{{signedIn}}" id="charity-record-anchor" class="charity-segments record-tabs" aria-label="我的记录"><button wx:for="{{recordTabs}}" wx:key="id" class="{{recordTab===item.id?'active':''}}" data-id="{{item.id}}" bindtap="chooseRecordTab" aria-pressed="{{recordTab===item.id}}">{{item.label}}</button></view>
+</block>

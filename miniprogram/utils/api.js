@@ -3,9 +3,15 @@ const config=require('./runtime');
 const KEY='city_life_v2_auth_token';
 const online=()=>config.mode==='server';
 const loopback=/^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/;
-function isDevtoolsLoopback(){
- if(!online()||!loopback.test(config.apiBaseUrl))return false;
- try{return (wx.getDeviceInfo?.()||wx.getSystemInfoSync?.())?.platform==='devtools';}catch{return false;}
+function currentPlatform(){
+ try{return (wx.getDeviceInfo?.()||wx.getSystemInfoSync?.())?.platform||'';}catch{return '';}
+}
+const usesLoopback=()=>online()&&loopback.test(config.apiBaseUrl);
+const isDevtoolsLoopback=()=>usesLoopback()&&currentPlatform()==='devtools';
+function requiresDeviceEndpoint(){
+ if(!usesLoopback())return false;
+ const platform=currentPlatform();
+ return !!platform&&platform!=='devtools';
 }
 const canUsePreviewLogin=docs=>docs?.localPreviewAvailable===true&&isDevtoolsLoopback();
 function baseUrl(){
@@ -100,6 +106,7 @@ async function logout(){const started=identity();sessionVersion++;signInPromise=
 function showError(e){wx.showToast({title:e.message||'请求失败',icon:'none',duration:2500});}
 module.exports={online,request,login,completeLogin,logout,hasSession,uploadLicense,uploadMemorialProof,showError};
 module.exports.canUsePreviewLogin=canUsePreviewLogin;
+module.exports.requiresDeviceEndpoint=requiresDeviceEndpoint;
 module.exports.sendSmsCode=input=>smsRequest('send',input);
 module.exports.verifySmsPhone=input=>smsRequest('verify',{...input,purpose:'bind',phoneConsent:true});
 module.exports.revokeVerifiedPhone=async (reauth)=>{

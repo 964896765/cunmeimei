@@ -4,9 +4,20 @@ const labels={pending:'待审核',published:'已发布',rejected:'已驳回',clo
 const owner=()=>wx.getStorageSync('city_life_user_id')||'';
 const context=()=>owner()+':'+(wx.getStorageSync('city_life_v2_auth_token')||'');
 const live=(page,uid)=>!page._disposed&&owner()===uid;
-Page({returnToMe(){require('../../utils/navigation').personalCenter();},
+Page({
+ onLoad(options){if(options?.from==='publish')this.setData({fromPublish:true});},
+ back(){
+  wx.navigateBack({delta:1,fail:()=>{
+   if(this.data.fromPublish)wx.switchTab({url:'/pages/publish/index'});
+   else require('../../utils/navigation').personalCenter();
+  }});
+ },
+ async signInForProgress(){
+  try{await api.login({reason:'登录后查看发布进度'});}
+  catch(error){if(!this._disposed&&error.code!=='AUTH_CANCELLED')api.showError(error);}
+ },
  contactSettings(e){const id=e.currentTarget.dataset.id,owner=wx.getStorageSync('city_life_user_id');wx.showActionSheet({itemList:['撤回本条公开电话','切换陌生人联系权限'],success:async r=>{try{const settings=await api.request('GET','/api/v1/me/publications/'+id+'/contact-settings',null,true,owner);const next=r.tapIndex===0?{...settings,publicPhone:false}:{...settings,allowMessages:!settings.allowMessages};if(next.publicPhone){wx.showToast({title:'请先撤回公开电话再修改其他联系设置',icon:'none'});return;}await api.request('PUT','/api/v1/me/publications/'+id+'/contact-settings',next,true,owner);wx.showToast({title:'联系设置已更新'});}catch(e){api.showError(e);}}});},
- data:{hasMore:false,nextCursor:'',items:[],online:api.online(),busy:false,editing:false,editForm:null,editDistricts:[],loading:false,loadError:''},
+ data:{hasMore:false,nextCursor:'',items:[],online:api.online(),busy:false,editing:false,editForm:null,editDistricts:[],loading:false,loadError:'',fromPublish:false,requiresLogin:false},
  onShow(){require('../../utils/theme').apply(this);if(this._ownerUid!==undefined&&this._ownerUid!==owner()){this._editorVersion=(this._editorVersion||0)+1;this.setData({hasMore:false,nextCursor:'',items:[],editing:false,editForm:null,busy:false,loadError:''});}this._ownerUid=owner();this.refresh();},
  onUnload(){this._disposed=true;},
  more(){return this.refresh(true);},
@@ -14,7 +25,12 @@ Page({returnToMe(){require('../../utils/navigation').personalCenter();},
   if(!api.online()){
    this.setData({items:db.getStore().publications.map(x=>({...x,canWithdraw:x.status==='待审核（演示）',canEdit:x.status==='待审核（演示）'}))});return;
   }
-  const version=this._listVersion=(this._listVersion||0)+1;let uid=owner();this.setData({loading:true,loadError:''});
+  const version=this._listVersion=(this._listVersion||0)+1;
+  if(this.data.fromPublish&&!api.hasSession()){
+   this.setData({requiresLogin:true,hasMore:false,nextCursor:'',items:[],loading:false,loadError:'',busy:false,editing:false,editForm:null});
+   return;
+  }
+  let uid=owner();this.setData({loading:true,loadError:'',requiresLogin:false});
   try{
    if(!api.hasSession())await api.login();if(this._disposed||version!==this._listVersion)return;if(more&&uid!==owner()){this.setData({items:[],hasMore:false,nextCursor:''});more=false;}uid=owner();this._ownerUid=uid;
    const r=await api.request('GET','/api/v1/me/publications?limit=20'+(more?'&cursor='+encodeURIComponent(this.data.nextCursor):''),null,true,uid);

@@ -111,7 +111,8 @@ async function main(){
   await poll(()=>browser.evaluate('!document.querySelector("#dashboard").hidden'),Boolean,'admin dashboard');
   await browser.evaluate('document.querySelector("#publication-record-id").value='+JSON.stringify(publication.id)+';document.querySelector("#publication-record-search").requestSubmit();true');
   await poll(()=>browser.evaluate('!!document.querySelector("#publication-record-result .publication-records")'),Boolean,'admin publication archive');
-  check(await browser.evaluate('document.querySelector("#publication-record-result").textContent.includes("publication-1.0-20261114")'),'admin archive displays the recorded notice version');
+  const noticeVersion=require('../backend/src/publication-notice').document().version;
+  check(await browser.evaluate('document.querySelector("#publication-record-result").textContent.includes('+JSON.stringify(noticeVersion)+')'),'admin archive displays the recorded notice version');
   await browser.evaluate('const panel=document.querySelector("#publication-record-result");for(const detail of panel.querySelectorAll("details"))detail.open=true;panel.scrollIntoView();true');
   await browser.screenshot(path.join(output,'admin-publication-records.png'));
   check(exceptions.length===0,'no captured mini-program runtime exceptions');complete=true;

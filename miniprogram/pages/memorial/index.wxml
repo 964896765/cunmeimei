@@ -7,7 +7,7 @@
   <view wx:if="{{privateLocked}}" class="memorial-card"><view class="memorial-title">登录后管理纪念馆</view><text class="memorial-muted">创建资料、授权材料及本人核查请求通过账号权限保护。</text><button class="memorial-button" bindtap="signin">微信登录并继续</button></view>
   <block wx:elif="{{mode==='portal'}}">
    <view class="memorial-intro">
-    <image class="memorial-intro-art" src="/assets/memorial-landscape.jpg" mode="aspectFill" aria-hidden="true"/>
+    <image class="memorial-intro-art" src="/assets/memorial-landscape.webp" mode="aspectFill" aria-hidden="true"/>
     <view class="memorial-intro-copy"><view class="memorial-heading">时光会走<text>思念长存</text></view><view class="memorial-rule"></view><text class="memorial-intro-description">将珍贵的回忆，留在温柔的时光里</text></view>
    </view>
    <view class="memorial-portal-actions">
@@ -66,8 +66,11 @@
    <view wx:if="{{tributeFeedback}}" class="memorial-status" role="status">{{tributeFeedback}}</view>
    <view wx:if="{{hall.memories}}" class="memorial-card"><view class="memorial-title">留存思念</view><text class="memorial-biography" selectable="true">{{hall.memories}}</text></view>
    <view class="memorial-card"><view class="memorial-title">寄托思念</view><button wx:for="{{blessings}}" wx:key="code" class="blessing-choice" data-kind="blessing" data-code="{{item.code}}" bindtap="tribute" disabled="{{busy}}">{{item.text}}</button><text class="memorial-muted">献花、点烛及固定追思祝福均免费。</text></view>
-   <button class="memorial-link" bindtap="toggleReport">举报或近亲属权利请求</button>
-   <view wx:if="{{reportOpen}}" class="memorial-card"><view class="memorial-title">提交核查请求</view><picker range="{{reportKinds}}" value="{{reportIndex}}" bindchange="reportType"><view class="memorial-input">{{reportKinds[reportIndex]}} ›</view></picker><textarea class="memorial-textarea" value="{{reportReason}}" data-key="reportReason" bindinput="input" maxlength="1000" placeholder="说明核查事项及请求范围，至少8字"/><button class="memorial-button" bindtap="sendReport" disabled="{{busy}}">提交平台核查</button></view>
+   <view class="publication-actions"><button class="feedback-trigger" bindtap="toggleReport" aria-expanded="{{!!reportOpen}}">更多 <text aria-hidden="true">···</text></button></view><bottom-sheet open="{{reportOpen}}" label="反馈与举报" dismissible="{{!busy}}" bind:close="toggleReport">
+ <view slot="header" class="feedback-heading"><text class="section-title">反馈与举报</text><button class="feedback-close" bindtap="toggleReport">关闭</button></view>
+<view class="memorial-title">提交核查请求</view><picker range="{{reportKinds}}" value="{{reportIndex}}" bindchange="reportType"><view class="memorial-input">{{reportKinds[reportIndex]}} ›</view></picker><textarea class="memorial-textarea" value="{{reportReason}}" data-key="reportReason" bindinput="input" maxlength="1000" placeholder="说明核查事项及请求范围，至少8字"/><button class="memorial-button" bindtap="sendReport" disabled="{{busy}}">提交平台核查</button>
+ <button class="btn light" open-type="feedback">投诉、建议与使用反馈</button>
+</bottom-sheet>
    <view class="memorial-footer">静静怀念 · 思念长存</view>
   </block>
   <block wx:elif="{{mode==='browse'||mode==='manage'}}">

@@ -1,6 +1,6 @@
 <view class="theme-root {{themeClass}}" style="{{themeStyle}}">
  <page-header id="navigation-header" title="服务管理" continuous="{{true}}" large-text="{{displayPreferences.largeText}}" back="{{true}}" native-back="{{true}}"/>
-<view class="container"><view class="subtitle">服务由商家负责人提交，平台审核后公开。</view>
+<view class="container workspace-shell"><view class="subtitle">服务由商家负责人提交，平台审核后公开。</view>
  <feedback-state wx:if="{{loading}}" kind="loading" description="正在读取服务项目…" compact="{{true}}" large-text="{{displayPreferences.largeText}}"/>
  <feedback-state wx:if="{{loadError}}" kind="error" description="{{loadError}}下方保留上次读取的记录，重新读取成功后可继续编辑。" compact="{{true}}" large-text="{{displayPreferences.largeText}}" action-text="重新读取服务项目" bind:action="load" action-disabled="{{loading}}"/>
  <view class="section"><view class="section-title">当前项目</view><view wx:for="{{items}}" wx:key="id" class="card list-row"><view class="list-title">{{item.title}}</view><view class="list-desc">{{item.imageIds.length}} 张照片 · {{item.price}} · {{item.status==='pending_review'?'待审核':(item.status==='published'?'已上架':(item.status==='draft'?'商家已暂停':'平台已下架'))}}</view>

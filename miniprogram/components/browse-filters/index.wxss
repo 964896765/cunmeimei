@@ -4,9 +4,8 @@
 .choice {
  box-sizing:border-box;
  display:flex;
- align-items:center;
- justify-content:space-between;
- gap:12rpx;
+ flex-direction:column;
+ justify-content:center;
  min-height:108rpx;
  padding:14rpx 18rpx;
  color:var(--ink);
@@ -15,10 +14,10 @@
  border-radius:22rpx;
  line-height:1.45;
 }
-.choice-copy { min-width:0; flex:1; }
+.choice-value-row { display:flex; align-items:center; justify-content:space-between; gap:12rpx; min-width:0; margin-top:4rpx; }
 .choice-label { display:block; font-size:21rpx; color:var(--muted); }
-.choice-value { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:27rpx; font-weight:550; margin-top:4rpx; }
-.choice.selected { background:var(--action); color:var(--on-action); border-color:transparent; }
+.choice-value { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:27rpx; font-weight:550; }
+.choice.selected { background-color:var(--action); background-image:var(--button-fill); color:var(--on-action); border-color:transparent; }
 .choice.selected .choice-label { color:inherit; }
 .choice.disabled { background:var(--background); color:var(--muted); }
 .chevron { flex-shrink:0; width:10rpx; height:10rpx; margin:-6rpx 3rpx 0 0; border-right:2rpx solid currentColor; border-bottom:2rpx solid currentColor; transform:rotate(45deg); }

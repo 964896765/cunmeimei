@@ -23,8 +23,11 @@ run('miniapp_structure_and_wxml',process.env.PYTHON||'python',['scripts/check_pr
 run('historical_integrity_and_routes',process.env.PYTHON||'python',['scripts/check_v25.py']);
 run('local_business_smoke',process.execPath,['tests/smoke.js']);
 run('non_pg_regression',process.execPath,['backend/src/run-tests.js']);
-const {checkWxRelease}=require('./check_wx_release');
+const {checkWxRelease,checkPackageSizes}=require('./check_wx_release');
 const project=JSON.parse(fs.readFileSync(path.join(root,'project.config.json'),'utf8'));
+const packages=checkPackageSizes(project,root);
+checks.push({name:'wechat_source_package_sizes',status:packages.ok?'pass':'fail',sizes:packages.sizes,overLimit:packages.overLimit});
+console.log((packages.ok?'PASS ':'FAIL ')+'wechat_source_package_sizes '+JSON.stringify(packages.sizes));
 const privateFile=path.join(root,'project.private.config.json');
 const wx=checkWxRelease(project,require('../miniprogram/utils/runtime'),fs.existsSync(privateFile)?JSON.parse(fs.readFileSync(privateFile,'utf8')):{});
 checks.push({name:'wechat_release_configuration',status:wx.ok?'pass':'blocked',errors:wx.errors});

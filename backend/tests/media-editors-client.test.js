@@ -14,8 +14,31 @@ function editor(name){
  if(name==='merchant-services'){page.data.items=[{...post,id:'service'}];page.data.merchantId='merchant';page.data.canEdit=true;page.data.editingId='service';}
  if(name==='merchant'){page.data.request={id:'application-one'};page.data.licenseEnabled=true;api.uploadLicense=async(...args)=>calls.push({license:args});}
  const event=id=>({currentTarget:{dataset:{id}}});
- return {page,api,calls,pickers,modals,toasts,reads,event,post,switchOwner(){uid='two';token='token-two';}};
+ return {page,api,wx,calls,pickers,modals,toasts,reads,event,post,switchOwner(){uid='two';token='token-two';}};
 }
+test('publication progress stays on its own page for guests and goes back to publish',async()=>{
+ const {page,api,wx,calls}=editor('my-posts'),navigation=[],logins=[];
+ page.onLoad({from:'publish'});
+ api.hasSession=()=>false;
+ api.login=async options=>{logins.push(options.reason);};
+ await page.refresh();
+ assert.equal(page.data.requiresLogin,true);
+ assert.equal(page.data.items.length,0);
+ assert.deepEqual(logins,[]);
+ assert.deepEqual(calls,[]);
+ await page.signInForProgress();
+ assert.deepEqual(logins,['登录后查看发布进度']);
+ api.hasSession=()=>true;
+ await page.refresh();
+ assert.equal(page.data.requiresLogin,false);
+ assert.match(calls[0].url,/^\/api\/v1\/me\/publications\?/);
+ wx.navigateBack=options=>navigation.push(options);
+ wx.switchTab=options=>navigation.push(options.url);
+ page.back();
+ assert.equal(navigation[0].delta,1);
+ navigation[0].fail();
+ assert.equal(navigation[1],'/pages/publish/index');
+});
 test('closing a publication editor while its chooser is open drops the late selection',async()=>{
  const c=editor('my-posts');let uploads=0;c.api.uploadImage=async()=>{uploads++;return {id:'wrong'};};c.page.addPhoto();c.page.cancelEdit();await c.pickers[0].success({tempFiles:[{tempFilePath:'old-file'}]});assert.equal(uploads,0);assert.equal(c.page.data.editForm,null);
 });

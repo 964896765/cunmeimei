@@ -12,8 +12,11 @@ test('test login requires a DevTools loopback connection and explicit server cap
  const advertised={localPreviewAvailable:true};
  const local=client({platform:'devtools'});
  assert.equal(local.api.canUsePreviewLogin(advertised),true);
+ assert.equal(local.api.requiresDeviceEndpoint(),false);
  assert.equal(local.api.canUsePreviewLogin({localPreviewAvailable:false}),false);
  assert.equal(client().api.canUsePreviewLogin(advertised),false);
+ assert.equal(client().api.requiresDeviceEndpoint(),true);
+ assert.equal(client({apiBaseUrl:'https://example.test'}).api.requiresDeviceEndpoint(),false);
  assert.equal(client({platform:'devtools',apiBaseUrl:'https://example.test'}).api.canUsePreviewLogin(advertised),false);
  const intent=local.broker.restore();
  const result=local.api.completeLogin(intent.nonce,{},undefined,true);
@@ -62,6 +65,6 @@ test('phone provider refreshes invalid access token once and sanitizes transport
 test('versioned consent fails closed and provider returns identity without credentials',async()=>{
  const {documents,consent}=require('../src/legal-documents'),docs=documents({operatorName:'Test operator',contactEmail:'privacy@example.test'});assert.throws(()=>consent({},docs),e=>e.code==='LEGAL_CONSENT_REQUIRED');assert.throws(()=>consent({consent:true,legalHash:'stale'},docs));assert.throws(()=>consent({},documents({operatorName:' ',contactEmail:' '})),e=>e.code==='LEGAL_NOT_CONFIGURED');const accepted={consent:true,termsVersion:docs.termsVersion,privacyVersion:docs.privacyVersion,legalHash:docs.hash};assert.equal(consent(accepted,docs).hash,docs.hash);assert.notEqual(documents({operatorName:'Different operator',contactEmail:docs.contactEmail}).hash,docs.hash);
  const {provider}=require('../src/wechat-login');assert.equal(await provider('appid','server-secret',async()=>({ok:true,json:async()=>({openid:'isolated-openid',session_key:'never-return'})}))('code'),'isolated-openid');
- for(const [errcode,expected]of [[45011,'WECHAT_LOGIN_LIMIT'],[40163,'WECHAT_CODE_USED'],[40029,'WECHAT_CODE_INVALID']])await assert.rejects(provider('appid','secret',async()=>({ok:true,json:async()=>({errcode})}))('code'),e=>e.code===expected&&!e.message.includes('secret'));
+ for(const [errcode,expected]of [[45011,'WECHAT_LOGIN_LIMIT'],[40163,'WECHAT_CODE_USED'],[40029,'WECHAT_CODE_INVALID'],[40013,'WECHAT_CONFIG_INVALID'],[40125,'WECHAT_CONFIG_INVALID'],[-1,'WECHAT_UNAVAILABLE']])await assert.rejects(provider('appid','secret',async()=>({ok:true,json:async()=>({errcode,errmsg:'sensitive fixture information'})}))('code'),e=>e.code===expected&&!e.message.includes('sensitive'));
  await assert.rejects(provider('appid','secret',async()=>{throw Error('sensitive upstream URL');})('code'),e=>e.code==='WECHAT_UNAVAILABLE'&&!e.message.includes('sensitive'));
 });

@@ -1,0 +1,7 @@
+.feedback-heading { display:flex; align-items:center; justify-content:space-between; gap:16rpx; margin-bottom:14rpx; }
+.feedback-heading .section-title { margin:0; }
+.feedback-trigger,.feedback-close { display:inline-flex; align-items:center; justify-content:center; gap:8rpx; min-height:44px; padding:0 16rpx; margin:0; color:var(--link); background:var(--soft); border:0; border-radius:999rpx; font-size:25rpx; line-height:1.4; }
+.feedback-trigger::after,.feedback-close::after { border:0; }
+.feedback-close { background:transparent; }
+.publication-actions { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:12rpx; }
+.large-text .feedback-close,.large-text .feedback-trigger { font-size:30rpx; }

@@ -13,6 +13,8 @@ test('discovery conditions keep price, public location and unavailable salary ru
 function pageClient(){
  let definition,gps;const requests=[];
  const sandbox={Page:v=>definition=v,getApp:()=>({globalData:{}}),setTimeout,clearTimeout,require:name=>name.endsWith('/browse-query')?require('../../miniprogram/utils/browse-query'):name.endsWith('/discovery-refinements')?require('../../miniprogram/utils/discovery-refinements'):name.endsWith('/public-cache')?require('../../miniprogram/utils/public-cache'):name.endsWith('/search-filters')?require('../../miniprogram/utils/search-filters'):name.endsWith('/api')?{online:()=>true,request:async(method,url)=>{requests.push(url);return {items:[],pagination:{hasMore:false}}}}:name.endsWith('/discovery-sorts')?sorts:name.endsWith('/feed-query')?{feedUrl}:name.endsWith('/classification')?{channels:[]}:name.endsWith('/catalog')?{groupOptions:[]}:name.endsWith('/presentation')?{item:x=>x}:name.endsWith('/tab-bar')?{visibility(){}}:{},wx:{getLocation:options=>{gps=options},getStorageSync:()=>'',showToast(){}}};
+ const geo=require('./helpers/geo-context')(sandbox.wx),getModule=sandbox.require;
+ sandbox.require=name=>name.endsWith('/geo-context')?geo:getModule(name);
  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../../miniprogram/pages/discover/index.js'),'utf8'),sandbox);
  const page={data:structuredClone(definition.data),setData:v=>Object.assign(page.data,v)};for(const [key,value]of Object.entries(definition))if(typeof value==='function')page[key]=value.bind(page);page.active=true;page.setData({type:'all'});page.syncSortOptions();
  return {page,requests,gps:()=>gps};

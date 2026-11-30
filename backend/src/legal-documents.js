@@ -5,8 +5,9 @@ const path = require('node:path');
 const {ApiError} = require('./rules');
 const BRAND = '青方睐村美美';
 const OPERATOR = '东莞市石排青方睐软件中心（个体工商户）';
-const TERMS = 'terms-1.0-20261113';
-const PRIVACY = 'privacy-1.1-20261124';
+const OFFICIAL_EMAIL = 'chenjun@qingfanglai.cn';
+const TERMS = 'terms-1.2-20261128';
+const PRIVACY = 'privacy-1.4-20261129';
 const termsTemplate = fs.readFileSync(path.join(__dirname,'../legal/user-service-agreement.md'),'utf8');
 const privacyTemplate = fs.readFileSync(path.join(__dirname,'../legal/privacy-policy.md'),'utf8');
 
@@ -15,13 +16,14 @@ function documents(config = {}) {
  const contactEmail = String(config.contactEmail || process.env.PRIVACY_CONTACT_EMAIL || '').trim();
  const contactAddress = String(config.contactAddress || process.env.PLATFORM_CONTACT_ADDRESS || '').trim();
  const contactPhone = String(config.contactPhone || process.env.PLATFORM_CONTACT_PHONE || '').trim();
- const configured = operatorName.length >= 2 && operatorName.length <= 120 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail);
+ const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail);
+ const configured = operatorName.length >= 2 && operatorName.length <= 120 && validEmail;
  const values = {
-  OPERATOR:operatorName,
-  ADDRESS:contactAddress || '【填写运营主体有效联系地址】',
-  PHONE:contactPhone || '【填写平台客服电话】',
-  CONTACT_EMAIL:contactEmail || '【填写平台官方邮箱】',
-  PRIVACY_EMAIL:contactEmail || '【填写平台隐私保护联系邮箱】'
+  OPERATOR:operatorName || OPERATOR,
+  ADDRESS_LINE:contactAddress ? '联系地址：'+contactAddress : '',
+  PHONE_LINE:contactPhone ? '联系电话：'+contactPhone : '',
+  CONTACT_EMAIL:validEmail ? contactEmail : OFFICIAL_EMAIL,
+  PRIVACY_EMAIL:validEmail ? contactEmail : OFFICIAL_EMAIL
  };
  const render = template => template.replace(/\{\{([A-Z_]+)\}\}/g, (token,key) => values[key] ?? token);
  const terms = render(termsTemplate);

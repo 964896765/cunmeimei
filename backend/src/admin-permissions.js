@@ -2,11 +2,11 @@
 
 const { ApiError } = require('./rules');
 const roles = Object.freeze({
-  superadmin: ['operations', 'qualification', 'privacy', 'evidence'],
+  superadmin: ['operations', 'qualification', 'privacy', 'evidence', 'charity'],
   operator: ['operations'],
   verifier: ['qualification']
 });
-const optionalPermissions = ['privacy', 'evidence'];
+const optionalPermissions = ['privacy', 'evidence', 'charity'];
 function permissionsFor(role, grants = []) {
   if (!Object.hasOwn(roles, role)) return [];
   if (!Array.isArray(grants) || grants.some((x) => !optionalPermissions.includes(x)))
@@ -28,6 +28,8 @@ function taskPermission(kind) {
 }
 // Every admin route must have an explicit method and path entry. New routes fail closed.
 const routes = [
+  ['GET', /^\/admin\/api\/charity\/(projects|requests|report|projects\/[0-9a-f-]{36}\/ballots)$/i, 'charity'],
+  ['POST', /^\/admin\/api\/charity\/(projects|projects\/[0-9a-f-]{36}\/(ledger|close)|(?:requests|ballots)\/[0-9a-f-]{36}\/review)$/i, 'charity'],
   ['GET', /^\/admin\/api\/accounts$/, 'administrator-management'],
   ['GET', /^\/admin\/api\/trust\/classification\/C\d{2}G\d{2}S\d{2}$/, 'session'],
   ['POST', /^\/admin\/api\/accounts$/, 'administrator-management'],

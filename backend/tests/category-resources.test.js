@@ -222,14 +222,16 @@ test("catalog images and the 27 industry icons are packaged separately from sour
     assert.deepEqual([info.format, info.width, info.height, info.hasAlpha], ["png", 64, 64, true]);
   }
 
-  const sizes = { main: 0, art: 0 };
+  const packages = require("../../miniprogram/app.json").subPackages;
+  const sizes = Object.fromEntries(['main', ...packages.map(pkg=>pkg.root)].map(name=>[name,0]));
   const entries = fs.readdirSync(base, { recursive: true, withFileTypes: true });
   for (const entry of entries) {
     if (!entry.isFile()) continue;
     const filename = path.join(entry.path, entry.name);
     const file = path.relative(base, filename).split(path.sep).join("/");
     if (rules.ignore.some((rule) => matches(file, rule))) continue;
-    sizes[file.startsWith("category-art/") ? "art" : "main"] += fs.statSync(filename).size;
+    const pkg=packages.find(value=>file.startsWith(value.root+'/'));
+    sizes[pkg?.root || 'main'] += fs.statSync(filename).size;
   }
   for (const [name, bytes] of Object.entries(sizes))
     assert.ok(bytes < 2 * 1024 * 1024, name + " source package: " + bytes);
@@ -241,8 +243,8 @@ test("publish catalog images retain a fallback and the memorial banner is availa
   assert.equal(config.usingComponents["catalog-image-fallback"], "/components/catalog-image/index");
   assert.equal(config.componentPlaceholder["catalog-image"], "catalog-image-fallback");
   const memorial = fs.readFileSync(path.join(root, "miniprogram/pages/memorial/index.wxml"), "utf8");
-  assert.match(memorial, /src="\/assets\/memorial-landscape\.jpg"/);
-  assert.ok(fs.existsSync(path.join(root, "miniprogram/assets/memorial-landscape.jpg")));
+  assert.match(memorial, /src="\/assets\/memorial-landscape\.webp"/);
+  assert.ok(fs.existsSync(path.join(root, "miniprogram/assets/memorial-landscape.webp")));
 });
 
 function component() {

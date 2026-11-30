@@ -1,6 +1,6 @@
 <view class="theme-root {{themeClass}}" style="{{themeStyle}}">
  <page-header id="navigation-header" title="商家预约" continuous="{{true}}" large-text="{{displayPreferences.largeText}}" back="{{true}}" native-back="{{true}}"/>
-<view class="container"><view class="title">预约处理</view><view class="subtitle">待确认 → 已确认 → 已完成，不能跳过前置状态。</view>
+<view class="container workspace-shell"><view class="title">预约处理</view><view class="subtitle">待确认 → 已确认 → 已完成，不能跳过前置状态。</view>
  <feedback-state wx:if="{{loading}}" kind="loading" description="正在读取商家预约…" compact="{{true}}" large-text="{{displayPreferences.largeText}}"/>
  <feedback-state wx:if="{{error}}" kind="error" description="{{error}}保留上次记录，读取成功后可继续处理。" compact="{{true}}" large-text="{{displayPreferences.largeText}}" action-text="重新读取预约" bind:action="load" action-disabled="{{loading||busyId}}"/>
  <feedback-state wx:if="{{actionError}}" kind="error" description="{{actionError}}" compact="{{true}}" large-text="{{displayPreferences.largeText}}" action-text="核对预约状态" bind:action="load" action-disabled="{{loading||busyId}}"/>

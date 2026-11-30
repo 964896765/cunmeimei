@@ -158,15 +158,15 @@ Page({
   const scope = currentContext();
   const type = this.data.type;
   if (key === 'radiusKm' && Number(value) > 0) {
+   const current=()=>!this.unloaded&&this.active&&attempt===this.quickAttempt&&scope===currentContext()&&type===this.data.type;
    this.setData({quickBusy:true, quickError:''});
    try {
-    const point = await new Promise((resolve, reject) => wx.getLocation({type:'gcj02', success:resolve, fail:reject}));
-    if (this.unloaded || !this.active || attempt !== this.quickAttempt || scope !== currentContext() || type !== this.data.type) return;
-    if (!Number.isFinite(point.latitude) || !Number.isFinite(point.longitude) || Math.abs(point.latitude) > 90 || Math.abs(point.longitude) > 180) throw Error('定位结果无效');
-    this.sortOrigin = {latitude:point.latitude, longitude:point.longitude};
+    const {latitude,longitude} = await geoContext.locate(current);
+    if(!current())return;
+    this.sortOrigin = {latitude,longitude};
    } catch (error) {
     if (!this.unloaded && attempt === this.quickAttempt && scope === currentContext()) {
-     this.setData({quickBusy:false, quickError:'暂未取得定位，可重试或选择不限距离。'});
+     this.setData({quickBusy:false, quickError:error.message||'暂未取得定位，可选择不限距离。'});
     }
     return;
    }
@@ -203,8 +203,9 @@ Page({
   const code=e.currentTarget.dataset.code,option=this.data.sortOptions.find(x=>x.code===code);if(!option||!option.enabled||this.data.sortBusy)return;
   if(code==='distance'){
    const attempt=this.sortAttempt=(this.sortAttempt||0)+1,scope=currentContext();this.setData({sortBusy:true,sortError:''});
-   try{const origin=await new Promise((resolve,reject)=>wx.getLocation({type:'gcj02',success:resolve,fail:reject}));if(this.unloaded||!this.active||attempt!==this.sortAttempt||scope!==currentContext())return;if(!Number.isFinite(origin.latitude)||!Number.isFinite(origin.longitude)||Math.abs(origin.latitude)>90||Math.abs(origin.longitude)>180)throw Error('INVALID_LOCATION');this.sortOrigin={latitude:origin.latitude,longitude:origin.longitude};}
-   catch(error){if(!this.unloaded&&attempt===this.sortAttempt&&scope===currentContext())this.setData({sortBusy:false,sortError:error?.message==='INVALID_LOCATION'?'定位结果无效，请重试或选择其他排序。':'未取得定位，可选择其他排序；不会更改浏览城市。'});return;}
+   const current=()=>!this.unloaded&&this.active&&attempt===this.sortAttempt&&scope===currentContext();
+   try{const {latitude,longitude}=await geoContext.locate(current);if(!current())return;this.sortOrigin={latitude,longitude};}
+   catch(error){if(!this.unloaded&&attempt===this.sortAttempt&&scope===currentContext())this.setData({sortBusy:false,sortError:error.message||'未取得定位，可选择其他排序。'});return;}
   }
   this.setData({sortCode:code,sortLabel:option.name,sortIndex:Math.max(0,['latest','price_low','price_high'].indexOf(code))});this.closeSort();return this.filter();
  },

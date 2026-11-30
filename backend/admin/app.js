@@ -248,6 +248,7 @@ async function connected(){
  try{result=await api('/admin/api/session');}
  catch(error){
   csrf='';adminRole='';adminPermissions=[];currentAdminAccount=null;taskGeneration++;
+  resetCharityConsole();
   for(const id of ['dashboard','refresh','logout','current-admin','admin-accounts'])el(id).hidden=true;
   await loadMerchantRenewals();
   el('admin-accounts-body').replaceChildren();
@@ -261,7 +262,7 @@ async function connected(){
   }catch(modeError){notify(modeError.message);}
   return;
  }
- csrf=result.csrf;adminRole=result.role;adminPermissions=result.permissions||[];currentAdminAccount=result.account;
+ csrf=result.csrf;adminRole=result.role;adminPermissions=result.permissions||[];currentAdminAccount=result.account;resetCharityConsole();
  taskPage=1;el('task-kind').value='';el('region-form').hidden=!canAdmin('operations');el('login').hidden=true;
  for(const id of ['dashboard','refresh','logout'])el(id).hidden=false;
  el('current-admin').textContent=result.account?.displayName||'';el('current-admin').hidden=!result.account;

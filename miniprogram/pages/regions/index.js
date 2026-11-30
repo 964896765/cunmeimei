@@ -1,14 +1,41 @@
-const api=require('../../utils/api'),geo=require('../../utils/geography'),context=require('../../utils/geo-context');
-const HOT=['310100','110100','440100','330100','510100','440300','320500','320100','500100','610100','430100','420100'];
+const {serviceCity,findDistrict}=require('../../utils/geography');
+const context=require('../../utils/geo-context');
+const options=[{code:'',name:'全市范围'},...serviceCity.districts];
+
 Page({
- headerMeasured(event){this.setData({headerHeight:event.detail.height});},data:{q:'',groups:[],letters:[],history:[],nearby:[],nearbyExpanded:false,hot:HOT.map(geo.findCity).filter(Boolean),currentLabel:'选择城市',gpsLabel:'尚未定位',locating:false,error:'',anchor:'',districtCity:null,districts:[]},
- onLoad(opts={}){this.profileOnly=opts.purpose==='profile';this.returnToPrevious=opts.returnTo==='previous';this.setData({sourceVersion:geo.source.version});this.filter();},onShow(){require('../../utils/theme').apply(this);this.setData({currentLabel:context.current().label,history:context.history()});},
- input(e){this.setData({q:e.detail.value});this.filter();},
- filter(){const groups=[];for(const city of geo.search(this.data.q)){let group=groups.find(x=>x.letter===city.letter);if(!group){group={letter:city.letter,cities:[]};groups.push(group);}group.cities.push(city);}this.setData({groups,letters:groups.map(x=>x.letter)});},
- jump(e){this.setData({anchor:'letter-'+e.currentTarget.dataset.letter});},
- chooseCity(e){this.choose(e.currentTarget.dataset.code);},chooseDistrict(e){this.choose(this.data.districtCity.code,e.currentTarget.dataset.code);},
- choose(cityCode,districtCode=''){if(!geo.findCity(cityCode))return;if(!this.profileOnly){context.select(cityCode,districtCode);wx.removeStorageSync('city_life_v06_selected_area');}if(this.returnToPrevious&&getCurrentPages().length>1){this.getOpenerEventChannel?.()?.emit?.('citySelected',{cityCode,districtCode});wx.navigateBack();}else wx.switchTab({url:'/pages/home/index'});},
- expandDistrict(e){const city=geo.findCity(e.currentTarget.dataset.code);this.setData({districtCity:city,districts:city.districts});},closeDistricts(){this.setData({districtCity:null});},
- expandNearby(){this.setData({nearbyExpanded:!this.data.nearbyExpanded});},
- locate(){if(this.data.locating)return;this.setData({locating:true,error:''});wx.getLocation({type:'gcj02',success:async position=>{try{const result=await api.request('GET','/api/v1/geo/reverse?latitude='+position.latitude+'&longitude='+position.longitude);if(this.unloaded)return;getApp().globalData.gpsLocation={latitude:position.latitude,longitude:position.longitude,cityCode:result.cityCode};this.setData({gpsLabel:result.cityName+(result.districtName?' · '+result.districtName:''),nearby:result.nearby||[]});wx.showModal({title:'切换浏览城市？',content:'定位到'+result.cityName+'。切换只影响浏览范围，不修改已发布地址。',success:r=>{if(r.confirm)this.choose(result.cityCode,result.districtCode||'');}});}catch(e){if(!this.unloaded)this.setData({error:e.message});}finally{if(!this.unloaded)this.setData({locating:false});}},fail:()=>{if(!this.unloaded)this.setData({locating:false,error:'定位未取得，可继续搜索或手动选择城市。'});}});},onUnload(){this.unloaded=true;}
+ data:{cityName:serviceCity.name,districts:options,selectedDistrict:'',profileOnly:false,locating:false,gpsChoice:null,error:''},
+ onLoad(opts={}){
+  this.returnToPrevious=opts.returnTo==='previous';
+  this.setData({profileOnly:opts.purpose==='profile'});
+ },
+ onShow(){
+  require('../../utils/theme').apply(this);
+  this.setData({selectedDistrict:context.current().districtCode});
+ },
+ chooseDistrict(event){this.choose(event.currentTarget.dataset.code);},
+ chooseLocation(){if(this.data.gpsChoice)this.choose(this.data.gpsChoice.code);},
+ choose(districtCode){
+  if(!options.some(option=>option.code===districtCode))return;
+  const cityCode=serviceCity.code;
+  if(!this.data.profileOnly){
+   try{context.select(cityCode,districtCode);}
+   catch(error){this.setData({error:error.message});return;}
+   try{wx.removeStorageSync('city_life_v06_selected_area');}catch{}
+  }
+  if(this.returnToPrevious&&getCurrentPages().length>1){
+   this.getOpenerEventChannel?.()?.emit?.('citySelected',{cityCode,districtCode});
+   wx.navigateBack();
+  }else wx.switchTab({url:'/pages/home/index'});
+ },
+ async locate(){
+  if(this.data.locating)return;
+  this.setData({locating:true,error:'',gpsChoice:null});
+  try{
+   const {districtCode}=await context.locate(()=>!this.unloaded);
+   if(this.unloaded)return;
+   this.setData({gpsChoice:{code:districtCode,name:findDistrict(districtCode)?.name||serviceCity.name}});
+  }catch(error){if(!this.unloaded)this.setData({error:error.message||'定位暂不可用，可手动选择区县。'});}
+  finally{if(!this.unloaded)this.setData({locating:false});}
+ },
+ onUnload(){this.unloaded=true;}
 });

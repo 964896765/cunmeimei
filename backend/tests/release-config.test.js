@@ -33,3 +33,37 @@ test('release preparation rejects a local endpoint before creating the output di
  assert.throws(()=>prepare({output,appid:'wx1234567890abcdef',apiBase:'http://127.0.0.1:3101'}),/HTTPS_PUBLIC_API_REQUIRED/);
  assert.equal(fs.existsSync(output),false);
 });
+
+test('first login probe requires database readiness and official login capability',async()=>{
+ const {probeLoginApi}=require('../../scripts/check_wx_release');
+ const origin='https://api.example.cn';
+ const calls=[];
+ const legal={configured:true,productionReady:true,wechatAvailable:true,localPreviewAvailable:false};
+ const fetcher=async (url,options)=>{
+  assert.equal(url.origin,origin);
+  assert.equal(options.redirect,'error');
+  calls.push(url.pathname);
+  return {ok:true,json:async()=>url.pathname==='/api/v1/ready'?{ready:true}:legal};
+ };
+ assert.deepEqual(await probeLoginApi(origin,fetcher),{ok:true,errors:[]});
+ assert.deepEqual(calls.sort(),['/api/v1/legal','/api/v1/ready']);
+ const incomplete=await probeLoginApi(origin,async url=>{
+  if(url.pathname==='/api/v1/ready')throw Error('network unavailable');
+  return {ok:true,json:async()=>({...legal,localPreviewAvailable:true})};
+ });
+ assert.deepEqual(incomplete,{ok:false,errors:['API_NOT_READY','WECHAT_LOGIN_NOT_READY']});
+});
+
+test('independent admin site serves every script and stylesheet referenced by its entry point',()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const root=path.resolve(__dirname,'../..');
+ const nginx=fs.readFileSync(path.join(root,'infrastructure/nginx/dgqfl-admin.conf.example'),'utf8');
+ const allowed=new RegExp(nginx.match(/location ~ (\S+) \{/)[1]);
+ const html=fs.readFileSync(path.join(root,'backend/admin/index.html'),'utf8');
+ const assets=[...html.matchAll(/(?:src|href)="(\/admin\/[^"]+\.(?:js|css))"/g)].map(([,asset])=>asset);
+ assert.ok(assets.length>0);
+ for(const asset of assets){
+  assert.ok(allowed.test(asset),asset);
+  assert.ok(fs.existsSync(path.join(root,'backend',asset)),asset);
+ }
+});

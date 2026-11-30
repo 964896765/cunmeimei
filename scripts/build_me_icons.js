@@ -2,7 +2,14 @@
 // Personal workspace line icons inherit existing theme colors; no new palette.
 const sharp=require('../backend/node_modules/sharp'),path=require('node:path');
 const {iconPalettes}=require('../miniprogram/utils/palettes');
+const businessShapes={
+ progress:'<path d="M4 25h24M7 20v-4m6 4v-8m6 8v-5m6 5V8M6 10l7-5 6 3 7-5"/>',
+ briefcase:'<rect x="3" y="9" width="26" height="19" rx="3"/><path d="M11 9V6a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v3M3 17a34 34 0 0 0 26 0M16 17v4"/>',
+ sent:'<path d="M28 4 4 13l10 5 5 10 9-24ZM14 18l7-7"/>',
+ inbox:'<path d="M3 20l5-12h16l5 12v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-6Zm0 0h8l2 4h6l2-4h8M16 3v12m-4-4 4 4 4-4"/>'
+};
 const shapes={
+ ...businessShapes,
  notifications:'<path d="M7 13a9 9 0 0 1 18 0v8l3 4H4l3-4ZM12 29h8M16 1v3"/>',
  data:'<ellipse cx="16" cy="6" rx="11" ry="4"/><path d="M5 6v20c0 6 22 6 22 0V6M5 16c0 6 22 6 22 0"/>',
  about:'<circle cx="16" cy="16" r="13"/><path d="M16 14v10M16 8v1"/>',
@@ -20,6 +27,8 @@ const shapes={
  help:'<circle cx="16" cy="16" r="13"/><circle cx="16" cy="16" r="7"/><path d="m7 7 4 4m10 10 4 4M7 25l4-4M21 11l4-4"/>'
 };
 (async()=>{for(const [theme,c]of Object.entries(iconPalettes))for(const [name,shape]of Object.entries(shapes)){
- const svg='<svg xmlns="http://www.w3.org/2000/svg" width="72" height="72" viewBox="0 0 32 32"><g fill="none" stroke="'+(theme==='prism'?c.link:c.muted)+'" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'+shape+'</g></svg>';
- await sharp(Buffer.from(svg)).png().toFile(path.resolve(__dirname,'../miniprogram/assets/icons/center-'+name+'-'+theme+'.png'));
+ const compact=Object.hasOwn(businessShapes,name),size=compact?48:72;
+ const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 32 32"><g fill="none" stroke="${theme==='prism'?c.link:c.muted}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${shape}</g></svg>`;
+ const pngOptions=compact?{palette:true,colours:16,dither:0}:{};
+ await sharp(Buffer.from(svg)).png(pngOptions).toFile(path.resolve(__dirname,'../miniprogram/assets/icons/center-'+name+'-'+theme+'.png'));
 }console.log('PASS personal workspace icons generated from frozen theme colors');})().catch(e=>{console.error(e.message);process.exitCode=1});

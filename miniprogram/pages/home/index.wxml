@@ -14,15 +14,14 @@
   </swiper>
   <swiper wx:else class="home-guides" current="{{bannerIndex}}" bindchange="changeBanner" indicator-dots="{{false}}" autoplay="{{!displayPreferences.reduceMotion}}" interval="6000" circular="{{true}}" duration="{{displayPreferences.reduceMotion?0:250}}">
    <swiper-item wx:for="{{guides}}" wx:key="id">
-    <view class="guide-card guide-{{item.id}} {{item.id==='nearby'&&showCityScene&&!guidePhotoFailed?'guide-photo':''}}" data-id="{{item.id}}" bindtap="openGuide" role="button" aria-label="{{item.id==='nearby'?'发现'+cityName:item.title}}，{{item.action}}">
-     <image wx:if="{{item.id==='nearby'&&showCityScene&&!guidePhotoFailed}}" class="guide-scene" src="/assets/home-xiangyang.webp" mode="aspectFill" binderror="guideImageError" aria-hidden="true"/>
+    <view class="guide-card guide-{{item.id}} {{failedGuidePhotos[item.id]?'':'guide-photo'}}" data-id="{{item.id}}" bindtap="openGuide" role="button" aria-label="{{item.title}}，{{item.action}}">
+     <image wx:if="{{!failedGuidePhotos[item.id]}}" class="guide-scene" src="{{item.photo}}" mode="aspectFill" data-id="{{item.id}}" binderror="guideImageError" aria-hidden="true"/>
      <view class="guide-copy">
       <text wx:if="{{item.id!=='nearby'}}" class="guide-label">平台介绍</text>
-      <view class="guide-title">{{item.id==='nearby'?'发现'+cityName:item.title}}</view>
-      <text class="guide-summary">{{item.id==='nearby'?'本地生活 · 一站式信息平台':item.summary}}</text>
+      <view class="guide-title">{{item.title}}</view>
+      <text class="guide-summary">{{item.summary}}</text>
       <text wx:if="{{item.id!=='nearby'}}" class="guide-action">{{item.action}} ›</text>
      </view>
-     <image wx:if="{{item.id!=='nearby'}}" class="guide-art" src="{{item.id==='share'?'/assets/publish-checklist.webp':'/assets/icons/industry-C03-pearl.png'}}" mode="aspectFit" aria-hidden="true"/>
     </view>
    </swiper-item>
   </swiper>

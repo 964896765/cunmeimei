@@ -27,7 +27,7 @@ Page({
   const useMapChannel=fromDiscover&&!hasPins(sourceType);
   const type=useMapChannel?'merchant':sourceType,spatial=hasPins(type);
   const browseCity=scope.cityCode?scope:context.current();
-  this.initialScope=fromDiscover?{cityCode:browseCity.cityCode||'420600',districtCode:browseCity.districtCode||''}:scope.cityCode?scope:null;
+  this.initialScope=fromDiscover?{cityCode:browseCity.cityCode||geography.serviceCity.code,districtCode:browseCity.districtCode||''}:scope.cityCode?scope:null;
   const value=useMapChannel?{...filters.defaults}:{...filters.defaults,days:scope.days,images:scope.images,sort:mapSort(type,opts.sourceSort&&!spatial?opts.sourceSort:scope.sort,spatial)};
   if(spatial&&!useMapChannel&&opts.publisher==='verified')value.publisher='verified';
   const selected=useMapChannel?{}:refinements.normalize(scope.refinements||{},type);
@@ -47,8 +47,9 @@ Page({
   const feedContext=JSON.stringify([key,wx.getStorageSync('city_life_v2_auth_token'),wx.getStorageSync('city_life_acceptance_mode')]);
   const changedContext=feedContext!==this.feedContext;
   this.feedContext=feedContext;
+  const searchScope=this.searchScope;
+  this.searchScope=null;
   if(regionChanged||changedContext){
-   const searchScope=this.searchScope;
    const browsing=searchScope&&searchScope.cityCode===pref.cityCode?searchScope:
     !this.scopeApplied&&this.initialScope?this.initialScope:
     regionChanged?pref:this.data;
@@ -56,7 +57,6 @@ Page({
    this.scopeApplied=true;
    this.cityReselected=false;
    this.browseKey=key;
-   this.searchScope=null;
    this.resumeSearch=false;
    this.centerOnReturn=false;
    this.version=(this.version||0)+1;
@@ -128,7 +128,7 @@ Page({
   if(this.unloaded||browse.signature({...this.data,...this.data.filters})===browse.signature(value))return;
   const scope=browse.common(value);
   if(!scope.cityCode)return;
-  if(scope.cityCode!==this.data.cityCode||this.searchScope)this.searchScope=scope;
+  this.searchScope=scope;
   const type=channels.some(channel=>channel.id===scope.type)?scope.type:this.data.type,pinChannel=hasPins(type),spatial=pinChannel&&!this.preferList;
   const {days,images,sort}=scope,selected=refinements.normalize(scope.refinements||{},type);
   const next={days,images,sort:mapSort(type,sort,spatial),publisher:spatial&&value.publisher==='verified'?'verified':'all'};
@@ -151,15 +151,13 @@ Page({
   const current=()=>!this.unloaded&&this.visible!==false&&ticket===this.locationTicket&&this.data.spatial&&this.data.cityCode===cityCode&&this.data.type===type;
   this.setData({locating:true});
   try{
-   const position=await new Promise((resolve,reject)=>wx.getLocation({type:'gcj02',success:resolve,fail:reject}));
+   const point=await context.locate(current);
    if(!current())return;
-   const point=browse.origin(position);
-   if(!point)throw Error('未取得有效定位');
    this.version=(this.version||0)+1;this.centerTicket=(this.centerTicket||0)+1;
    this.setData({rangeMode:'current',scopeNotice:'地图已移到当前位置，仍按'+this.data.cityLabel+'筛选。'});
    this.centerAt(point,14);
-  }catch{
-   if(current())wx.showToast({title:'未取得定位，可手动移动地图',icon:'none'});
+  }catch(error){
+   if(current())api.showError(error);
   }finally{
    if(current())this.setData({locating:false});
   }

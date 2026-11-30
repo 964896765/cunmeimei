@@ -7,7 +7,7 @@ function client(name){
  const faults={read:false,write:false,remove:false};
  const wx={getStorageSync:key=>{if(faults.read&&key.startsWith('city_life_search_history_'))throw Error('storage unavailable');return storage.get(key)||'';},setStorageSync:(key,v)=>{if(faults.write)throw Error('storage quota');storage.set(key,v);},removeStorageSync:key=>{if(faults.remove)throw Error('storage unavailable');storage.delete(key);},showModal:o=>modals.push(o),showToast:o=>toasts.push(o.title),getLocation:o=>gps=o,stopPullDownRefresh(){}};
  const api={online:()=>true,hasSession:()=>true,login:async()=>{},request:async(method,url,data,auth,owner)=>{calls.push({method,url,data,auth,owner});return url==='/api/v1/config'?{areas:['中心街道']}:{items:[],pagination:{hasMore:false}};},showError:e=>toasts.push(e.message)};
- const geo={current:()=>({cityCode:'',districtCode:'',label:'选择城市',...(storage.get('city_life_browse_city')||{})})};
+ const geo=require('./helpers/geo-context')(wx);
  const sandbox={Page:o=>definition=o,wx,getApp:()=>({globalData:{}}),setTimeout,clearTimeout,require:p=>p.endsWith('/booking-pending')?require('./client-booking-store')(wx):p.endsWith('/api')?api:p.endsWith('/theme')?{apply(){}}:p.endsWith('/geo-context')?geo:p.endsWith('/presentation')?{item:r=>r}:p.endsWith('/region')?{selected:()=> '全部地区',save(){}}:p.endsWith('/tab-bar')?{visibility(){}}:p.endsWith('/navigation')?{}:p.endsWith('/storage')?{}:require(path.resolve(__dirname,'../../miniprogram/utils',p.split('/').at(-1)))};
  vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../../miniprogram/pages',name,'index.js'),'utf8'),sandbox);
  const page={data:structuredClone(definition.data),updates:0,setData(v){Object.assign(this.data,v);this.updates++;}};for(const [key,value]of Object.entries(definition))if(typeof value==='function')page[key]=value.bind(page);
@@ -28,7 +28,7 @@ test('uncertain favorite mutations require a read before another mutation',async
 });
 test('a stale saved-state read cannot overwrite an acknowledged favorite mutation',async()=>{
  const c=client('discover'),gate=deferred();c.page.reqVersion=1;c.page.data.filtered=[{id:'item',favoriteKnown:true,isSaved:false}];c.api.request=async(m,u)=>m==='GET'?gate.promise:{saved:true};
- const read=c.page.hydrateSaved(c.page.data.filtered,1,JSON.stringify(['','','one','token-one','']));
+ const read=c.page.hydrateSaved(c.page.data.filtered,1,JSON.stringify(['420600','','one','token-one','']));
  await c.page.toggleSaved({detail:{id:'item'}});gate.resolve({savedIds:[]});assert.equal(await read,true);assert.equal(c.page.data.filtered[0].isSaved,true);
 });
 test('search-history confirmation never clears the newly selected account history',async()=>{
@@ -46,8 +46,8 @@ test('failed search-history removal keeps recent terms and exposes a recoverable
 for(const name of ['search','discover'])test(name+' rejects a late feed after a session change before onShow runs',async()=>{
  const c=client(name),gate=deferred();c.api.request=()=>gate.promise;const p=name==='search'?c.page.fetchPage(1,1):c.page.fetchPage(1,1);c.switchOwner();gate.resolve(feed('old-context'));await p;assert.equal((name==='search'?c.page.data.items:c.page.data.filtered).length,0);
 });
-test('popular search terms from an earlier city cannot apply before the next onShow',async()=>{
- const c=client('search'),gate=deferred();c.storage.set('city_life_browse_city',{cityCode:'441900'});c.page.data.cityCode='441900';c.api.request=()=>gate.promise;const p=c.page.loadDiscovery();c.storage.set('city_life_browse_city',{cityCode:'310100'});gate.resolve({items:[{term:'旧城市热词'}]});await p;assert.equal(c.page.data.popularTerms.length,0);
+test('popular search terms from an earlier district context cannot apply before the next onShow',async()=>{
+ const c=client('search'),gate=deferred();c.storage.set('city_life_browse_city',{cityCode:'420600',districtCode:'420602'});c.page.data.cityCode='420600';c.api.request=()=>gate.promise;const p=c.page.loadDiscovery();c.storage.set('city_life_browse_city',{cityCode:'420600',districtCode:'420606'});gate.resolve({items:[{term:'旧区县热词'}]});await p;assert.equal(c.page.data.popularTerms.length,0);
 });
 test('late configuration cannot restart a query already replaced by a newer submission',async()=>{
  const c=client('search'),gate=deferred();let queries=0;c.api.request=async(method,url)=>{if(url==='/api/v1/config')return gate.promise;queries++;return feed('current');};const initializing=c.page.initialize();c.page.input({detail:{value:'新关键词'}});await c.page.search();gate.resolve({areas:['中心街道']});await initializing;assert.equal(queries,1);assert.equal(c.page.data.submittedQ,'新关键词');

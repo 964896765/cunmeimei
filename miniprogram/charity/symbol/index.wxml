@@ -1,0 +1,1 @@
+<view class="symbol" style="width:{{size}}rpx;height:{{size}}rpx" aria-hidden="true"><image src="/charity/assets/charity-symbols.png" mode="scaleToFill" style="{{position}}"/></view>

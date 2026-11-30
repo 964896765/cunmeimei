@@ -1,6 +1,7 @@
 <view class="theme-root {{themeClass}}" style="{{themeStyle}}">
-<page-header id="navigation-header" title="管理我的发布" back="{{true}}" large-text="{{displayPreferences.largeText}}" bind:back="returnToMe"/>
-<view class="container">
+<page-header id="navigation-header" title="{{fromPublish?'发布进度':'管理我的发布'}}" back="{{true}}" large-text="{{displayPreferences.largeText}}" bind:back="back"/>
+<view class="container workspace-shell">
+ <feedback-state wx:if="{{requiresLogin}}" kind="login" title="登录后查看发布进度" description="查看已提交内容的审核状态和发布结果。" action-text="去登录" bind:action="signInForProgress" large-text="{{displayPreferences.largeText}}"/>
  <feedback-state wx:if="{{loadError}}" kind="error" description="{{loadError}}下方保留上次读取的记录。" compact="{{true}}" large-text="{{displayPreferences.largeText}}" action-text="重新读取发布记录" bind:action="refresh" action-disabled="{{loading}}"/>
  <feedback-state wx:if="{{loading}}" kind="loading" description="正在读取发布记录…" compact="{{true}}" large-text="{{displayPreferences.largeText}}"/>
  
@@ -28,8 +29,8 @@
    </view>
   </view>
  </view>
- <feedback-state wx:if="{{!editing&&!items.length&&!loading&&!loadError}}" kind="empty" description="暂时没有发布记录。可前往「发布」创建第一条内容。" compact="{{false}}" large-text="{{displayPreferences.largeText}}"/>
- <button wx:if="{{hasMore&&!editing}}" class="btn light" bindtap="more" disabled="{{loading||busy}}">继续加载</button><view class="notice">{{online?'结束展示后，其他人将无法继续查看或发起新的联系。':'当前是本地演示记录。'}}</view>
+ <feedback-state wx:if="{{!requiresLogin&&!editing&&!items.length&&!loading&&!loadError}}" kind="empty" description="暂时没有发布记录。可前往「发布」创建第一条内容。" compact="{{false}}" large-text="{{displayPreferences.largeText}}"/>
+ <button wx:if="{{hasMore&&!editing}}" class="btn light" bindtap="more" disabled="{{loading||busy}}">继续加载</button><view wx:if="{{!requiresLogin}}" class="notice">{{online?'结束展示后，其他人将无法继续查看或发起新的联系。':'当前是本地演示记录。'}}</view>
 </view>
 
 </view>

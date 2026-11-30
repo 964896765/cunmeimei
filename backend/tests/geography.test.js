@@ -1,5 +1,6 @@
 'use strict';
-const test=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
+const test=require('node:test'),assert=require('node:assert/strict');
+const clientGeo=require('./helpers/geo-context');
 const geo=require('../src/geography');
 test('versioned mainland cities support pinyin, direct towns and one Chongqing browsing city',()=>{
  assert.equal(geo.cities.length,369);assert.equal(new Set(geo.cities.map(x=>x.code)).size,369);
@@ -16,12 +17,29 @@ test('all existing browsing cities have sourced display centers, available witho
  for(const city of geo.cities){const center=geo.centerForCity(city.code);assert.equal(center.code,city.code);assert.ok(Number.isFinite(center.latitude)&&Number.isFinite(center.longitude));assert.ok(center.latitude>0&&center.latitude<60&&center.longitude>70&&center.longitude<140);}
  const center=await require('../src/tencent-geography').provider('').center('310100');assert.ok(center.latitude>31&&center.latitude<32&&center.longitude>121&&center.longitude<122);assert.equal(center.approximate,true);assert.equal(geo.centerForCity('999999'),null);
 });
-test('manual browsing city survives GPS and validates town ancestry; history is bounded',()=>{
- const values=new Map(),context={module:{exports:{}},require:name=>name==='./geography'?geo:null,wx:{getStorageSync:k=>values.get(k),setStorageSync:(k,v)=>values.set(k,v)}};
- vm.runInNewContext(fs.readFileSync(require.resolve('../../miniprogram/utils/geo-context'),'utf8'),context);const c=context.module.exports;
- assert.equal(c.current().cityCode,'');c.select('441900','441900004');values.set('gpsLocation',{cityCode:'440100'});
- assert.equal(c.current().label,'东莞市 · 南城街道');assert.throws(()=>c.select('440100','441900004'));
- for(const city of geo.cities.slice(0,9))c.select(city.code);assert.equal(c.history().length,6);
+test('browsing defaults to Xiangyang and ignores cached cities that are not open',()=>{
+ const values=new Map(),wx={getStorageSync:k=>values.get(k),setStorageSync:(k,v)=>values.set(k,v)};
+ const c=clientGeo(wx);
+ assert.equal(c.current().label,'襄阳市');
+ values.set(c.KEY,{cityCode:'441900',districtCode:'441900004'});
+ assert.equal(c.current().cityCode,'420600');
+ assert.equal(c.current().districtCode,'');
+ assert.throws(()=>c.select('441900','441900004'),/仅开放襄阳/);
+ assert.throws(()=>c.select('420600','441900004'),/襄阳市内/);
+ c.select('420600','420602');
+ assert.equal(c.current().label,'襄阳市 · 襄城区');
+});
+test('location verifies Xiangyang and never changes the selected browsing district by itself',async()=>{
+ const values=new Map(),wx={getStorageSync:k=>values.get(k),setStorageSync:(k,v)=>values.set(k,v),getLocation:({success})=>success({latitude:32,longitude:112})};
+ let result={cityCode:'441900',districtCode:'441900004'},calls=0;
+ const c=clientGeo(wx,async(method,url)=>{calls++;assert.equal(method,'GET');assert.equal(url,'/api/v1/geo/reverse?latitude=32&longitude=112');return result;});
+ c.select('420600','420602');
+ await assert.rejects(c.locate(),/当前位置不在襄阳市/);
+ result={cityCode:'420600',districtCode:'420606'};
+ assert.equal((await c.locate()).districtCode,'420606');
+ assert.equal(c.current().districtCode,'420602');
+ await assert.rejects(c.locate(()=>false),/定位已取消/);
+ assert.equal(calls,2);
 });
 test('home shortcut grid preserves nine saved industries across four-column pages',()=>{
  const shortcuts=require('../../miniprogram/utils/shortcuts'),ids=require('../../miniprogram/utils/classification').categories.map(x=>x.id);

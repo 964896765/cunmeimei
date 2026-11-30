@@ -16,7 +16,7 @@
   <feedback-state wx:if="{{slotError}}" kind="error" description="{{slotError}}" compact="{{true}}" large-text="{{displayPreferences.largeText}}" action-text="重新查询时段" bind:action="retrySlots" action-disabled="{{loadingSlots||submitting||pendingCheck||submitted}}"/>
   <text class="field-label">需求备注（选填）</text><textarea class="field-area" value="{{remark}}" maxlength="300" placeholder="简要说明服务需求" bindinput="setRemark" disabled="{{submitting||checking||pendingCheck||submitted}}"/>
   <view wx:if="{{submitError&&!pendingCheck}}" class="inline-feedback booking-submit-error" role="alert">{{submitError}} 备注已保留。</view>
-  <view class="notice">{{online?'所选时段暂留30分钟，请等待服务方回应。预约意向和站内通知可从服务中心回查。':'演示记录用于了解预约意向与确认流程。'}}</view>
+  <view class="notice">{{online?'所选时段暂留30分钟，请等待服务方回应。预约状态可在「我的 → 业务进度 → 我的预约」查看。':'演示记录用于了解预约意向与确认流程。'}}</view>
   <button wx:if="{{!submitted&&!pendingCheck}}" class="btn" loading="{{submitting}}" disabled="{{recoveryError||submitting||checking||(online&&(loadingSlots||slotError||!openSlots.length))}}" bindtap="submit">{{online?'提交预约申请':'创建演示预约'}}</button>
 </view>
 

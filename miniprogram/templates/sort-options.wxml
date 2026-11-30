@@ -1,0 +1,9 @@
+<template name="sort-options">
+ <view class="sort-options">
+  <button wx:for="{{options}}" wx:key="code" class="sort-option {{selected===item.code?'selected':''}}" disabled="{{item.enabled===false||busy}}" data-code="{{item.code}}" bindtap="selectSort" aria-pressed="{{selected===item.code}}">
+   <view class="sort-option-copy"><view class="sort-option-name">{{item.name}}</view><view wx:if="{{item.hint}}" class="sort-option-hint">{{item.hint}}</view></view>
+   <view wx:if="{{selected===item.code}}" class="selection-mark" aria-hidden="true"/><text wx:elif="{{item.enabled===false}}" class="sort-condition">条件不足</text>
+  </button>
+ </view>
+ <view wx:if="{{busy||error}}" class="sort-feedback" role="status">{{error||'正在获取定位…'}}</view>
+</template>

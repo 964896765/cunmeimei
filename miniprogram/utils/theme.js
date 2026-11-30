@@ -4,7 +4,11 @@ const {palettes,resolvePalette}=require('./palettes');
 const {accentRoute}=require('./page-accent-route');
 const {materialFor}=require('./design-system');
 const defaults={theme:'prism',largeText:false,reduceMotion:false,notificationPreview:true,allowContacts:true,revision:0};
-const key=()=> 'city_life_preferences_'+(wx.getStorageSync('city_life_user_id')||'guest');
+const choices=Object.entries({prism:'VM 经典',dark:'深海夜色',clear:'清晰高对比',quiet:'静谧灰墨',warm:'温暖关怀',gentle:'柔和中性'}).map(([id,label])=>{
+ const {background,ink,action}=palettes[id];
+ return {id,label,style:'background:'+background+';color:'+ink+';--sample-accent:'+action};
+});
+const key=()=> 'city_life_preferences_'+(api.hasSession()&&wx.getStorageSync('city_life_user_id')||'guest');
 function current(){const v=wx.getStorageSync(key());return v&&palettes[v.theme]?{...defaults,...v}:{...defaults};}
 function store(v){wx.setStorageSync(key(),v);}
 let nativeTheme='',nativeStyle='',nativeTimer;
@@ -38,4 +42,4 @@ async function sync(){
  const uid=wx.getStorageSync('city_life_user_id');
  try{const prefs=await api.request('GET','/api/v1/me/preferences',null,true);if(uid!==wx.getStorageSync('city_life_user_id'))return;store(prefs);if(typeof getCurrentPages==='function'){const pages=getCurrentPages();if(pages.length)apply(pages[pages.length-1]);}}catch{/* Existing local display preferences remain usable offline. */}
 }
-module.exports={apply,current,store,palettes,defaults,sync};
+module.exports={apply,current,store,palettes,choices,defaults,sync};

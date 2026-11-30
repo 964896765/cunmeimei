@@ -73,9 +73,12 @@ test('real PostgreSQL launch foundation: workbench, immutable consent, points co
    const html=fs.readFileSync(require.resolve('../admin/index.html'),'utf8'),elements=new Map([...html.matchAll(/id="([^"]+)"/g)].map(x=>[x[1],new Element('div')]));
    let cookie='';const routes=[],base='http://127.0.0.1:'+app.address().port;
    const context=vm.createContext({document:{getElementById:id=>{assert.ok(elements.has(id),'real HTML contains '+id);return elements.get(id);},createElement:tag=>new Element(tag),createTextNode:t=>({textContent:t})},fetch:async(route,options={})=>{routes.push(route);const r=await fetch(base+route,{...options,headers:{...options.headers,...(cookie?{Cookie:cookie}:{})}});if(r.headers.get('set-cookie'))cookie=r.headers.get('set-cookie').split(';')[0];return r;},confirm:()=>false,prompt:()=>null,console});
-   vm.runInContext(fs.readFileSync(require.resolve('../admin/publication-records.js'),'utf8'),context);vm.runInContext(fs.readFileSync(require.resolve('../admin/app.js'),'utf8'),context);await new Promise(r=>setTimeout(r,50));
+   vm.runInContext(fs.readFileSync(require.resolve('../admin/charity.js'),'utf8'),context);
+   vm.runInContext(fs.readFileSync(require.resolve('../admin/publication-records.js'),'utf8'),context);
+   vm.runInContext(fs.readFileSync(require.resolve('../admin/app.js'),'utf8'),context);
+   await new Promise(r=>setTimeout(r,50));
    elements.get('password').value='isolated-launch-password';elements.get('admin-role').value='operator';await elements.get('login-form').listeners.submit({preventDefault(){}});
-   assert.equal(elements.get('dashboard').hidden,false);assert.ok(elements.get('task-counts').textContent.includes('联系超时 1'));assert.ok(elements.get('task-list').children.length);assert.ok(routes.some(x=>x.startsWith('/admin/api/workbench?')));
+   assert.equal(elements.get('dashboard').hidden,false);assert.equal(elements.get('charity-console').hidden,true);assert.ok(elements.get('task-counts').textContent.includes('联系超时 1'));assert.ok(elements.get('task-list').children.length);assert.ok(routes.some(x=>x.startsWith('/admin/api/workbench?')));
    assert.equal(elements.get('points-rules').children.length,5);assert.ok(elements.get('points-rules').textContent.includes('保存并启用'));assert.ok(routes.includes('/admin/api/points/rules'));
    await vm.runInContext(`openTask('publication','${pubs[3]}')`,context);assert.ok(elements.get('task-detail').textContent.includes('审核通过'));assert.ok(elements.get('task-detail').textContent.includes('紧急下架'));assert.equal(elements.get('password').value,'');
   });

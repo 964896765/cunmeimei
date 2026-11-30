@@ -11,6 +11,10 @@
         "type": "prefix"
       },
       {
+        "value": "assets/icons/ui-",
+        "type": "prefix"
+      },
+      {
         "value": "assets/discover-city.png",
         "type": "file"
       },
@@ -20,6 +24,10 @@
       },
       {
         "value": "assets/publish-checklist.png",
+        "type": "file"
+      },
+      {
+        "value": "assets/publish-checklist.webp",
         "type": "file"
       },
       {
@@ -166,6 +174,14 @@
       },
       {
         "value": "assets/publish-industry",
+        "type": "folder"
+      },
+      {
+        "value": "charity/assets",
+        "type": "folder"
+      },
+      {
+        "value": "assets/home-banners",
         "type": "folder"
       }
     ]

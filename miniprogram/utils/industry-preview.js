@@ -4,7 +4,7 @@ function error(w,form,areas){
  if(!w)return '请重新读取当前分类';
  if((form.title||'').trim().length<4)return '标题至少填写4个字';
  if((form.detail||'').trim().length<10)return '详细说明至少填写10个字';
- if(!geography.findCity(form.cityCode)||geography.findDistrict(form.districtCode)?.cityCode!==form.cityCode)return '请选择有效城市和区县或镇街';
+ if(!geography.openCity(form.cityCode)||geography.findDistrict(form.districtCode)?.cityCode!==form.cityCode)return '请选择襄阳市内的区县或镇街';
  if(!areas.includes(form.district))return '请选择已开放的服务地区';
  for(const f of w.fields){const value=form.fields[f.key];if(f.required&&(value===undefined||value===''||f.type==='confirm'&&value!==true))return '请填写或确认：'+f.label;
   if(value===undefined||value==='')continue;

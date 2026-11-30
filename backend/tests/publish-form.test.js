@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
 const schemas=require('../../miniprogram/utils/publication-schemas'),{publicationExtras}=require('../src/product-repository'),{validateDraft}=require('../src/account-drafts');
-const attrs={categoryId:'C04G01S01',categoryVersion:'2.0-audit',templateCode:'GOODS',templateVersion:'2',cityCode:'310100',districtCode:'310101',priceMode:'amount',condition:'正常使用',brand:'Apple',model:'iPhone 15 Pro'};
+const attrs={categoryId:'C04G01S01',categoryVersion:'2.0-audit',templateCode:'GOODS',templateVersion:'2',cityCode:'420600',districtCode:'420602',priceMode:'amount',condition:'正常使用',brand:'Apple',model:'iPhone 15 Pro'};
 
 test('goods intents change required photos, condition and exchange fields without altering old templates',()=>{
  const sale=sample();

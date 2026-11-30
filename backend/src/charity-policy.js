@@ -1,0 +1,131 @@
+'use strict';
+const {isIP}=require('node:net');
+const {ApiError,validCalendarDate,uuid}=require('./rules');
+const aidKinds=Object.freeze({living:'生活困难',medical:'医疗困难',school:'教育困难',elder:'老人救助',disability:'残障援助',emergency:'突发灾害',public:'公共公益',child:'儿童援助',environment:'环境保护',other:'其他公益'});
+const feedbackKinds=Object.freeze({finance:'资金问题反馈',execution:'项目执行反馈',violation:'违规举报',suggestion:'意见建议'});
+const voteChoices=Object.freeze({elder:'困难老人生活援助',school:'困难儿童教育援助',infrastructure:'乡村公共设施改善',emergency:'困难家庭应急救助'});
+const fail=(code,message,status=400)=>{throw new ApiError(status,code,message);};
+
+function fields(input,allowed){
+ if(Object.keys(input).some(key=>!allowed.includes(key)))fail('CHARITY_FIELDS','公益表单含有不支持的字段');
+}
+function text(value,limit,min=1){
+ if(typeof value!=='string'||value.trim().length<min||value.trim().length>limit||
+  /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(value))fail('CHARITY_TEXT','请检查公益资料的文字和长度');
+ return value.trim();
+}
+function publicUrl(value){
+ const raw=text(value,600);
+ let url;
+ try{url=new URL(raw);}catch{fail('CHARITY_URL','请输入完整的官方 HTTPS 地址');}
+ if(url.protocol!=='https:'||url.username||url.password||url.port||!url.hostname.includes('.')||
+  isIP(url.hostname)||/\.(?:local|internal|localhost)$/.test(url.hostname)||url.hostname.endsWith('.'))
+  fail('CHARITY_URL','仅支持公开的官方 HTTPS 地址');
+ return url.href;
+}
+function agreement(input){
+ if(input.confirmed!==true)fail('CHARITY_CONFIRMATION','请确认已线下核验合作主体与公开资料');
+}
+function fundraisingOrigins(values){
+ return [...new Set(values.map(value=>{
+  const url=new URL(publicUrl(value));
+  if(url.href!==url.origin+'/')fail('CHARITY_URL','募捐渠道配置应填写 HTTPS 站点地址');
+  return url.origin;
+ }))];
+}
+function project(input,approvedOrigins=null){
+ fields(input,['title','purpose','partner','source','partnerUrl','donationUrl','aidRegion','coverUrl','goalCents','categoryCode','confirmed']);
+ agreement(input);
+ const partnerUrl=publicUrl(input.partnerUrl),donationUrl=input.donationUrl?publicUrl(input.donationUrl):null;
+ if(donationUrl){
+  const origin=new URL(donationUrl).origin;
+  if(approvedOrigins?!approvedOrigins.includes(origin):origin!==new URL(partnerUrl).origin)
+   fail('CHARITY_URL','捐助入口须使用已核验并获准接入的官方渠道');
+ }
+ const coverUrl=input.coverUrl?publicUrl(input.coverUrl):null;
+ if(coverUrl&&new URL(coverUrl).origin!==new URL(partnerUrl).origin)fail('CHARITY_COVER','项目封面请使用已核验机构同源的公开图片');
+ const goalCents=input.goalCents??null,categoryCode=input.categoryCode||null;
+ if(goalCents!==null&&(!Number.isSafeInteger(goalCents)||goalCents<1||goalCents>100000000000))fail('CHARITY_GOAL','核对目标金额');
+ if(categoryCode&&(typeof categoryCode!=='string'||!Object.hasOwn(aidKinds,categoryCode)))fail('CHARITY_PURPOSE','请选择已定义的公益类型');
+ return {coverUrl,goalCents,categoryCode,title:text(input.title,80),purpose:text(input.purpose,500,8),partner:text(input.partner,120),
+  source:text(input.source,240,4),partnerUrl,donationUrl,aidRegion:input.aidRegion?text(input.aidRegion,60):null};
+}
+function outcome(input){
+ fields(input,['result','resultUrl','confirmed']);
+ agreement(input);
+ return {result:text(input.result,600,8),resultUrl:publicUrl(input.resultUrl)};
+}
+function ledger(input){
+ fields(input,['kind','amountCents','reference','relatedReference','purposeCode','description','evidenceUrl','occurredOn','confirmed']);
+ agreement(input);
+ if(!['receipt','expense','commitment','release','refund'].includes(input.kind)||!Number.isSafeInteger(input.amountCents)||
+  input.amountCents<1||input.amountCents>100000000000||!validCalendarDate(input.occurredOn)||
+  input.occurredOn>new Date().toISOString().slice(0,10))fail('CHARITY_LEDGER','流水类型、金额或日期无效');
+ const relatedReference=input.relatedReference?text(input.relatedReference,80):null;
+ if((input.kind==='release'&&!relatedReference)||(relatedReference&&!['release','expense'].includes(input.kind)))
+  fail('CHARITY_COMMITMENT','关联承诺编号仅用于拨付和解除承诺，解除时必填');
+ const purposeCode=input.purposeCode||null;
+ if(purposeCode&&(input.kind!=='expense'||typeof purposeCode!=='string'||!Object.hasOwn(aidKinds,purposeCode)))
+  fail('CHARITY_PURPOSE','用途分类仅用于支出，请选择已定义的公益用途');
+ return {kind:input.kind,amountCents:input.amountCents,reference:text(input.reference,80),relatedReference,
+  purposeCode,description:text(input.description,240,4),evidenceUrl:publicUrl(input.evidenceUrl),occurredOn:input.occurredOn};
+}
+function safeNote(value,limit=240,min=8){
+ const note=text(value,limit,min);
+ if(/[0-9][0-9\s-]{7,}[0-9Xx]|[^\s@]+@[^\s@]+\.[^\s@]+/.test(note))
+  fail('CHARITY_PRIVATE_TEXT','请移除联系电话、证件号码、邮箱或账户号');
+ return note;
+}
+function request(input){
+ fields(input,['kind','reason','consent','feedbackType','aidFor','aidMethod','title','description','regionCode','urgency','supportDetail','contact']);
+ if(input.consent!==true)fail('CHARITY_CONSENT','请先确认申请信息使用范围');
+ if(input.kind==='aid'&&typeof input.reason==='string'&&Object.hasOwn(aidKinds,input.reason)){
+  if(input.feedbackType!==undefined||input.contact!==undefined)fail('CHARITY_REQUEST','请选择受理事项');
+  const hasDetails=['aidFor','aidMethod','title','description','regionCode','urgency','supportDetail'].some(key=>input[key]!==undefined);
+  if(!hasDetails)return {kind:'aid',reason:input.reason};
+  if(!['self','other'].includes(input.aidFor)||!['funds','supplies','services'].includes(input.aidMethod))fail('CHARITY_REQUEST','请选择援助对象和所需援助方式');
+  const title=input.title?safeNote(input.title,60,4):aidKinds[input.reason]+'需求',description=safeNote(input.description,500);
+  const metadata=['regionCode','urgency','supportDetail'].some(key=>input[key]!==undefined);
+  if(metadata){
+   const district=typeof input.regionCode==='string'&&require('./geography').findDistrict(input.regionCode);
+   if(district?.cityCode!=='420600'||!['normal','week','three-days'].includes(input.urgency))
+    fail('CHARITY_AID_DETAILS','请选择襄阳所在地区和紧急程度');
+   const supportDetail=safeNote(input.supportDetail,300,2);
+   return {kind:'aid',reason:input.reason,details:{aidFor:input.aidFor,aidMethod:input.aidMethod,title,description,
+    regionCode:district.code,regionName:district.name,urgency:input.urgency,supportDetail}};
+  }
+  return {kind:'aid',reason:input.reason,details:{aidFor:input.aidFor,aidMethod:input.aidMethod,title,description}};
+ }
+ if(input.kind!=='oversight'||['aidFor','aidMethod','title','description','regionCode','urgency','supportDetail'].some(key=>input[key]!==undefined))fail('CHARITY_REQUEST','请选择受理事项');
+ const feedbackType=input.feedbackType??'suggestion';
+ if(typeof feedbackType!=='string'||!Object.hasOwn(feedbackKinds,feedbackType))fail('CHARITY_REQUEST','请选择反馈类型');
+ const contact=input.contact?text(input.contact,100):'';
+ if(contact&&!/^(?:1[3-9]\d{9}|[\w.!#$%&'*+/=?^{}|~-]+@[a-zA-Z\d](?:[a-zA-Z\d-]*[a-zA-Z\d])?(?:\.[a-zA-Z\d](?:[a-zA-Z\d-]*[a-zA-Z\d])?)+)$/.test(contact))
+  fail('CHARITY_CONTACT','请输入正确的手机号或电子邮箱');
+ return {kind:'oversight',reason:safeNote(input.reason,500),details:{feedbackType,...(contact?{contact}:{})}};
+}
+function proposal(input){
+ fields(input,['purposeCode','reason','consent']);
+ if(input.consent!==true)fail('CHARITY_CONSENT','请确认建议的使用范围');
+ if(typeof input.purposeCode!=='string'||!Object.hasOwn(aidKinds,input.purposeCode))
+  fail('CHARITY_PURPOSE','请选择公益用途类别');
+ return {purposeCode:input.purposeCode,reason:safeNote(input.reason)};
+}
+function review(input){
+ fields(input,['status','response','revision','relatedProjectId','matchedProjectId']);
+ if(!['referred','answered','closed','accepted','rejected'].includes(input.status)||!Number.isSafeInteger(input.revision)||input.revision<1)
+  fail('CHARITY_REVIEW','处理状态或版本无效');
+ const relatedProjectId=input.relatedProjectId??'';
+ if(relatedProjectId!==''&&(input.status!=='accepted'||typeof relatedProjectId!=='string'||!uuid(relatedProjectId)))
+  fail('CHARITY_PROJECT','仅可将已采纳提议关联到有效的公益项目');
+ const matchedProjectId=input.matchedProjectId||null;
+ if(matchedProjectId&&(typeof matchedProjectId!=='string'||!uuid(matchedProjectId)||input.status!=='referred'))fail('CHARITY_PROJECT','请为转介选择有效的受理项目');
+ return {matchedProjectId,status:input.status,response:text(input.response,400,8),revision:input.revision,relatedProjectId:relatedProjectId||null};
+}
+function ballotReview(input){
+ fields(input,['status','reason','revision']);
+ if(!['flagged','confirmed','void'].includes(input.status)||!Number.isSafeInteger(input.revision)||input.revision<1)
+  fail('CHARITY_BALLOT_REVIEW','投票复核状态或版本无效');
+ return {status:input.status,reason:safeNote(input.reason,320),revision:input.revision};
+}
+module.exports={aidKinds,feedbackKinds,voteChoices,fail,fields,fundraisingOrigins,project,outcome,ledger,request,proposal,review,ballotReview};

@@ -1,32 +1,49 @@
 const api=require('./api'),theme=require('./theme'),tabs=require('./tab-bar');
 const kinds=['access','correction','deletion','closure'],labels={access:'数据访问',correction:'数据更正',deletion:'数据删除',closure:'账号注销'},status={pending:'待受理',reviewing:'处理中',responded:'已答复',rejected:'未受理',cancelled:'已撤回'};
 const live=(page,owner,version)=>!page.disposed&&owner===tabs.context()&&page.settingsVersion===version&&page.data.mode==='privacy';
+async function loadBlocks(page,owner,version){
+ page.setData({blocksBusy:true,blocksError:''});
+ try{
+  const {items}=await api.request('GET','/api/v1/me/blocks',null,true);
+  if(live(page,owner,version))page.setData({blockedItems:items.map((x,i)=>({...x,label:'已屏蔽用户 '+(i+1),dateLabel:String(x.createdAt||'').slice(0,10)}))});
+ }catch(e){if(live(page,owner,version))page.setData({blocksError:e.message});}
+ finally{if(live(page,owner,version))page.setData({blocksBusy:false});}
+}
 module.exports={
  async openPrivacy(section){
   section=typeof section==='string'?section:(this.data.settingsSection||'privacy');
   if(!['privacy','notifications','data'].includes(section))section='privacy';
-  if(!api.hasSession()){await this.signin();if(!api.hasSession())return;}
+  const signedIn=api.hasSession();
   const owner=tabs.context(),version=this.settingsVersion=(this.settingsVersion||0)+1;
-  this.setData({mode:'privacy',settingsSection:section,settingsTitle:{privacy:'隐私与显示',notifications:'通知设置',data:'个人数据'}[section],settingsBusy:true,settingsError:'',privacyItems:[],blockedItems:[],requestText:''});
+  this.privacyOwner=owner;
+  this.setData({mode:'privacy',hasSession:signedIn,settingsSection:section,settingsTitle:{privacy:'隐私与显示',notifications:'消息与通知',data:'个人数据信息'}[section],settingsBusy:signedIn,settingsError:'',preferencesReady:!signedIn,privacyItems:[],blockedItems:[],blocksBusy:false,blocksError:'',requestText:''});
+  if(!signedIn){this.setData({preferences:theme.current()});return;}
+  if(section==='privacy')loadBlocks(this,owner,version);
   try{
    const prefs=await api.request('GET','/api/v1/me/preferences',null,true);
-   const r=section==='data'?await api.request('GET','/api/v1/me/privacy-requests',null,true):section==='privacy'?await api.request('GET','/api/v1/me/blocks',null,true):{items:[]};
+   const r=section==='data'?await api.request('GET','/api/v1/me/privacy-requests',null,true):{items:[]};
    if(!live(this,owner,version))return;
-   theme.store(prefs);theme.apply(this);this.setData({preferences:prefs,privacyItems:section==='data'?r.items.map(x=>({...x,kindLabel:labels[x.kind],statusLabel:status[x.status]})):[],blockedItems:section==='privacy'?r.items.map((x,i)=>({...x,label:'已屏蔽用户 '+(i+1),dateLabel:String(x.createdAt||'').slice(0,10)})):[]});
+   theme.store(prefs);theme.apply(this);this.setData({preferences:prefs,preferencesReady:true,privacyItems:r.items.map(x=>({...x,kindLabel:labels[x.kind],statusLabel:status[x.status]}))});
   }catch(e){if(live(this,owner,version))this.setData({settingsError:e.message});}
   finally{if(live(this,owner,version))this.setData({settingsBusy:false});}
  },
- changePreference(e){const field=e.currentTarget.dataset.field;if(!this.data.settingsBusy&&['largeText','reduceMotion','notificationPreview','allowContacts'].includes(field))this.setData({['preferences.'+field]:e.detail.value});},
- selectTheme(e){if(!this.data.settingsBusy)this.setData({'preferences.theme':['prism','dark','clear','quiet','warm','gentle'][+e.detail.value]});},
+ changePreference(e){const field=e.currentTarget.dataset.field;if(this.data.preferencesReady&&!this.data.settingsBusy&&['largeText','reduceMotion','notificationPreview','allowContacts'].includes(field))this.setData({['preferences.'+field]:e.detail.value});},
+ selectTheme(e){
+  const id=e.currentTarget.dataset.theme;
+  if(this.data.preferencesReady&&!this.data.settingsBusy&&theme.choices.some(item=>item.id===id))this.setData({'preferences.theme':id});
+ },
  async savePreferences(){
-  if(this.data.settingsBusy)return;const owner=tabs.context(),version=this.settingsVersion;
+  if(this.data.settingsBusy||!this.data.preferencesReady)return;
+  const signedIn=api.hasSession(),owner=tabs.context(),version=this.settingsVersion;
+  if(signedIn!==this.data.hasSession)return module.exports.openPrivacy.call(this,this.data.settingsSection);
   this.setData({settingsBusy:true,settingsError:''});
-  try{const p=await api.request('PUT','/api/v1/me/preferences',this.data.preferences,true);if(!live(this,owner,version))return;theme.store(p);theme.apply(this);this.setData({preferences:p});wx.showToast({title:'设置已保存'});}
+  try{const p=signedIn?await api.request('PUT','/api/v1/me/preferences',this.data.preferences,true):this.data.preferences;if(!live(this,owner,version))return;theme.store(p);theme.apply(this);this.setData({preferences:p});wx.showToast({title:'设置已保存'});}
   catch(e){if(live(this,owner,version))this.setData({settingsError:e.message});}finally{if(live(this,owner,version))this.setData({settingsBusy:false});}
  },
+ reloadBlocks(){if(api.hasSession()&&!this.data.blocksBusy)return loadBlocks(this,tabs.context(),this.settingsVersion);},
  requestKind(e){this.setData({requestKindIndex:+e.detail.value});},requestReason(e){this.setData({requestText:e.detail.value});},
  async submitPrivacyRequest(){
-  if(this.data.settingsBusy)return;const owner=tabs.context(),version=this.settingsVersion;
+  if(this.data.settingsBusy||!api.hasSession())return;const owner=tabs.context(),version=this.settingsVersion;
   this.setData({settingsBusy:true,settingsError:''});
   try{
    const payload={kind:kinds[this.data.requestKindIndex||0],reason:this.data.requestText||''};
@@ -43,7 +60,7 @@ module.exports={
   catch(e){if(live(this,owner,version))this.setData({settingsError:e.message});}finally{if(live(this,owner,version))this.setData({settingsBusy:false});}
  },
  async exportPersonalData(){
-  if(this.data.settingsBusy)return;
+  if(this.data.settingsBusy||!api.hasSession())return;
   const owner=tabs.context(),version=this.settingsVersion;
   this.setData({settingsBusy:true,settingsError:''});
   let filePath='',fs,fileCreated=false;
@@ -55,7 +72,7 @@ module.exports={
    await fileCall('writeFile',{filePath,data:JSON.stringify({format:'personal-data-v1',notice:'仅含本人资料及本人创作内容；不含他人消息、真实号码和登录凭据。'})+'\n',encoding:'utf8'});
    fileCreated=true;
    let totalCharacters=0;
-   for(const section of ['memorial_halls','memorial_authorizations','memorial_tributes','memorial_reports','business_cases','business_case_events','industry_service_links','login_consents','phone_authorizations','benefit_orders','promotions','industry_entries','industry_responses','industry_credentials','industry_reports','profile','home_reports','bookings','booking_submissions','publications','draft','favorites','contacts','messages','points','rewards','reward_appeals','privacy','consent']){
+   for(const section of ['charity_requests','charity_votes','charity_follows','memorial_halls','memorial_authorizations','memorial_tributes','memorial_reports','business_cases','business_case_events','industry_service_links','login_consents','phone_authorizations','benefit_orders','promotions','industry_entries','industry_responses','industry_credentials','industry_reports','profile','home_reports','bookings','booking_submissions','publications','draft','favorites','contacts','messages','points','rewards','reward_appeals','privacy','consent']){
     let cursor=null,pages=0;
     do{
      assertLive();const result=await api.request('GET','/api/v1/me/data-export?section='+section+(cursor?'&cursor='+encodeURIComponent(cursor):''),null,true);assertLive();
@@ -76,6 +93,6 @@ module.exports={
   wx.showModal({title:'撤回这条隐私请求？',content:'已受理的其他事项不会自动撤销。',success:async r=>{if(!r.confirm||!live(this,owner,version))return;try{await api.request('POST','/api/v1/me/privacy-requests/'+id+'/cancel',{},true);if(live(this,owner,version))await module.exports.openPrivacy.call(this,'data');}catch(e){if(live(this,owner,version))this.setData({settingsError:e.message});}}});
  },
  unblockUser(e){const owner=tabs.context(),version=this.settingsVersion,id=e.currentTarget.dataset.id;
-  wx.showModal({title:'解除屏蔽？',content:'对方可以重新发起联系申请，已经拒绝的申请不会恢复。',success:async r=>{if(!r.confirm||!live(this,owner,version))return;try{await api.request('DELETE','/api/v1/me/blocks/'+id,{},true);if(live(this,owner,version))await module.exports.openPrivacy.call(this,'privacy');}catch(e){if(live(this,owner,version))this.setData({settingsError:e.message});}}});
+  wx.showModal({title:'解除屏蔽？',content:'对方可以重新发起联系申请，已经拒绝的申请不会恢复。',success:async r=>{if(!r.confirm||!live(this,owner,version))return;try{await api.request('DELETE','/api/v1/me/blocks/'+id,{},true);if(live(this,owner,version))await loadBlocks(this,owner,version);}catch(e){if(live(this,owner,version))this.setData({blocksError:e.message});}}});
  }
 };

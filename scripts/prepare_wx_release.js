@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const {parseArgs} = require('node:util');
-const {checkWxRelease} = require('./check_wx_release');
+const {checkWxRelease,checkPackageSizes} = require('./check_wx_release');
 
 function prepare({output,apiBase,appid}, root=path.resolve(__dirname,'..')) {
   if(!output||!apiBase||!appid)throw Error('Provide --output, --api-base and --appid');
@@ -20,6 +20,8 @@ function prepare({output,apiBase,appid}, root=path.resolve(__dirname,'..')) {
   const runtime = {mode:'server',apiBaseUrl:apiBase.replace(/\/$/,''),devLogin:false};
   const validation = checkWxRelease(project,runtime);
   if(!validation.ok)throw Error('WeChat release configuration rejected: '+validation.errors.join(', '));
+  const packages=checkPackageSizes(project,root);
+  if(!packages.ok)throw Error('WeChat source package limit exceeded: '+packages.overLimit.map(name=>name+' ('+packages.sizes[name]+' bytes)').join(', '));
   fs.mkdirSync(destination);
   fs.cpSync(client,path.join(destination,'miniprogram'),{recursive:true,errorOnExist:true});
   fs.writeFileSync(path.join(destination,'project.config.json'),JSON.stringify(project,null,2)+'\n');

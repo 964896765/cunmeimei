@@ -26,6 +26,13 @@ function createMemoryRepository(){
  async newSession(userId,tokenHash,expiresAt){sessions.set(tokenHash,{userId,expiresAt});},
  async authenticate(tokenHash){const s=sessions.get(tokenHash);return s&&Date.parse(s.expiresAt)>Date.now()&&users.get(s.userId)?.status==='active'?s.userId:null;},
  async revokeSession(tokenHash){return sessions.delete(tokenHash);},
+ async revokeOtherSessions(userId,current){
+  if(sessions.get(current)?.userId!==userId||Date.parse(sessions.get(current).expiresAt)<=Date.now())
+   throw new (require('./rules').ApiError)(401,'SESSION_EXPIRED','登录已过期');
+  let count=0;
+  for(const [hash,session] of sessions)if(hash!==current&&session.userId===userId&&Date.parse(session.expiresAt)>Date.now()){sessions.delete(hash);count++;}
+  return count;
+ },
  async ping(){return true;},
  async listFeed({type='all',channel='',area='全部地区',q='',limit=100,offset=0,sort='latest',categoryId='',cityCode='',districtCode='',days=0,radiusKm=0,images='all',publicOnly=false,refinements={}}){
   // Memory mode has no verified public coordinates or saved-item ledger.

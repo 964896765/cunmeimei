@@ -139,6 +139,6 @@ Page({
  closeTools(){this.setData({toolsOpen:false});},
  preventToolsScroll(){},
  showGuidance(){this.setData({toolsOpen:false});wx.navigateTo({url:'/pages/legal/index?kind=publication'});},
- openRecords(){this.setData({toolsOpen:false});require('../../utils/navigation').personalCenter('service');},
+ openRecords(){this.setData({toolsOpen:false});wx.navigateTo({url:'/pages/my-posts/index?from=publish'});},
  openDrafts(){this.setData({toolsOpen:false});if(this.data.projectSearchOpen)this.closeProjectSearch();wx.navigateTo({url:'/pages/drafts/index'});}
 });

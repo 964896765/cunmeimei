@@ -3,9 +3,9 @@ const test=require('node:test'),assert=require('node:assert/strict'),vm=require(
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
 function setup(request=async()=>({items:[]})){
  const state={owner:'one:token'},modals=[],routes=[],writes=[],themeWrites=[];
- const page={data:{mode:'main',hasSession:true,displayName:'街坊',bio:'',myUserId:'one',profileBusy:false,summaryLoading:false},setData(v){Object.assign(this.data,v);},async refresh(){},async signin(){}};
+ const page={data:{mode:'main',hasSession:true,displayName:'街坊',bio:'',myUserId:'one',profileBusy:false,summaryLoading:false},setData(v){for(const [key,value] of Object.entries(v)){if(key.startsWith('preferences.'))this.data.preferences[key.split('.')[1]]=value;else this.data[key]=value;}},async refresh(){},async signin(){}};
  const api={hasSession:()=>true,request,uploadImage:async()=>({id:'image'}),showError(){}};
- const sandbox={module:{exports:{}},wx:{showModal:v=>modals.push(v),showToast(){},navigateTo:v=>routes.push(v),getStorageSync:()=> 'one'},require:name=>name==='./api'?api:name==='./tab-bar'?{context:()=>state.owner}:name==='./theme'?{store:p=>themeWrites.push(p),apply(){}}:name==='./geography'?{findCity:code=>code==='310100'?{name:'上海市'}:null}:name==='./avatar-cache'?{size:()=>1024,clear:id=>writes.push(id)}:{}};
+ const sandbox={module:{exports:{}},wx:{showModal:v=>modals.push(v),showToast(){},navigateTo:v=>routes.push(v),getStorageSync:()=> 'one'},require:name=>name==='./api'?api:name==='./tab-bar'?{context:()=>state.owner}:name==='./theme'?{choices:[{id:'prism'},{id:'dark'}],current:()=>({theme:'prism'}),store:p=>themeWrites.push(p),apply(){}}:name==='./geography'?{findCity:code=>code==='310100'?{name:'上海市'}:null}:name==='./avatar-cache'?{size:()=>1024,clear:id=>writes.push(id)}:{}};
  function load(file){sandbox.module={exports:{}};vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../../miniprogram/utils',file),'utf8'),sandbox);return sandbox.module.exports;}
  return {state,modals,routes,writes,themeWrites,page,api,load};
 }
@@ -31,6 +31,33 @@ test('late privacy response cannot store another account preferences or overwrit
  const gate=deferred(),a=setup(()=>gate.promise),privacy=a.load('privacy-settings.js');
  const pending=privacy.openPrivacy.call(a.page,'data');a.state.owner='two:token';gate.resolve({items:[]});await pending;assert.equal(a.themeWrites.length,0);
  const other=deferred(),b=setup(()=>other.promise),prefs=b.load('privacy-settings.js');const request=prefs.openPrivacy.call(b.page,'privacy');b.page.settingsVersion++;b.page.data.mode='main';other.resolve({items:[]});await request;assert.equal(b.themeWrites.length,0);
+});
+test('guests can save display preferences without loading account settings',async()=>{
+ const a=setup(()=>assert.fail('guest must use local preferences')),privacy=a.load('privacy-settings.js');
+ a.api.hasSession=()=>false;a.page.signin=()=>assert.fail('appearance settings are public');
+ await privacy.openPrivacy.call(a.page,'privacy');
+ privacy.selectTheme.call(a.page,{currentTarget:{dataset:{theme:'dark'}}});
+ privacy.changePreference.call(a.page,{currentTarget:{dataset:{field:'largeText'}},detail:{value:true}});
+ await privacy.savePreferences.call(a.page);
+ assert.equal(a.page.data.hasSession,false);
+ assert.equal(a.themeWrites.at(-1).theme,'dark');
+ assert.equal(a.themeWrites.at(-1).largeText,true);
+});
+test('a failed or pending blacklist request cannot block a signed-in theme change',async()=>{
+ const pending=deferred(),a=setup(async(method,url,data)=>{
+  if(url.endsWith('/blocks')){await pending.promise;throw Error('黑名单暂时无法读取');}
+  return method==='PUT'?data:{theme:'prism'};
+ }),privacy=a.load('privacy-settings.js');
+ await privacy.openPrivacy.call(a.page,'privacy');
+ assert.equal(a.page.data.preferencesReady,true);
+ assert.equal(a.page.data.blocksBusy,true);
+ privacy.selectTheme.call(a.page,{currentTarget:{dataset:{theme:'dark'}}});
+ await privacy.savePreferences.call(a.page);
+ assert.equal(a.themeWrites.at(-1).theme,'dark');
+ pending.resolve();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(a.page.data.blocksBusy,false);
+ assert.equal(a.page.data.blocksError,'黑名单暂时无法读取');
+ assert.equal(a.page.data.preferences.theme,'dark');
 });
 test('profile patch rejects unsupported identity changes, invalid cities and long input',()=>{
  const {profilePatch}=require('../src/profile');assert.deepEqual(profilePatch({bio:'',cityCode:'',avatarImageId:null}),{bio:'',cityCode:'',avatarImageId:null});

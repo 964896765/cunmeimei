@@ -1,9 +1,10 @@
 const api=require('../../utils/api');
 const owner=()=>wx.getStorageSync('city_life_user_id')||'';
 Page({
+ toggleReport(){this.setData({reportOpen:!this.data.reportOpen});},
  data:{id:'',cityCode:'',item:null,report:null,items:[],page:0,hasMore:false,loading:false,busy:false,error:'',feedback:''},
- onLoad(q={}){this.setData({id:q.id||'',reportId:q.reportId||'',cityCode:q.cityCode||require('../../utils/geo-context').current().cityCode||''});return this.load(true);},
- onShow(){this.disposed=false;require('../../utils/theme').apply(this);if(this.actionOwner!==undefined&&owner()!==this.actionOwner){this._reportTask=null;this.setData({busy:false,feedback:''});}this.actionOwner=owner();if(this.data.reportId&&this.reportOwner!==undefined&&owner()!==this.reportOwner){this.version=(this.version||0)+1;this.setData({report:null,feedback:'',loading:false});this.load(true);}},onUnload(){this.disposed=true;this._reportTask=null;this.version=(this.version||0)+1;},
+ onLoad(q={}){this.setData({id:q.id||'',reportId:q.reportId||'',cityCode:require('../../utils/geography').serviceCity.code});return this.load(true);},
+ onShow(){this.disposed=false;require('../../utils/theme').apply(this);if(this.actionOwner!==undefined&&owner()!==this.actionOwner){this._reportTask=null;this.setData({busy:false,feedback:'',reportOpen:false});}this.actionOwner=owner();if(this.data.reportId&&this.reportOwner!==undefined&&owner()!==this.reportOwner){this.version=(this.version||0)+1;this.setData({report:null,feedback:'',loading:false});this.load(true);}},onUnload(){this.disposed=true;this._reportTask=null;this.version=(this.version||0)+1;},
  onPullDownRefresh(){return this.load(true).finally(()=>wx.stopPullDownRefresh());},retry(){return this.load(true);},more(){return this.load(false);},
  async load(reset=true){if(this.data.loading)return;const version=this.version=(this.version||0)+1;this.setData({loading:true,error:''});
   try{
@@ -16,7 +17,7 @@ Page({
  goBack(){if(getCurrentPages().length>1)wx.navigateBack({fail:()=>wx.switchTab({url:'/pages/home/index'})});else wx.switchTab({url:'/pages/home/index'});},
  copySource(){if(this.data.item?.sourceUrl)wx.setClipboardData({data:this.data.item.sourceUrl});},
  async report(){if(this.data.busy||!this.data.item)return;const task=this._reportTask={};this.setData({busy:true,feedback:''});let uid=owner();this.actionOwner=uid;const id=this.data.item.id;
-  try{if(!api.hasSession())await api.login();if(this.disposed||task!==this._reportTask)return;uid=owner();this.actionOwner=uid;const answer=await new Promise(resolve=>wx.showModal({title:'资讯纠错或举报',content:'',editable:true,placeholderText:'说明问题和依据，至少8字，勿填写电话或证件号',success:resolve,fail:()=>resolve({confirm:false})}));if(!answer.confirm||this.disposed||uid!==owner()||task!==this._reportTask)return;const r=await api.request('POST','/api/v1/home/content/'+id+'/reports',{reason:answer.content||''},true,uid);if(this.disposed||uid!==owner()||task!==this._reportTask)return;this.setData({feedback:'已提交，处理答复将通过消息通知。编号：'+r.id});}
+  try{if(!api.hasSession())await api.login();if(this.disposed||task!==this._reportTask)return;uid=owner();this.actionOwner=uid;const answer=await new Promise(resolve=>wx.showModal({title:'资讯纠错或举报',content:'',editable:true,placeholderText:'说明问题和依据，至少8字，勿填写电话或证件号',success:resolve,fail:()=>resolve({confirm:false})}));if(!answer.confirm||this.disposed||uid!==owner()||task!==this._reportTask)return;const r=await api.request('POST','/api/v1/home/content/'+id+'/reports',{reason:answer.content||''},true,uid);if(this.disposed||uid!==owner()||task!==this._reportTask)return;this.setData({reportOpen:false,feedback:'已提交，处理答复将通过消息通知。编号：'+r.id});}
   catch(e){if(!this.disposed&&uid===owner()&&task===this._reportTask)this.setData({feedback:e.message||'提交未完成，请重试。'});}finally{if(!this.disposed&&uid===owner()&&task===this._reportTask){this._reportTask=null;this.setData({busy:false});}}
  }
 });

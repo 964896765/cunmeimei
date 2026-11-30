@@ -45,6 +45,13 @@ function publish(draftRead=async()=>0){
  vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../../miniprogram/pages/publish/index.js'),'utf8'),sandbox);
  const page={data:structuredClone(definition.data),setData(value,done){Object.assign(this.data,value);done?.();}};for(const [key,value]of Object.entries(definition))if(typeof value==='function')page[key]=value.bind(page);return {page,modals,store,routes};
 }
+test('publish tools close and open the publication records on the same navigation stack',()=>{
+ const {page,routes}=publish();
+ page.setData({toolsOpen:true});
+ page.openRecords();
+ assert.equal(page.data.toolsOpen,false);
+ assert.deepEqual(routes,['/pages/my-posts/index?from=publish']);
+});
 test('expanded search restores directory positions, clears and picks the exact matching project',async()=>{
  const {page,routes}=publish();page._projectOffset=180;page._industryOffset=95;page.toggleProjectSearch();assert.equal(page.data.projectSearchOpen,true);
  page.searchProjects({detail:{value:'笔记本'}});assert.equal(page.data.searchHasQuery,true);assert.equal(page.data.projects[0].id,'C04G01S02');

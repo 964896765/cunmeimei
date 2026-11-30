@@ -18,6 +18,9 @@ async function closureBlockers(c,uid){
  return Object.entries(r).filter(([,v])=>v).map(([key])=>key);
 }
 const exportSections={
+ charity_requests:{sql:'SELECT id,project_id,related_project_id,kind,purpose_code,reason,details,status,response,created_at,updated_at FROM charity_requests WHERE user_id=$1',paged:true},
+ charity_follows:{sql:'SELECT project_id AS id,project_id,created_at FROM charity_follows WHERE user_id=$1',paged:true},
+ charity_votes:{sql:'SELECT id,project_id,choice,review_state,created_at FROM charity_votes WHERE user_id=$1',paged:true},
  memorial_halls:{sql:'SELECT id,payload,status,requested_public,public_allowed,revision,response,created_at,updated_at FROM memorial_halls WHERE owner_id=$1',paged:true},
  memorial_authorizations:{sql:'SELECT id,hall_id,relationship,statement,status,response,created_at FROM memorial_authorizations WHERE owner_id=$1',paged:true},
  memorial_tributes:{sql:'SELECT id,hall_id,kind,blessing_code,tribute_day,created_at FROM memorial_tributes WHERE user_id=$1',paged:true},
@@ -73,7 +76,8 @@ function attachAccountLifecycle(repo,pool){
   await c.query("UPDATE merchant_members SET status='removed' WHERE user_id=$1",[uid]);
   await c.query("UPDATE ad_campaigns SET status='rejected',revision=revision+1 WHERE user_id=$1 AND status='pending'",[uid]);
   await c.query("UPDATE advertisers SET status='revoked',revision=revision+1 WHERE user_id=$1",[uid]);
-  for(const table of ['app_sessions','app_identities','account_drafts','saved_items','content_likes','user_preferences','user_notifications'])await c.query('DELETE FROM '+table+' WHERE user_id=$1',[uid]);
+  await c.query('UPDATE charity_votes SET user_id=NULL WHERE user_id=$1',[uid]);
+  for(const table of ['app_sessions','app_identities','account_drafts','saved_items','content_likes','user_preferences','user_notifications','charity_requests','charity_follows'])await c.query('DELETE FROM '+table+' WHERE user_id=$1',[uid]);
   await c.query("UPDATE privacy_requests SET status='responded',response='账号已注销：登录身份、会话、手机号、个人资料、草稿和收藏已清理，公开内容及联系能力关闭；必要审核、账本、授权与业务档案仍保留。',revision=revision+1,updated_at=now() WHERE id=$1",[id]);
   await c.query('INSERT INTO account_closure_executions(request_id,user_id,actor,reason,retention_version) VALUES($1,$2,$3,$4,$5)',[id,uid,actor,reason,CLOSURE_CONSENT]);
   await c.query("INSERT INTO admin_audit_events(action,target_type,target_id,notes) VALUES('account_closed','account',$1,$2)",[uid,actor+': '+reason]);

@@ -49,7 +49,9 @@
        <view class="map-result-meta">{{item.typeName}}{{item.district?' · '+item.district:''}}{{item.dateText?' · '+item.dateText:''}}</view>
        <view wx:if="{{spatial}}" class="map-result-meta">{{item.precision==='approximate'?'公开近似区域':'公开经营位置'}}{{item.distanceText?' · '+item.distanceText:''}}</view>
       </view>
-      <button wx:if="{{spatial}}" class="map-result-locate" data-id="{{item.id}}" catchtap="showOnMap" aria-label="在地图定位{{item.title}}"><image src="/assets/icons/discover-map-pin.png" mode="aspectFit" aria-hidden="true"/></button>
+      <button wx:if="{{spatial}}" class="map-result-locate" data-id="{{item.id}}" catchtap="showOnMap" hover-class="map-result-locate-pressed" aria-label="在地图定位{{item.title}}">
+       <view class="map-result-locate-icon" aria-hidden="true"><image src="/assets/icons/location-{{iconPalette||'prism'}}.png" mode="aspectFit"/></view>
+      </button>
       <text wx:else class="map-result-arrow" aria-hidden="true">›</text>
      </view>
      <button wx:if="{{hasMore&&!error&&!clusterItems.length}}" class="map-load-more" bindtap="more" disabled="{{loading||dirty}}">{{loading?'正在加载…':'加载更多信息'}}</button>

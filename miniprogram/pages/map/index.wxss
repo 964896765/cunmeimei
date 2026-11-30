@@ -32,7 +32,7 @@
 .map-summary { color:var(--muted); font-size:23rpx; line-height:1.55; }
 .map-control { box-sizing:border-box; display:flex; align-items:center; justify-content:center; gap:12rpx; min-height:40px; margin:0; padding:0 18rpx; border-radius:40rpx; background:var(--soft); color:var(--ink); font-size:25rpx; line-height:1.45; font-weight:500; }
 .map-control text { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.map-city { flex-shrink:0; max-width:35%; font-weight:650; }
+.map-city { flex-shrink:0; max-width:35%; gap:7rpx; font-weight:650; }
 .map-chevron { flex-shrink:0; width:10rpx; height:10rpx; border-right:2rpx solid currentColor; border-bottom:2rpx solid currentColor; transform:translateY(-3rpx) rotate(45deg); }
 .map-browse-controls { flex-shrink:0; display:flex; gap:9rpx; padding:12rpx 24rpx; background:var(--surface); }
 .map-search { flex:1; min-width:0; justify-content:flex-start; color:var(--muted); text-align:left; }
@@ -53,8 +53,10 @@
 .map-result-meta,.map-result-fact { margin-top:5rpx; color:var(--muted); font-size:24rpx; line-height:1.5; }
 .map-result-fact { color:var(--link); font-weight:600; }
 .map-result-arrow { flex-shrink:0; font-size:40rpx; color:var(--muted); }
-.map-result-locate { display:grid; place-items:center; flex-shrink:0; width:44px; height:44px; margin:0; padding:0; border-radius:16rpx; background:var(--soft); }
-.map-result-locate image { width:48rpx; height:48rpx; }
+.map-result-locate { display:grid; place-items:center; flex-shrink:0; width:44px; height:44px; margin:0; padding:0; background:transparent; }
+.map-result-locate-icon { display:grid; place-items:center; width:48rpx; height:48rpx; border:1rpx solid var(--border); border-radius:50%; background:var(--surface); }
+.map-result-locate-icon image { width:32rpx; height:34rpx; }
+.map-result-locate-pressed .map-result-locate-icon { background:var(--soft); border-color:var(--link); }
 .map-load-more { min-height:44px; margin:10rpx 0; background:var(--soft); color:var(--link); font-size:26rpx; border-radius:40rpx; }
 .filter-heading { display:flex; align-items:center; justify-content:space-between; padding-bottom:18rpx; border-bottom:1rpx solid var(--border); font-size:35rpx; font-weight:650; }
 .filter-heading button { min-height:44px; margin:0; padding:0 16rpx; background:var(--soft); color:var(--muted); border-radius:44rpx; font-size:26rpx; }

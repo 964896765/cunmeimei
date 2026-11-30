@@ -20,7 +20,7 @@ function accountEditor(account, actorId) {
     const option=cell('option',label);option.value=value;role.append(option);
   }
   role.value=account?.role||'operator';role.disabled=account?.id===actorId;
-  const grants=Object.entries({privacy:'隐私请求',evidence:'举报证据'}).map(([value,label])=>{
+  const grants=Object.entries({privacy:'隐私请求',evidence:'举报证据',charity:'公益项目管理'}).map(([value,label])=>{
     const input=accountField(form,label,cell('input'));input.type='checkbox';
     input.checked=(account?.grants||[]).includes(value);
     return [value,input];

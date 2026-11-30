@@ -1,0 +1,10 @@
+.workspace-shell { padding-top:20rpx; }
+.workspace-shell .section-card,.workspace-shell .card,.workspace-shell .state-panel,.workspace-shell .state-card { margin-bottom:18rpx; border:1rpx solid var(--glass-line,var(--border)); border-radius:27rpx; background:var(--glass-surface,var(--surface)); box-shadow:var(--glass-shadow); }
+.workspace-shell .section-title { font-weight:660; line-height:1.38; overflow-wrap:anywhere; }
+.workspace-shell .notice,.workspace-shell .list-desc,.workspace-shell .section-caption { overflow-wrap:anywhere; line-height:1.56; }
+.workspace-shell .row { gap:14rpx; align-items:flex-start; }
+.workspace-shell textarea,.workspace-shell input.field { border-radius:17rpx; }
+.workspace-shell .btn { min-height:84rpx; }
+.workspace-shell .section-card+.section-card { margin-top:14rpx; }
+.workspace-shell .workspace-tabs { margin-bottom:18rpx; }
+.workspace-shell .workspace-tab,.workspace-shell .status-chip { border-radius:999rpx; }

@@ -13,10 +13,12 @@ function card() {
     require: name => require('../../miniprogram/utils/' + name.split('/').pop())
   });
   const component = {data:{}, setData(value) { Object.assign(this.data, value); }};
-  return item => {
+  const render = item => {
     definition.observers['item, iconPalette'].call(component, item, 'prism');
     return component.data;
   };
+  render.failCover = cover => definition.methods.imageError.call(component, {currentTarget:{dataset:{cover}}});
+  return render;
 }
 
 test('discovery card derives categories, tags and time from actual publication fields', () => {
@@ -39,4 +41,15 @@ test('discovery footer preserves absolute dates and only uses supplied numeric d
   assert.equal(old.distanceText,'距您 2.8km');
   assert.equal(render({createdAt:'invalid'}).publicationTime,'');
   assert.equal(render({createdAt:new Date(Date.now()+3600000).toISOString(),dateText:'11月13日'}).publicationTime,'11月13日');
+});
+
+test('published cards use the supplied cover and retain a matching category fallback', () => {
+  const render=card(),item={id:'shop',kind:'merchant',images:['/published/photo.jpg']};
+  assert.equal(render(item).cover,'/published/photo.jpg');
+  render.failCover('/published/old-photo.jpg');
+  assert.equal(render(item).coverFailed,false);
+  render.failCover('/published/photo.jpg');
+  assert.equal(render({...item,isSaved:true}).coverFailed,true);
+  assert.equal(render(item).placeholderIcon,'/assets/icons/type-merchant-prism.png');
+  assert.equal(render({...item,cover:'/published/new-thumbnail.jpg'}).coverFailed,false);
 });

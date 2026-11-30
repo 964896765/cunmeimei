@@ -1,4 +1,4 @@
-<view class="theme-root {{themeClass}}" style="{{themeStyle}}"><page-header id="navigation-header" title="权益与推广" back="{{true}}" bind:back="back" large-text="{{displayPreferences.largeText}}"/><view class="container">
+<view class="theme-root {{themeClass}}" style="{{themeStyle}}"><page-header id="navigation-header" title="权益与推广" back="{{true}}" bind:back="back" large-text="{{displayPreferences.largeText}}"/><view class="container workspace-shell">
  <view wx:if="{{privateLocked}}" id="account-access-gate" class="state-panel"><view class="section-title">登录后查看本人记录</view><view class="notice">登录已结束或尚未完成，原账号记录暂不展示。</view><view wx:if="{{error}}" class="notice" role="alert">{{error}}</view><button id="account-access-login" class="btn" bindtap="signin">微信登录并继续</button><button class="btn light" bindtap="back">返回浏览</button></view>
  <block wx:else>
  <view class="row"><button wx:for="{{['offers','orders','promotion']}}" wx:key="*this" id="commerce-tab-{{item}}" class="workspace-tab {{tab===item?'selected':''}}" data-tab="{{item}}" bindtap="tab" aria-pressed="{{tab===item}}">{{item==='offers'?'积分兑换':item==='orders'?'兑换记录':'自助推广'}}</button></view>

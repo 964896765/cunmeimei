@@ -1,3 +1,4 @@
+@import "../../styles/personal-workspace.wxss";
 .published{margin-bottom:18rpx}.published .list-desc{margin-top:18rpx}.published .list-title{flex:1;min-width:0;margin-right:14rpx}.published .row{align-items:flex-start}.status{white-space:nowrap}
 
 .post-actions{display:flex;justify-content:flex-end;margin-top:20rpx;border-top:1rpx solid var(--border);padding-top:16rpx}

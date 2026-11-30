@@ -21,3 +21,5 @@
 .draft-row { border:1rpx solid var(--border); margin-bottom:28rpx; }
 .draft-title { font-size:32rpx; font-weight:600; }
 .draft-category,.draft-time { font-size:24rpx; line-height:1.6; }
+
+.drafts-content .draft-row { border:1rpx solid var(--glass-line,var(--border)); background:var(--glass-surface,var(--surface)); box-shadow:var(--glass-shadow); }

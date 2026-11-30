@@ -419,7 +419,7 @@ function contactPage(site) {
       </section>
       <section id="miniprogram-privacy-requests" class="contact-topic">
         <h3>小程序个人数据</h3>
-        <p>已登录的用户可从「我的」进入「个人数据」，申请查询、更正、删除个人信息或注销账号，并查看处理状态及答复。</p>
+        <p>已登录的用户可从「我的」进入「个人数据信息」，申请查询、更正、删除个人信息或注销账号，并查看处理状态及答复。</p>
         ${site.contact.privacyEmail ? `<p>个人信息请求及微信授权、短信验证相关问题也可发往<a href="mailto:${escape(site.contact.privacyEmail)}">${escape(site.contact.privacyEmail)}</a>。初次来信请勿附上密码、验证码或证件号码。</p>` : ''}
         <a class="text-link" href="/#mini-program">${site.miniProgram.codeImage ? '查看小程序码' : '查看小程序使用说明'} ${arrow}</a>
       </section>

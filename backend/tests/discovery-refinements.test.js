@@ -151,7 +151,7 @@ test('feed and map API reject invalid refinements and pass normalized conditions
  assert.equal((await fetch(base+url)).status, 200);
  assert.deepEqual(feedQuery.refinements, {employment:'全职',salary:'5000_8000'});
  assert.equal((await fetch(base+url.replace('channel=job','channel=used'))).status, 400);
- const map = browse.mapUrl({type:'service',cityCode:'310100',bounds:{west:120,east:122,south:30,north:32},refinements:{price:'100_500',supply:'bookable'}});
+ const map = browse.mapUrl({type:'service',cityCode:'420600',bounds:{west:111.9,east:112.3,south:31.9,north:32.2},refinements:{price:'100_500',supply:'bookable'}});
  assert.equal((await fetch(base+map)).status, 200);
  assert.deepEqual(mapQuery.refinements, {price:'100_500',supply:'bookable'});
  assert.equal((await fetch(base+map.replace('type=service','type=merchant'))).status, 400);

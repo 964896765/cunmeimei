@@ -17,12 +17,12 @@ Page({
     layoutStyle:'',pageCompact:false,region:'选择城市', areas:[], quickItems:[], quickPages:[], quickPage:0,
     loading:true, error:'', news:[], banners:[], bannerIndex:0, feed:[], featured:[],
     dockPanel:'', recentMerchants:[], merchantLoading:false, merchantStatus:'',
-    feedTab:'recommended', guidePhotoFailed:false, cityName:'身边', showCityScene:true,
+    feedTab:'recommended', failedGuidePhotos:{},
     feedTabs:[{id:'recommended',label:'精选推荐'},{id:'latest',label:'最新发布'},{id:'nearby',label:'附近信息'},{id:'merchant',label:'本地商家'}],
     guides:[
-      {id:'nearby', action:'去发现'},
-      {id:'service', title:'先了解服务，再选择时间', summary:'查看服务说明，提交预约申请', action:'了解服务', icon:'type-service'},
-      {id:'share', title:'让有用的信息被看见', summary:'免费发布，审核通过后公开展示', action:'去发布', icon:'type-used'}
+      {id:'nearby', title:'发现襄阳', summary:'本地生活 · 一站式信息平台', action:'去发现', photo:'/assets/home-banners/xiangyang-night.jpg'},
+      {id:'service', title:'先了解服务，再选择时间', summary:'查看服务说明，提交预约申请', action:'了解服务', photo:'/assets/home-banners/xiangyang-city-wall.jpg'},
+      {id:'share', title:'让有用的信息被看见', summary:'免费发布，审核通过后公开展示', action:'去发布', photo:'/assets/home-banners/xiangyang-han-river.jpg'}
     ]
   },
   onShow() {
@@ -31,9 +31,7 @@ Page({
     const list = shortcuts.items(shortcuts.load().slice(0,shortcuts.max));
     const city = geo.current();
     this.setData({
-      quickItems:list, quickPages:shortcuts.pages(list), quickPage:0, region:city.label,dockPanel:'',
-      cityName:city.cityCode ? city.label.split(' · ')[0].replace(/市$/, '') : '身边',
-      showCityScene:!city.cityCode || city.cityCode==='420600'
+      quickItems:list, quickPages:shortcuts.pages(list), quickPage:0, region:city.label,dockPanel:''
     });
     return this.load();
   },
@@ -121,7 +119,10 @@ Page({
       this.setData({bannerIndex:index});
     }
   },
-  guideImageError() { this.setData({guidePhotoFailed:true}); },
+  guideImageError(event) {
+    const id = event.currentTarget.dataset.id;
+    this.setData({failedGuidePhotos:{...this.data.failedGuidePhotos,[id]:true}});
+  },
   changeFeed(event) {
     const id = event.currentTarget.dataset.id;
     if (!this.data.feedTabs.some(item => item.id === id) || id === this.data.feedTab) return;

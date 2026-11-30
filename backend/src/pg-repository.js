@@ -58,6 +58,12 @@ function createPgRepository(connectionString, options={}){
  newSession(uid,hash,expire,consent=null){return transaction(pool,c=>insertSession(c,uid,hash,expire,consent));},
  async authenticate(hash){const r=await one("SELECT s.user_id FROM app_sessions s JOIN app_users u ON u.id=s.user_id WHERE s.token_sha256=$1 AND s.expires_at>now() AND u.status='active'",[hash]);return r?.user_id||null;},
  async revokeSession(hash){return !!(await one('DELETE FROM app_sessions WHERE token_sha256=$1 RETURNING token_sha256',[hash]));},
+ revokeOtherSessions(uid,hash){return transaction(pool,async c=>{
+  await require('./account-lifecycle').activeAccount(c,uid);
+  const current=await c.query('SELECT 1 FROM app_sessions WHERE user_id=$1 AND token_sha256=$2 AND expires_at>now() FOR UPDATE',[uid,hash]);
+  if(!current.rowCount)throw new ApiError(401,'SESSION_EXPIRED','登录已过期');
+  return (await c.query('DELETE FROM app_sessions WHERE user_id=$1 AND token_sha256<>$2 AND expires_at>now()',[uid,hash])).rowCount;
+ });},
  async ping(){await pool.query('SELECT 1');return true;},
  async listFeed({type='all',channel='',area='全部地区',q='',limit=100,offset=0,sort='latest',includeTest=false,categoryId='',cityCode='',districtCode='',latitude,longitude,days=0,radiusKm=0,images='all',publicOnly=false,refinements={}}){
   const nearby=sort==='distance'||radiusKm>0,located=nearby||publicOnly,social=['recommended','popular'].includes(sort);
@@ -194,6 +200,7 @@ function createPgRepository(connectionString, options={}){
  require('./booking-source-lifecycle').attachBookingSourceLifecycle(trusted,pool);
  require('./publication-records').attach(trusted,pool);
  require('./memorial-repository').attachMemorial(trusted,pool);
+ require('./charity-repository').attachCharity(trusted,pool);
  return require('./maintenance').attachMaintenance(trusted,pool);
 }
 module.exports={createPgRepository,literalSearchPattern};
