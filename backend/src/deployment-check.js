@@ -37,6 +37,13 @@ function validateDeployment(env,root=path.resolve(__dirname,'../..'),{requirePro
   add(databaseConfigured,'DATABASE_URL_REQUIRED');
   add(env.ALLOW_DEV_LOGIN==='false','PROD_DEV_LOGIN_DISABLED');
   add(/^wx[0-9a-f]{16}$/i.test(env.WECHAT_APPID||''),'WECHAT_APPID_REQUIRED');
+  const manifestFile=path.join(root,'RELEASE_MANIFEST.json');
+  if(fs.existsSync(manifestFile)){
+   try{
+    const releaseAppId=JSON.parse(fs.readFileSync(manifestFile,'utf8')).wechat?.appid;
+    add(!!releaseAppId&&releaseAppId===env.WECHAT_APPID,'WECHAT_RELEASE_APPID_MISMATCH');
+   }catch{errors.push('RELEASE_MANIFEST_INVALID');}
+  }
   add((env.WECHAT_SECRET||'').length>=16,'WECHAT_SECRET_REQUIRED');
   const legal=require('./legal-documents').documents({operatorName:env.PLATFORM_OPERATOR_NAME||' ',contactEmail:env.PRIVACY_CONTACT_EMAIL||' ',contactAddress:env.PLATFORM_CONTACT_ADDRESS||' ',contactPhone:env.PLATFORM_CONTACT_PHONE||' '});
   add(legal.configured,'LEGAL_OPERATOR_AND_PRIVACY_CONTACT_REQUIRED');

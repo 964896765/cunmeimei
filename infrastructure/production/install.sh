@@ -294,7 +294,7 @@ release_id(){
  printf '%s\n' "$id"
 }
 
-prepare_release(){
+prepare_release() (
  local id=$1 candidate stage
  candidate=$base/releases/$id
  if [[ -d "$candidate" && ! -L "$candidate" ]]; then
@@ -304,17 +304,21 @@ prepare_release(){
   return
  fi
  stage=$(mktemp -d "$base/releases/.stage.XXXXXX")
+ trap 'rm -rf -- "$stage"' EXIT
  cp -a -- "$bundle/backend" "$bundle/miniprogram" "$bundle/RELEASE_MANIFEST.json" "$stage/"
  chown -R cunmeimei:cunmeimei "$stage"
- (cd "$stage/backend" && runuser -u cunmeimei -- env PATH="$node_root/node/bin:$PATH" HOME=/var/cache/cunmeimei \
-   "$node_root/node/bin/npm" ci --omit=dev --no-audit --no-fund >&2)
- (cd "$stage/backend" && "$node" -e 'const sharp=require("sharp");sharp({create:{width:2,height:2,channels:3,background:"#ffffff"}}).png().toBuffer().catch(()=>{process.exitCode=1})')
+ (cd "$stage/backend"
+  runuser -u cunmeimei -- env PATH="$node_root/node/bin:$PATH" HOME=/var/cache/cunmeimei \
+   "$node_root/node/bin/npm" ci --omit=dev --no-audit --no-fund --no-progress >&2
+  runuser -u cunmeimei -- "$node" -e 'require("pg");require("@alicloud/dysmsapi20170525");const sharp=require("sharp");sharp({create:{width:2,height:2,channels:3,background:"#ffffff"}}).png().toBuffer().catch(error=>{console.error(error.message);process.exitCode=1})'
+ )
  chown -R root:root "$stage"
- chmod -R a+rX "$stage"
+ chmod -R a+rX,go-w "$stage"
  chmod 0755 "$stage"
  mv -T -- "$stage" "$candidate"
+ trap - EXIT
  printf '%s\n' "$candidate"
-}
+)
 
 install_unit(){
  local template=$bundle/infrastructure/systemd/cunmeimei-api.service.example
@@ -370,7 +374,10 @@ deploy(){
  fi
  link_release "$base" "$candidate"
  if ! systemctl restart "$service" || ! wait_ready; then
-  return_previous "$previous" || say "Service stopped for recovery. Backup: ${saved:-none}"
+  if ! return_previous "$previous"; then
+   if [[ -z "$previous" && $(current "$base") == "$candidate" ]]; then rm -- "$base/current"; fi
+   say "Candidate failed to start. Backup: ${saved:-none}"
+  fi
   fail 'The candidate did not pass local readiness'
  fi
  systemctl enable "$service"
@@ -407,8 +414,10 @@ test_admin_public(){
 
 switch_site(){
  local file=$1 candidate=$2 test=$3 original before tmp
- before=$(web_status)
- [[ "$before" == 200 ]] || fail 'Existing website failed the pre-switch HTTPS check'
+ if ! before=$(web_status) || [[ "$before" != 200 ]]; then
+  say 'Existing website failed the pre-switch HTTPS check' >&2
+  return 1
+ fi
  if [[ -e "$file" || -L "$file" ]]; then
   regular "$file" || fail "Unsafe Nginx config path: $file"
   original=$(mktemp "$backups/nginx-original.XXXXXX")
@@ -456,13 +465,14 @@ deploy_admin(){
  id=$(release_id)
  previous=$(current "$admin_base") || previous=''
  candidate=$admin_base/releases/$id
- if [[ ! -e "$candidate" ]]; then
+ if [[ ! -e "$candidate" && ! -L "$candidate" ]]; then
   stage=$(mktemp -d "$admin_base/releases/.stage.XXXXXX")
   cp -a -- "$bundle/admin-dist/." "$stage/"
-  chmod -R a+rX "$stage"
+  chmod -R a+rX,go-w "$stage"
   chmod 0755 "$stage"
   mv -T -- "$stage" "$candidate"
  fi
+ [[ -d "$candidate" && ! -L "$candidate" ]] || fail 'Unsafe admin release directory'
  link_release "$admin_base" "$candidate"
  if ! switch_site "$admin_conf" "$bundle/infrastructure/nginx/dgqfl-admin.conf.example" test_admin_public; then
   if [[ -n "$previous" ]]; then link_release "$admin_base" "$previous"; else rm -- "$admin_base/current"; fi
