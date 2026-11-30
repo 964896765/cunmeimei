@@ -1,6 +1,6 @@
 # 村美美首次生产部署
 
-从本地 `dist/production/` 上传版本清单所列的 `cunmeimei-production-…-linux-x64.tar.gz` 和 `SHA256SUMS`。阿里云 Workbench 上传到登录用户自己的 `~/cunmeimei-delivery/`，随后在 Ubuntu 终端执行：
+在阿里云 Workbench 的 Ubuntu 终端运行 `mkdir -p ~/cunmeimei-delivery`。从本地 `dist/production/` 上传版本清单所列的 `cunmeimei-production-…-linux-x64.tar.gz` 和 `SHA256SUMS` 到该目录。每次操作使用只存放当前部署包和对应校验清单的目录，然后执行：
 
 ```bash
 set -euo pipefail

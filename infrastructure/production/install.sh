@@ -45,10 +45,13 @@ link_release(){
  local root=$1 target=$2 next
  [[ "$target" == "$root"/releases/* && -d "$target" ]] || fail "Invalid release directory"
  [[ ! -e "$root/current" || -L "$root/current" ]] || fail "Cannot replace an unmanaged current directory"
- next=$(mktemp -d "$root/.switch.XXXXXX")
- ln -s -- "$target" "$next/current"
- mv -fT -- "$next/current" "$root/current"
- rmdir -- "$next"
+ next=$(mktemp -d "$root/.switch.XXXXXX") || return 1
+ if ! ln -s -- "$target" "$next/current" || ! mv -fT -- "$next/current" "$root/current"; then
+  rm -f -- "$next/current"
+  rmdir -- "$next"
+  return 1
+ fi
+ rmdir -- "$next" || say "Clean up the empty switch directory: $next" >&2
 }
 
 check_server(){
@@ -332,7 +335,7 @@ install_unit(){
 return_previous(){
  local previous=$1
  if [[ -n "$previous" ]] && [[ $(ops "$previous" schema-state 2>/dev/null) == current ]]; then
-  link_release "$base" "$previous"
+  link_release "$base" "$previous" || return 1
   systemctl restart "$service" && wait_ready
  else
   systemctl stop "$service" || true
@@ -372,8 +375,7 @@ deploy(){
   return_previous "$previous" || say "Review database privileges. Backup: ${saved:-none}"
   fail 'Database privilege setup failed'
  fi
- link_release "$base" "$candidate"
- if ! systemctl restart "$service" || ! wait_ready; then
+ if ! link_release "$base" "$candidate" || ! systemctl restart "$service" || ! wait_ready; then
   if ! return_previous "$previous"; then
    if [[ -z "$previous" && $(current "$base") == "$candidate" ]]; then rm -- "$base/current"; fi
    say "Candidate failed to start. Backup: ${saved:-none}"
@@ -420,21 +422,24 @@ switch_site(){
  fi
  if [[ -e "$file" || -L "$file" ]]; then
   regular "$file" || fail "Unsafe Nginx config path: $file"
-  original=$(mktemp "$backups/nginx-original.XXXXXX")
-  cp -p -- "$file" "$original"
+  original=$(mktemp "$backups/nginx-original.XXXXXX") || return 1
+  cp -p -- "$file" "$original" || return 1
  else original=''; fi
- tmp=$(mktemp "$(dirname -- "$file")/.cunmeimei.XXXXXX")
- install -m 0644 "$candidate" "$tmp"
- mv -fT -- "$tmp" "$file"
+ tmp=$(mktemp "$(dirname -- "$file")/.cunmeimei.XXXXXX") || return 1
+ if ! install -m 0644 "$candidate" "$tmp" || ! mv -fT -- "$tmp" "$file"; then
+  rm -f -- "$tmp"
+  return 1
+ fi
  if nginx -t && systemctl reload nginx && "$test" && [[ $(web_status) == "$before" ]]; then
   say "Nginx site ready: $file"
   return 0
  fi
  if [[ -n "$original" ]]; then
-  tmp=$(mktemp "$(dirname -- "$file")/.cunmeimei-recovery.XXXXXX")
-  cp -p -- "$original" "$tmp"
-  mv -fT -- "$tmp" "$file"
- else rm -- "$file"; fi
+  if ! tmp=$(mktemp "$(dirname -- "$file")/.cunmeimei-recovery.XXXXXX") ||
+     ! cp -p -- "$original" "$tmp" || ! mv -fT -- "$tmp" "$file"; then
+   fail "Nginx recovery needs attention: $original"
+  fi
+ else rm -- "$file" || fail "Nginx recovery needs attention: $file"; fi
  nginx -t && systemctl reload nginx || fail "Nginx recovery needs attention: ${original:-$file}"
  say "Nginx switch rolled back: $file"
  return 1
