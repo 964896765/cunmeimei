@@ -5,6 +5,7 @@ const {acceptedConsent,completedSectorChecks} = require('./helpers/publication-c
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
+const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { createApp } = require('../src/server');
 const { createMemoryRepository } = require('../src/memory-repository');
@@ -274,7 +275,7 @@ test('P0 production gate rejects missing modes, development launch, invalid flag
     ADMIN_ORIGIN: 'https://admin.example.org',
     PHONE_ENCRYPTION_KEY: crypto.randomBytes(32).toString('base64'),
     SERVICE_AREAS: '中心街道',
-    PRIVATE_UPLOAD_DIR: path.resolve('C:/citylife-private'),
+    PRIVATE_UPLOAD_DIR: path.join(tmpdir(), 'citylife-private-fixture'),
     PLATFORM_OPERATOR_NAME: '隔离测试运营主体',
     PRIVACY_CONTACT_EMAIL: 'privacy@example.test',
     PLATFORM_CONTACT_ADDRESS: '隔离测试地址样例',
