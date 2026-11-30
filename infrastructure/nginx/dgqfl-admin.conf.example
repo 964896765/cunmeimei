@@ -7,12 +7,13 @@ server {
 server {
     listen 443 ssl;
     server_name admin.dgqfl.xyz;
-    ssl_certificate /path/to/verified/admin-fullchain.pem;
-    ssl_certificate_key /path/to/verified/admin-privkey.pem;
+    ssl_certificate /etc/nginx/ssl/admin.dgqfl.xyz/admin.dgqfl.xyz_bundle.pem;
+    ssl_certificate_key /etc/nginx/ssl/admin.dgqfl.xyz/admin.dgqfl.xyz.key;
     root /srv/cunmeimei-admin/current;
     charset utf-8;
     server_tokens off;
     autoindex off;
+    access_log off;
 
     add_header Cache-Control "no-store" always;
     add_header X-Content-Type-Options nosniff always;
@@ -30,6 +31,7 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto https;
         proxy_pass http://127.0.0.1:3101;
     }

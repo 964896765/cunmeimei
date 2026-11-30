@@ -1,6 +1,6 @@
 [Unit]
 Description=Cunmeimei application API
-After=network.target
+After=network.target postgresql.service
 
 [Service]
 Type=simple
@@ -8,8 +8,9 @@ User=cunmeimei
 Group=cunmeimei
 WorkingDirectory=/srv/cunmeimei/current/backend
 EnvironmentFile=/etc/cunmeimei/api.env
-ExecStartPre=/usr/bin/node src/preflight.js
-ExecStart=/usr/bin/node src/server.js --production
+Environment=NODE_OPTIONS=--max-old-space-size=640
+ExecStartPre=/opt/cunmeimei/node/bin/node src/preflight.js
+ExecStart=/opt/cunmeimei/node/bin/node src/server.js --production
 Restart=on-failure
 RestartSec=5s
 TimeoutStopSec=30s
@@ -18,6 +19,8 @@ PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
 ReadWritePaths=/var/lib/cunmeimei
+MemoryHigh=768M
+MemoryMax=1G
 UMask=0077
 
 [Install]

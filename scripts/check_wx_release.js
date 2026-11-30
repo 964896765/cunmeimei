@@ -32,7 +32,7 @@ function checkPackageSizes(project,root){
  };
  for(const file of fs.readdirSync(client,{withFileTypes:true,recursive:true})){
   if(!file.isFile())continue;
-  const filename=path.join(file.path,file.name);
+  const filename=path.join(file.parentPath??file.path,file.name);
   const name=path.relative(client,filename).split(path.sep).join('/');
   if(rules.some(rule=>excludes(name,rule)))continue;
   const owner=packages.find(subpackage=>name.startsWith(subpackage+'/'))||'main';

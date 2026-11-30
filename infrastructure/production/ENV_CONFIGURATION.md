@@ -1,0 +1,22 @@
+# 生产环境配置
+
+首次安装时，`install.sh` 在服务器终端询问真实的微信 AppID、AppSecret、运营主体、隐私联系邮箱、联系地址、联系电话、管理站 HTTPS 来源和服务区县。管理站启用前可使用已规划的管理来源，后台可用性由独立域名与证书验收确认。区县默认使用襄阳市九个区县。
+
+`/etc/cunmeimei/api.env` 和 `/etc/cunmeimei/db-passwords` 由 root 管理。前者供 systemd 读取，后者保存三个独立数据库角色的密码。手机号加密密钥在首次配置时生成。版本更新继续使用这些已有值。数据库配置和备份也包含敏感凭据，仅授权运维人员可以保存和读取。
+
+初始发布和联系开关保持关闭。按实际取得的平台权限，使用 `sudoedit /etc/cunmeimei/api.env` 将对应的 `PLATFORM_PUBLISH_APPROVED` 和 `PLATFORM_CONTACT_APPROVED` 改为 `true`，然后核对健康状态。可选功能使用同一配置：
+
+- 定位解析使用服务器侧 `TENCENT_MAP_KEY`。
+- 短信开通后按 `backend/.env.example` 的字段设置阿里云参数，生成独立的 `SMS_CODE_PEPPER`，最后开启 `SMS_AUTH_ENABLED`。手机号加密密钥继续沿用既有值。
+- 爱心传递和公开纪念馆按各自的合作及准入达标后开启。
+
+配置文件逐行写 `KEY="value"`。每个值占一行，含引号时使用 JSON 双引号转义格式。修改后检查生产参数并重启：
+
+```bash
+sudo /opt/cunmeimei/node/bin/node infrastructure/production/ops.js preflight \
+  /srv/cunmeimei/current/backend /etc/cunmeimei/api.env /etc/cunmeimei/db-passwords
+sudo systemctl restart cunmeimei-api
+sudo bash infrastructure/production/install.sh healthcheck
+```
+
+微信密钥及数据库、短信、手机号加密凭据仅通过服务器受限文件交付。压缩包和体验版候选项目使用公开配置。

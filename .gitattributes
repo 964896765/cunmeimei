@@ -1,2 +1,4 @@
 # Migration checksums depend on exact bytes across Windows and Linux checkouts.
 backend/migrations/*.sql -text
+infrastructure/production/*.sh text eol=lf
+infrastructure/production/runtime.conf text eol=lf
