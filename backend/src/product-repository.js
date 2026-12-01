@@ -147,9 +147,10 @@ function attachProductRepository(repo,pool){
   const count=await c.query("SELECT count(*)::int AS n FROM content_images WHERE user_id=$1 AND created_at>now()-interval '1 day'",[uid]);
   if(count.rows[0].n>=30)throw new ApiError(429,'UPLOAD_LIMIT','今日图片上传次数已达上限');
   const sharp=require('sharp');let image,thumb,info;
-  try{const pipeline=sharp(bytes,{limitInputPixels:require('./upload-capacity').MAX_IMAGE_PIXELS,failOn:'error'}).rotate();
-   const full=await pipeline.clone().resize({width:1600,height:1600,fit:'inside',withoutEnlargement:true}).jpeg({quality:82}).toBuffer({resolveWithObject:true});image=full.data;info=full.info;
-   thumb=await pipeline.resize({width:480,height:480,fit:'inside',withoutEnlargement:true}).jpeg({quality:75}).toBuffer();
+  try{const decode=()=>sharp(bytes,{limitInputPixels:require('./upload-capacity').MAX_IMAGE_PIXELS,failOn:'error'}).rotate();
+   // Independent pipelines avoid the native allocation retained by clone() across repeated uploads.
+   const full=await decode().resize({width:1600,height:1600,fit:'inside',withoutEnlargement:true}).jpeg({quality:82}).toBuffer({resolveWithObject:true});image=full.data;info=full.info;
+   thumb=await decode().resize({width:480,height:480,fit:'inside',withoutEnlargement:true}).jpeg({quality:75}).toBuffer();
   }catch{throw new ApiError(400,'INVALID_IMAGE','无法读取图片，请使用不超过1600万像素的 JPG 或 PNG');}
    const x=(await c.query('INSERT INTO content_images(user_id,data,thumbnail,width,height,content_sha256) VALUES($1,$2,$3,$4,$5,$6) RETURNING id,width,height',[uid,image,thumb,info.width,info.height,require('node:crypto').createHash('sha256').update(image).digest('hex')])).rows[0];
    return {...x,url:'/api/v1/media/'+x.id};

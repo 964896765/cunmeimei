@@ -6,7 +6,13 @@ function eligibilitySql(alias) {
   if (!/^[a-z][a-z0-9_]*$/i.test(alias)) throw Error('Invalid publication table alias');
   const practical = scope.practicalInformationProjectIds.map(id => "'" + id + "'").join(',');
   const forums = scope.forumProjectIds.map(id => "'" + id + "'").join(',');
-  return `(coalesce(${alias}.attributes->>'categoryId','') NOT IN (${forums}) AND coalesce(${alias}.attributes->>'industryProjectId','') NOT IN (${forums})) AND (${alias}.type <> 'community' OR ${alias}.attributes->>'categoryId' IN (${practical}) OR (${alias}.attributes->>'industryProjectId' IS NOT NULL AND ${alias}.attributes->>'industryProjectId' NOT IN (${forums})))`;
+  const category = alias + ".attributes->>'categoryId'";
+  const project = alias + ".attributes->>'industryProjectId'";
+  const reviewRequired = `coalesce(${category},'') IN (${forums}) OR coalesce(${project},'') IN (${forums})`;
+  const reviewedCommunity = `${alias}.type='community' AND ${category} IN (${forums}) AND ${project}=${category}
+    AND ${alias}.attributes->>'communityModeration'='${scope.communityModerationVersion}'`;
+  const existingInformation = `${alias}.type <> 'community' OR ${category} IN (${practical}) OR ${project} IS NOT NULL`;
+  return `(CASE WHEN ${reviewRequired} THEN (${reviewedCommunity}) ELSE (${existingInformation}) END)`;
 }
 
 module.exports = { eligibilitySql };

@@ -250,11 +250,15 @@ grant_database(){
 }
 
 healthcheck(){
- local origin=${1:-http://127.0.0.1:3101} endpoint
+ local origin=${1:-http://127.0.0.1:3101} active=${2:-} endpoint commit migration
+ if [[ -n "$active" ]]; then
+  commit=$("$node" -p 'const m=require(process.argv[1]); m.runtimeIdentity===true?m.commit:""' "$active/RELEASE_MANIFEST.json") || return 1
+  migration=$("$node" -p 'const m=require(process.argv[1]); m.runtimeIdentity===true?m.migrations.at(-1):""' "$active/RELEASE_MANIFEST.json") || return 1
+ fi
  [[ "$origin" == http://127.0.0.1:3101 || "$origin" == "https://$api_host" ]] || return 1
  for endpoint in health ready legal; do
   curl -fsS --max-time 8 "${origin}/api/v1/$endpoint" |
-   "$node" -e 'const d=JSON.parse(require("node:fs").readFileSync(0,"utf8"));const k=process.argv[1];if(!(k==="health"?d.ok===true:k==="ready"?d.ready===true:d.configured===true&&d.productionReady===true&&d.wechatAvailable===true&&d.localPreviewAvailable===false))process.exit(1)' "$endpoint" ||
+   "$node" -e 'const d=JSON.parse(require("node:fs").readFileSync(0,"utf8"));const [k,commit,migration]=process.argv.slice(1);if(!(k==="health"?d.ok===true&&(!commit||d.commit===commit):k==="ready"?d.ready===true&&(!migration||d.migration===migration):d.configured===true&&d.productionReady===true&&d.wechatAvailable===true&&d.localPreviewAvailable===false))process.exit(1)' "$endpoint" "${commit:-}" "${migration:-}" ||
    return 1
  done
 }
@@ -262,7 +266,7 @@ healthcheck(){
 wait_ready(){
  local attempt
  for attempt in {1..30}; do
-  if healthcheck 2>/dev/null; then return 0; fi
+  if healthcheck "http://127.0.0.1:3101" "${1:-}" 2>/dev/null; then return 0; fi
   sleep 1
  done
  return 1
@@ -375,7 +379,7 @@ deploy(){
   return_previous "$previous" || say "Review database privileges. Backup: ${saved:-none}"
   fail 'Database privilege setup failed'
  fi
- if ! link_release "$base" "$candidate" || ! systemctl restart "$service" || ! wait_ready; then
+ if ! link_release "$base" "$candidate" || ! systemctl restart "$service" || ! wait_ready "$candidate"; then
   if ! return_previous "$previous"; then
    if [[ -z "$previous" && $(current "$base") == "$candidate" ]]; then rm -- "$base/current"; fi
    say "Candidate failed to start. Backup: ${saved:-none}"

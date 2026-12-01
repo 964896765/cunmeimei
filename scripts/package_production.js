@@ -94,7 +94,7 @@ function packageProduction(output,evidenceFile){
   const platform=Object.fromEntries(fs.readFileSync(path.join(server,'infrastructure/production/runtime.conf'),'utf8')
    .trim().split(/\r?\n/).map(line=>line.split('=')));
   const release={
-   releaseId,version,commit,committedAt:run('git',['show','-s','--format=%cI',commit]),
+   releaseId,version,commit,runtimeIdentity:true,committedAt:run('git',['show','-s','--format=%cI',commit]),
    platform:'Ubuntu 22.04 x86_64',apiOrigin:'https://api.dgqfl.xyz',adminOrigin:'https://admin.dgqfl.xyz',
    runtime:platform,migrations:fs.readdirSync(path.join(backend,'migrations')).filter(name=>/\.sql$/.test(name)).sort(),
    wechat:{appid:project.appid,apiOrigin:'https://api.dgqfl.xyz',packages:sourcePackages.sizes}

@@ -3,6 +3,7 @@
 const version = 'review-1.0-20261114';
 const rules = {
  general:{name:'通用信息审核',checks:[['rightsReviewed','已核查真实性、有效期、内容权利与个人信息保护']]},
+ community:{name:'社区信息专项审核',checks:[['communityScopeReviewed','已核查本地互助或经验内容真实性及发布人授权'],['communitySafetyReviewed','已核查隐私保护、线下参与安全和无收费、募捐、营销引流']]},
  used:{name:'二手物品审核',checks:[['goodsReviewed','已核查物品来源、实际成色、缺陷说明及禁售范围']]},
  recruitment:{name:'招聘专项审核',checks:[['employerReviewed','已核查招聘企业、发布授权及适用的人力资源服务资质'],['jobTermsReviewed','已核查真实岗位、薪资工时、无招聘收费与培训贷及用工条件']]},
  housing:{name:'房产专项审核',checks:[['propertyRightsReviewed','已核查本条房源权属或发布授权及适用的经纪资质'],['housingSafetyReviewed','已核查真实房源、价格、用途及居住安全限制']]},
@@ -16,7 +17,7 @@ const rules = {
 
 function resolve({projectId='',type='',policy=''} = {}) {
  const category = projectId.slice(0,3);
- const code = ({C01:'food',C02:'recruitment',C05:'housing',C12:'maternal',C13:'education',C15:'medical',C27:'finance'})[category]
+ const code = require('./product-scope').isForumProject(projectId) ? 'community' : ({C01:'food',C02:'recruitment',C05:'housing',C12:'maternal',C13:'education',C15:'medical',C27:'finance'})[category]
   || (type === 'housing' ? 'housing' : type === 'used' ? 'used' : /MERCHANT|LICENSED|PROPERTY_BIZ/.test(policy) ? 'provider' : 'general');
  const rule = rules[code];
  return {code,version,name:rule.name,checks:rule.checks.map(([key,label]) => ({key,label}))};

@@ -144,7 +144,7 @@ test(
             body === undefined
               ? undefined
               : binary
-                ? body
+                ? Buffer.from(body)
                 : JSON.stringify(body),
         });
         return {

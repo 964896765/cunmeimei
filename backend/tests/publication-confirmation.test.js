@@ -12,7 +12,7 @@ const {residentFields} = require('./helpers/resident-fields');
 test('publication notice preserves all twelve supplied chapters and requires the current explicit confirmation',()=>{
  const document=notice.document();
  assert.equal((document.content.match(/^## /gm)||[]).length,12);
- assert.equal(document.version,'publication-1.1-20261128');
+ assert.equal(document.version,'publication-1.2-20261201');
  assert.match(document.content,/勾选并提交/);
  assert.match(document.content,/发布工具 → 发布进度/);
  assert.ok(document.content.includes('以上说明不免除平台依法应当承担的信息审核'));

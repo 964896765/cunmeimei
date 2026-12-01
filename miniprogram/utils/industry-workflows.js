@@ -18,6 +18,14 @@ const definitions={
 definitions.JOB_FILTER={...definitions.JOB,title:'招聘岗位（按用工形式筛选）'};
 definitions.EVENT_BIZ.fields=[f('subject','机构主体'),...definitions.EVENT.fields];
 definitions.OFFICIAL_DIRECTORY.fields=[...definitions.CURATED_INFO.fields];
-function workflow(id){if(require('./product-scope').isForumProject(id))return null;const p=catalog.find(id),d=definitions[p?.publication?.policy];return d?{...d,reviewRule:require('./publication-review-rules').resolve({projectId:id,policy:p.publication.policy}),bookable:['MERCHANT_SERVICE','LICENSED_PROVIDER'].includes(p.publication.policy),projectId:id,projectName:p.name,policy:p.publication.policy,fields:d.fields.map(x=>({...x,...(p.publication.policy==='JOB_FILTER'&&x.key==='employment'?{options:[({'全职岗位':'全职','兼职岗位':'兼职','临时用工':'临时','实习校招':'实习','远程岗位':'远程'})[p.name]]}:{}),...(p.publication.policy==='PROPERTY'&&p.name==='二手住宅'&&x.key==='intent'?{options:['出售','求购']}: {})})),notice:d.editorial?'提交的是来源线索，审核确认后以平台整理指引展示。非政府官方平台，不代办、收费或索取办事资料。':d.directory?'仅展示经核验的机构与公开服务范围，不提供诊疗、处方、金融产品交易或个体投资建议。':d.response==='job'?'只接收岗位申请说明，不收身份证、银行卡、简历附件或求职费用。':d.response==='event'?'当前支持免费活动报名，不收取预付款；组织者须提供安全与取消说明。':d.credential?'须先完成本项目主体、授权和必要专项资质核验，再审核公开内容。':'提交后需审核，公开前可修改或撤回。'}:null;}
-function readiness(id){const d=workflow(id);return d?{canStart:true,route:'industry',label:d.editorial?'提交来源线索':d.policy==='PROPERTY'?'房源发布 / 核验':d.credential?'机构发布 / 核验':d.response==='event'?'发布活动':'发布互助',reason:d.notice,kinds:[],policy:d.policy}:null;}
+const communityTopics={
+ C08G01S03:['具体互助事项','可提供或需要的帮助及完成条件'],
+ C08G02S05:['邻里协作事项','参与约定、组织者职责和退出方式'],
+ C08G03S04:['生活经验主题','亲历做法、适用条件和注意事项']
+};
+const communityNotice='内容审核后才公开。通过站内申请沟通，禁止组织募捐、收费、推广或披露个人资料。';
+function workflow(id){const p=catalog.find(id),topics=Object.hasOwn(communityTopics,id)?communityTopics[id]:null,d=topics?{
+ title:p.name,channel:'public',response:'service',free:true,fields:[f('topic',topics[0]),f('scope','适用范围与公开区域'),f('conditions',topics[1],'textarea'),f('communityCommitment','确认内容真实、尊重隐私，不收费、不募捐、不推广','confirm')]
+}:definitions[p?.publication?.policy];return d?{...d,reviewRule:require('./publication-review-rules').resolve({projectId:id,policy:p.publication.policy}),bookable:['MERCHANT_SERVICE','LICENSED_PROVIDER'].includes(p.publication.policy),projectId:id,projectName:p.name,policy:p.publication.policy,fields:d.fields.map(x=>({...x,...(p.publication.policy==='JOB_FILTER'&&x.key==='employment'?{options:[({'全职岗位':'全职','兼职岗位':'兼职','临时用工':'临时','实习校招':'实习','远程岗位':'远程'})[p.name]]}:{}),...(p.publication.policy==='PROPERTY'&&p.name==='二手住宅'&&x.key==='intent'?{options:['出售','求购']}: {})})),notice:topics?communityNotice:d.editorial?'提交的是来源线索，审核确认后以平台整理指引展示。非政府官方平台，不代办、收费或索取办事资料。':d.directory?'仅展示经核验的机构与公开服务范围，不提供诊疗、处方、金融产品交易或个体投资建议。':d.response==='job'?'只接收岗位申请说明，不收身份证、银行卡、简历附件或求职费用。':d.response==='event'?'当前支持免费活动报名，不收取预付款；组织者须提供安全与取消说明。':d.credential?'须先完成本项目主体、授权和必要专项资质核验，再审核公开内容。':'提交后需审核，公开前可修改或撤回。'}:null;}
+function readiness(id){const d=workflow(id);return d?{canStart:true,route:'industry',label:d.editorial?'提交来源线索':d.policy==='PROPERTY'?'房源发布 / 核验':d.credential?'机构发布 / 核验':d.response==='event'?'发布活动':communityTopics[id]?'提交审核':'发布互助',reason:d.notice,kinds:[],policy:d.policy}:null;}
 module.exports={workflow,readiness,definitions};

@@ -12,7 +12,7 @@ function acceptedPublication(value) {
  return {publicationConsent:acceptedConsent(),...value};
 }
 function completedSectorChecks() {
- const projects=['C01','C02','C05','C12','C13','C15','C27'];
+ const projects=['C01','C02','C05','C12','C13','C15','C27','C08G01S03'];
  const checks=[...projects.map(projectId=>rules.resolve({projectId})),rules.resolve({}),rules.resolve({type:'used'}),rules.resolve({policy:'MERCHANT_SERVICE'})].flatMap(rule=>rule.checks);
  return Object.fromEntries(checks.map(check=>[check.key,true]));
 }

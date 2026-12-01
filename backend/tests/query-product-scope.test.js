@@ -10,16 +10,20 @@ const catalog = require('../../miniprogram/utils/classification-contract');
 const scope = require('../../miniprogram/utils/product-scope');
 const { residentFields } = require('./helpers/resident-fields');
 
-test('closed forum projects remain in the 418 directory and cannot start either publication flow', () => {
+test('community projects use structured moderation without accepting legacy submissions', () => {
   const readiness = require('../../miniprogram/utils/publication-readiness');
   const industry = require('../../miniprogram/utils/industry-workflows');
   assert.equal(catalog.projects.length, 418);
   for (const id of scope.forumProjectIds) {
     assert.ok(catalog.find(id));
-    assert.equal(catalog.publicationFor(id).enabled, false);
-    assert.equal(catalog.publicationFor(id).capabilities.publicDisplayAllowed, false);
+    assert.equal(catalog.publicationFor(id).enabled, true);
+    assert.deepEqual(catalog.kindsFor(id), []);
     assert.equal(readiness.state(id, undefined, {industryWorkflows:true}).canStart, false);
-    assert.equal(industry.workflow(id), null);
+    const features = {industryWorkflows:true,forumPublishing:true,publishingApproved:true};
+    assert.equal(readiness.state(id, undefined, features).route, 'industry');
+    assert.equal(readiness.state(id, [{id:'community',enabled:false}], features).canStart, false);
+    assert.equal(readiness.state(id, undefined, {...features,publishingApproved:false}).canStart, false);
+    assert.ok(industry.workflow(id).fields.some(field=>field.key==='communityCommitment'&&field.required));
   }
   for (const id of scope.practicalInformationProjectIds) {
     assert.deepEqual(catalog.kindsFor(id), ['community']);

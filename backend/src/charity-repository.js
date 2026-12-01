@@ -31,7 +31,7 @@ const inProgress="status IN ('submitted','supplement_required','referred','fulfi
 const participationFields=`c.id,c.project_id AS "projectId",p.title AS "projectTitle",p.partner,p.partner_url AS "partnerUrl",c.kind,c.status,c.reference,c.note,c.response,
  c.amount_cents::text AS "amountCents",c.minutes,to_char(c.occurred_on,'YYYY-MM-DD') AS "occurredOn",c.revision,c.created_at AS "createdAt",c.updated_at AS "updatedAt"`;
 const ballotFields=`id,choice,review_state AS "reviewState",review_revision AS "revision",created_at AS "createdAt"`;
-const ledgerFields=`id,kind,amount_cents::text AS "amountCents",reference,related_reference AS "relatedReference",purpose_code AS "purposeCode",description,evidence_url AS "evidenceUrl",
+const ledgerFields=`id,kind,amount_cents::text AS "amountCents",reference,related_reference AS "relatedReference",receipt_reference AS "receiptReference",purpose_code AS "purposeCode",description,evidence_url AS "evidenceUrl",
  to_char(occurred_on,'YYYY-MM-DD') AS "occurredOn"`;
 const projectFilters=new Map([
  ['donate',"WHERE p.status='open' AND p.donation_url IS NOT NULL AND ($5::text[] IS NULL OR 'https://'||split_part(p.donation_url,'/',3)=ANY($5::text[])) "],
@@ -160,11 +160,17 @@ function attachCharity(repo,pool){
    [v.title,v.purpose,v.partner,v.source,v.partnerUrl,v.donationUrl,v.aidRegion,v.coverUrl,v.goalCents,v.categoryCode]);
   if(!item){
    const old=await one(db,'SELECT * FROM charity_projects WHERE partner_url=$1 AND title=$2',[v.partnerUrl,v.title]);
-   if(old?.purpose===v.purpose&&old.partner===v.partner&&old.source===v.source&&old.donation_url===v.donationUrl&&old.aid_region===v.aidRegion&&old.cover_url===v.coverUrl&&String(old.goal_cents)===String(v.goalCents)&&old.category_code===v.categoryCode)
+   if(old?.purpose===v.purpose&&old.partner===v.partner&&old.source===v.source&&old.donation_url===v.donationUrl&&old.aid_region===v.aidRegion&&old.cover_url===v.coverUrl&&String(old.goal_cents)===String(v.goalCents)&&old.category_code===v.categoryCode) {
+    if(v.verificationReference){
+     await project(db,old.id,' FOR UPDATE');
+     const previous=await one(db,"SELECT 1 FROM charity_audit WHERE record_id=$1 AND operation IN ('project_opened','project_verification_recorded') AND detail->>'verificationReference'=$2 LIMIT 1",[old.id,v.verificationReference]);
+     if(!previous)await audit(db,'project_verification_recorded',old.id,adminId,{verificationReference:v.verificationReference});
+    }
     return {id:old.id};
+   }
    fail('CHARITY_PROJECT_EXISTS','同一机构公示地址已存在同名项目，请核对原记录',409);
   }
-  await audit(db,'project_opened',item.id,adminId,{partnerUrl:v.partnerUrl});
+  await audit(db,'project_opened',item.id,adminId,{partnerUrl:v.partnerUrl,verificationReference:v.verificationReference});
   return item;
  });
  repo.charityClose=(id,v,adminId)=>transaction(pool,async db=>{
@@ -178,17 +184,23 @@ function attachCharity(repo,pool){
   await audit(db,'project_closed',id,adminId,{resultUrl:v.resultUrl});
   return {id};
  });
- repo.charityAppend=(id,v,adminId)=>transaction(pool,async db=>{
-  const record=await project(db,id,' FOR UPDATE');
+ async function appendLedger(db,record,v,adminId){
+  const id=record.id,receiptReference=v.receiptReference??null;
   requirePartnerSource(record,v.evidenceUrl);
   const purposeCode=v.purposeCode??null;
   const existing=await one(db,'SELECT '+ledgerFields+' FROM charity_ledger WHERE project_id=$1 AND reference=$2',[id,v.reference]);
   if(existing){
-   if(existing.kind===v.kind&&existing.amountCents===String(v.amountCents)&&existing.description===v.description&&existing.relatedReference===v.relatedReference&&
+   if(existing.kind===v.kind&&existing.receiptReference===receiptReference&&existing.amountCents===String(v.amountCents)&&existing.description===v.description&&existing.relatedReference===v.relatedReference&&
       existing.purposeCode===purposeCode&&existing.evidenceUrl===v.evidenceUrl&&existing.occurredOn===v.occurredOn)return existing;
    fail('CHARITY_LEDGER_CONFLICT','该公开凭证编号已登记，请核对原流水',409);
   }
-  ensureOpen(record);
+  if(v.kind!=='refund')ensureOpen(record);
+  if(receiptReference){
+   const original=await one(db,"SELECT amount_cents::text amount,to_char(occurred_on,'YYYY-MM-DD') date FROM charity_ledger WHERE project_id=$1 AND reference=$2 AND kind='receipt'",[id,receiptReference]);
+   const {refunded}=await one(db,'SELECT coalesce(sum(amount_cents),0)::text refunded FROM charity_ledger WHERE project_id=$1 AND receipt_reference=$2',[id,receiptReference]);
+   if(!original||original.date>v.occurredOn||BigInt(original.amount)-BigInt(refunded)<BigInt(v.amountCents))
+    fail('CHARITY_STATEMENT_REFUND','未找到对应原收入、退款日期无效或退款超过原收入余额',409);
+  }
   if(v.relatedReference){
    const original=await one(db,'SELECT '+ledgerFields+" FROM charity_ledger WHERE project_id=$1 AND reference=$2 AND kind='commitment'",[id,v.relatedReference]);
    if(!original||original.occurredOn>v.occurredOn)fail('CHARITY_COMMITMENT','未找到有效的原承诺，或流水日期早于承诺',409);
@@ -198,11 +210,30 @@ function attachCharity(repo,pool){
    const {balance}=await one(db,'SELECT ('+available+')::text AS balance FROM charity_ledger WHERE project_id=$1',[id]);
    if(BigInt(balance)<BigInt(v.amountCents))fail('CHARITY_BALANCE','金额不得超过公示的未承诺余额',409);
   }
-  const item=await one(db,`INSERT INTO charity_ledger(project_id,kind,amount_cents,reference,related_reference,purpose_code,description,evidence_url,occurred_on)
-   VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING `+ledgerFields,
-   [id,v.kind,v.amountCents,v.reference,v.relatedReference,purposeCode,v.description,v.evidenceUrl,v.occurredOn]);
+  const item=await one(db,`INSERT INTO charity_ledger(project_id,kind,amount_cents,reference,related_reference,purpose_code,description,evidence_url,occurred_on,receipt_reference)
+   VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING `+ledgerFields,
+   [id,v.kind,v.amountCents,v.reference,v.relatedReference,purposeCode,v.description,v.evidenceUrl,v.occurredOn,receiptReference]);
   await audit(db,'ledger_appended',item.id,adminId,{projectId:id,reference:v.reference,purposeCode});
   return item;
+ }
+ repo.charityAppend=(id,v,adminId)=>transaction(pool,async db=>
+  appendLedger(db,await project(db,id,' FOR UPDATE'),v,adminId));
+ repo.charityStatement=(id,value,adminId,preview)=>transaction(pool,async db=>{
+  const record=await project(db,id,' FOR UPDATE');
+  if(!preview&&(!value.confirmed||!value.previewDigest))
+   fail('CHARITY_STATEMENT_CONFIRM','请先预览并确认机构对账单和公示脱敏情况');
+  const duplicates=new Set((await rows(db,'SELECT reference FROM charity_ledger WHERE project_id=$1 AND reference=ANY($2)',[id,value.records.map(entry=>entry.reference)])).map(entry=>entry.reference));
+  const digest=createHash('sha256').update(JSON.stringify([id,value.records])).digest('hex');
+  if(!preview&&value.previewDigest!==digest)
+   fail('CHARITY_STATEMENT_CHANGED','对账单内容已变化，请重新预览',409);
+  if(preview)await db.query('SAVEPOINT charity_statement_preview');
+  const records=[...value.records.filter(entry=>entry.kind==='receipt'),...value.records.filter(entry=>entry.kind==='refund')];
+  for(const entry of records)await appendLedger(db,record,entry,adminId);
+  if(preview)await db.query('ROLLBACK TO SAVEPOINT charity_statement_preview');
+  const items=value.records.map(entry=>({...entry,alreadyPublished:duplicates.has(entry.reference)}));
+  const created=items.filter(entry=>!entry.alreadyPublished).length;
+  if(!preview&&created)await audit(db,'statement_published',id,adminId,{digest,created,duplicates:items.length-created});
+  return {digest,items,created};
  });
  repo.charityVote=(id,uid,choice)=>transaction(pool,async db=>{
   await activeAccount(db,uid);
@@ -419,7 +450,8 @@ function attachCharity(repo,pool){
   const events=await rows(db,`SELECT a.id::text,a.operation,a.record_id AS "recordId",a.admin_id AS "adminId",a.created_at AS "createdAt",
     jsonb_strip_nulls(jsonb_build_object('projectId',a.detail->'projectId','reference',a.detail->'reference',
      'purposeCode',a.detail->'purposeCode','kind',a.detail->'kind','from',a.detail->'from','to',a.detail->'to',
-     'signal',a.detail->'signal','note',a.detail->'note')) AS detail
+     'signal',a.detail->'signal','note',a.detail->'note','verificationReference',a.detail->'verificationReference',
+     'created',a.detail->'created','duplicates',a.detail->'duplicates')) AS detail
    FROM charity_audit a
    WHERE ($1::uuid IS NULL OR a.record_id=$1 OR a.detail->>'projectId'=$1::uuid::text
      OR EXISTS (SELECT 1 FROM charity_requests r WHERE r.id=a.record_id AND r.project_id=$1))

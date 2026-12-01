@@ -6,7 +6,7 @@ const participationStatus={submitted:'待核验',accepted:'已接受报名',veri
 const charityAid={living:'生活困难',medical:'医疗困难',school:'教育困难',elder:'老人救助',disability:'残障援助',emergency:'突发灾害',public:'乡村建设',child:'儿童援助',environment:'环境保护',other:'其他公益'};
 const charityRequestKinds={aid:'援助申请',oversight:'监督反馈',proposal:'公益用途建议'};
 const charityBallotStates={counted:'已计入',flagged:'待复核，暂计入',confirmed:'复核通过',void:'未计入'};
-const charityOperations={project_opened:'登记项目',project_closed:'项目结项',ledger_appended:'公示流水',vote_cast:'已投票',
+const charityOperations={project_opened:'登记项目',statement_published:'发布机构对账批次',project_verification_recorded:'补录项目核验工单',project_closed:'项目结项',ledger_appended:'公示流水',vote_cast:'已投票',
  vote_flagged:'集中投票提示',vote_reviewed:'人工复核选票',request_submitted:'提交申请或反馈',proposal_submitted:'提交用途建议',
  request_reviewed:'处理公益记录',request_withdrawn:'撤回公益记录'};
 let charityVersion=0;
@@ -123,7 +123,9 @@ function charityReportPanel(project){
    row.append(cell('p',charityOperations[event.operation]||event.operation),
     cell('p',charityTime(event.createdAt)+' · 记录 '+event.recordId,'muted'));
    if(event.adminId)row.append(cell('p','处理账号 '+event.adminId,'muted'));
-   const {reference,from,to,note,purposeCode}=event.detail;
+   const {reference,from,to,note,purposeCode,verificationReference,created,duplicates}=event.detail;
+   if(verificationReference)row.append(cell('p','内部核验工单 '+verificationReference));
+   if(created!==undefined)row.append(cell('p','本批发布 '+created+' 条 · 已公示 '+duplicates+' 条'));
    const status=value=>charityBallotStates[value]||charityStatus[value]||value;
    if(reference)row.append(cell('p','凭证 '+reference+(purposeCode?' · '+charityAid[purposeCode]:'')));
    if(from&&to)row.append(cell('p',status(from)+' → '+status(to)));
@@ -134,6 +136,49 @@ function charityReportPanel(project){
  }
  panel.append(cell('summary',project?'项目审计报表':'公益统计与合规审计'),body);
  panel.addEventListener('toggle',()=>{if(panel.open)load().catch(error=>notify(error.message));});
+ return panel;
+}
+function charityStatementPanel(route){
+ const panel=cell('details'),output=cell('div'),source=cell('textarea'),file=cell('input');
+ source.setAttribute('aria-label','机构脱敏对账单 JSON');
+ source.rows=6;
+ file.type='file';file.accept='.json,application/json';file.setAttribute('aria-label','选择脱敏对账单 JSON 文件');
+ const download=button('下载导入格式',()=>{
+  const template={records:[{kind:'receipt',amountCents:null,reference:'',description:'',evidenceUrl:'',occurredOn:''}]};
+  const url=URL.createObjectURL(new Blob([JSON.stringify(template,null,2)],{type:'application/json'}));
+  const link=cell('a');link.href=url;link.download='公益对账导入格式.json';link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+ });
+ let version=0;
+ source.addEventListener('input',()=>{version++;output.replaceChildren();});
+ file.addEventListener('change',async()=>{
+  const selected=file.files?.[0],request=++version;
+  file.value='';output.replaceChildren();
+  if(!selected)return;
+  if(selected.size>32*1024){notify('对账文件须小于 32 KB，请分批导入');return;}
+  try{const contents=await selected.text();if(request===version)source.value=contents;}
+  catch{notify('无法读取对账文件，请检查文件后重试');}
+ });
+ const preview=button('预览对账结果',async()=>{
+  const request=++version;
+  output.replaceChildren();
+  const raw=source.value.trim();
+  let statement;
+  try{statement=JSON.parse(raw);}catch{throw Error('请粘贴有效的对账单 JSON');}
+  const data=await api(route+'/statement-preview','POST',statement);
+  if(request!==version||!panel.isConnected)return;
+  output.append(cell('p','可发布 '+data.created+' 条，已公示 '+(data.items.length-data.created)+' 条'));
+  for(const item of data.items){
+   output.append(cell('p',(item.kind==='receipt'?'收入':'退款')+' · '+charityMoney(item.amountCents)+' · '+item.occurredOn+
+    ' · '+item.reference+(item.receiptReference?' · 原收入 '+item.receiptReference:'')+(item.alreadyPublished?' · 已公示':'')),
+    cell('p',item.description+' · '+item.evidenceUrl,'muted'));
+  }
+  if(data.created)output.append(charityForm([
+   ['confirmed','已与机构出具的对账单核对，确认公开编号、资料及链接均已脱敏','checkbox']
+  ],'确认发布这一批',confirmation=>api(route+'/statement-publish','POST',{records:statement.records,previewDigest:data.digest,confirmed:confirmation.confirmed})));
+ });
+ panel.append(cell('summary','机构对账批量公示'),cell('p','复制机构提供并已脱敏的收入和退款流水。每批最多 20 条，金额用分。退款记录填写 receiptReference 关联原收入公示编号。','muted'),
+  download,file,source,preview,output);
  return panel;
 }
 function charityProjectCard(project){
@@ -150,13 +195,14 @@ function charityProjectCard(project){
  const ballots=Object.values(project.voteTotals).reduce((total,count)=>total+count,0);
  card.append(cell('p',(project.voteOpen?'投票中':'投票已截止')+' · '+ballots+' 票 · 截止 '+deadline));
  card.append(charityBallotPanel(project),charityReportPanel(project));
- if(project.status==='closed'){card.append(cell('p',project.result));return card;}
+ if(project.status==='closed'){card.append(cell('p',project.result),charityStatementPanel(route));return card;}
  const ledger=cell('details');
  ledger.append(cell('summary','追加公开流水'),charityForm([
   ['kind','流水类型','select',{receipt:'收入',expense:'支出',commitment:'承诺待拨付',release:'解除承诺',refund:'退款'}],['amount','金额（元）'],['occurredOn','发生日期','date'],
   ['purposeCode?','资金用途分类（仅支出填写）','select',{'':'请选择',...charityAid}],
   ['reference','脱敏后的公开凭证编号'],['description','公开的收支来源或资金用途'],['evidenceUrl','机构官网凭证地址','url'],
   ['relatedReference?','原承诺凭证编号（拨付或解除时填写）'],
+  ['receiptReference?','原收入公示编号（退款必填）'],
   ['confirmed','我已核对机构账目、金额及公示资料的脱敏情况','checkbox']
  ],'发布流水',data=>{
   const {amount,...record}=data;
@@ -169,7 +215,7 @@ function charityProjectCard(project){
   ['result','执行结果与余额去向','textarea'],['resultUrl','机构官网执行结果地址','url'],
   ['confirmed','我已确认项目结果和余额去向真实，公示内容已脱敏','checkbox']
  ],'确认结项',data=>api(route+'/close','POST',data)));
- card.append(ledger,close);
+ card.append(ledger,charityStatementPanel(route),close);
  return card;
 }
 function charityRequestCard(item){
@@ -258,6 +304,7 @@ async function loadCharityConsole(){
   ['title','项目名称'],['purpose','项目用途和受理条件','textarea'],['partner','合作公益机构全称'],
   ['source','资金来源说明'],['partnerUrl','机构官网项目或核验信息地址','url'],['donationUrl?','获准接入的官方捐助地址','url'],
   ['categoryCode?','公益分类','select',{'':'请选择',...charityAid}],['coverUrl?','机构同源公开封面地址','url'],
+  [projects.requireVerification?'verificationReference':'verificationReference?','机构资质、合作授权与项目核验工单号（内部留存）'],
   ['goal?','机构已公示的筹集目标（元）'],['aidRegion?','开放援助受理的地区'],['confirmed','我已线下核验机构资质、合作授权与公示内容','checkbox']
  ],'登记项目',({goal,...data})=>{
   if(goal&&!/^\d{1,9}(\.\d{1,2})?$/.test(goal))throw Error('请填写有效的目标金额');

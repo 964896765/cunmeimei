@@ -6,18 +6,17 @@ for(const category of categories){nodes.set(category.id,category);for(const grou
 function publicationFor(id){
  const project=nodes.get(id),config=project?.publication,policy=source.publicationConfig?.policies[config?.policy];
  if(!project?.groupId||config?.schemaVersion!==1||!policy)return null;
- const forumClosed=require('./product-scope').isForumProject(id);
  const roles=policy.publisherRoles;
  return {
-  categoryId:id,schemaVersion:config.schemaVersion,...policy,enabled:config.enabled===true&&!forumClosed,legacyKinds:[...(config.legacyKinds||[])],
+  categoryId:id,schemaVersion:config.schemaVersion,...policy,enabled:config.enabled===true,legacyKinds:[...(config.legacyKinds||[])],
   capabilities:{
    exists:true,
-   residentPublishingAllowed:config.enabled===true&&!forumClosed,
+   residentPublishingAllowed:config.enabled===true,
    merchantRequired:roles.length>0&&roles.every(role=>role==='verified_merchant'),
    qualificationRequired:config.policy.startsWith('LICENSED')||['PROPERTY','PROPERTY_BIZ','JOB','JOB_FILTER','MERCHANT','MERCHANT_SERVICE','EVENT_BIZ'].includes(config.policy),
    bookingAllowed:['MERCHANT_SERVICE','LICENSED_PROVIDER'].includes(config.policy),
-   publicDisplayAllowed:!forumClosed,
-   publicDisplayCondition:forumClosed?'closed':'content_review_and_applicable_subject_qualification'
+   publicDisplayAllowed:config.enabled===true,
+   publicDisplayCondition:'content_review_and_applicable_subject_qualification'
   }
  };
 }

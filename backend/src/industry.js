@@ -1,5 +1,6 @@
 'use strict';
 const crypto=require('node:crypto'),{ApiError,text,uuid,validCalendarDate}=require('./rules'),{transaction}=require('./points-repository');
+const communityScope=require('../../miniprogram/utils/product-scope');
 const workflows=require('../../miniprogram/utils/industry-workflows'),{digest,key}=require('./commerce');
 const fail=(code,message,status=409)=>{throw new ApiError(status,code,message);};
 const sourceUrl=v=>{try{const u=new URL(v),host=u.hostname;if(u.protocol!=='https:'||u.username||u.password||u.port||!host.includes('.')||require('node:net').isIP(host)||/(?:^|\.)(?:localhost|local|internal|test|invalid)$/.test(host))throw Error();return u.toString();}catch{fail('INVALID_SOURCE','请提供公开HTTPS原始来源',400);}};
@@ -17,6 +18,7 @@ function normalize(v,draft=false){
   clean[f.key]=value;
  }
  const title=text(v.title||'',100,draft?0:4),detail=text(v.detail||'',5000,draft?0:10),cityCode=text(v.cityCode||'',6),districtCode=text(v.districtCode||'',12),district=text(v.district||'',80),price=text(v.price||'',80);
+ if(price&&communityScope.isForumProject(v.projectId))fail('COMMUNITY_PRICE','社区互助信息不得填写价格或收费',400);
  require('./geography').cityReference(cityCode,districtCode);if(!draft&&(!cityCode||!districtCode||!district))fail('REGION_REQUIRED','请选择城市、区县和开放服务地区',400);
  const imageIds=v.imageIds||[];if(!Array.isArray(imageIds)||imageIds.length>6||imageIds.some(x=>!uuid(x))||new Set(imageIds).size!==imageIds.length)fail('INVALID_IMAGES','最多添加6张本人图片',400);
  if(clean.salaryMin&&clean.salaryMax&&Number(clean.salaryMin)>Number(clean.salaryMax))fail('INVALID_SALARY','薪资下限不能高于上限',400);
@@ -74,7 +76,8 @@ function attachIndustry(repo,pool){
   if(!['published','rejected','closed'].includes(v.status)||!Number.isSafeInteger(v.revision))fail('INVALID_REVIEW','审核状态无效',400);const response=text(v.response,800,8),identity=(await c.query('SELECT user_id FROM industry_entries WHERE id=$1',[id])).rows[0];if(identity)await c.query('SELECT id FROM app_users WHERE id=$1 FOR NO KEY UPDATE',[identity.user_id]);const row=(await c.query('SELECT * FROM industry_entries WHERE id=$1 FOR UPDATE',[id])).rows[0];if(!row||row.revision!==v.revision||v.status!=='closed'&&row.status!=='pending')fail('INDUSTRY_CHANGED','项目状态已变化');const w=workflows.workflow(row.project_id);
   if(v.status==='published'){require('./publication-records').assertReview(w.reviewRule,v);if(repo.trustOptions?.production&&!repo.trustOptions.publishApproved)fail('PLATFORM_PUBLISH_NOT_APPROVED','当前平台发布服务资格尚未确认',503);await requireOpenCategory(c,w);normalize(row.payload);if(v.textReviewed!==true||row.payload.imageIds.length&&v.imagesReviewed!==true||w.source&&v.sourceReviewed!==true||w.credential&&v.scopeReviewed!==true)fail('INDUSTRY_CHECKS_REQUIRED','请核对文字、原图、来源及本项目获准业务范围',400);if(w.credential&&!await qualification(c,row.user_id,row.project_id))fail('CREDENTIAL_EXPIRED','本项目资质已过期或撤销');if(!(await c.query("SELECT 1 FROM app_users u,service_regions r WHERE u.id=$1 AND u.status='active' AND r.name=$2 AND r.enabled",[row.user_id,row.payload.district])).rows.length)fail('ACCOUNT_OR_REGION_CLOSED','账号或地区已停止服务');}
   await c.query('UPDATE industry_entries SET status=$2,response=$3,revision=revision+1,source_verified=$4,updated_at=now() WHERE id=$1',[id,v.status,response,v.status==='published'&&w.source===true]);
-  await c.query('UPDATE publications SET status=$2,moderation_reason=$3,reviewed_at=now(),revision=revision+1 WHERE id=$1',[id,v.status,response]);
+  const moderation=v.status==='published'&&communityScope.isForumProject(row.project_id)?{communityModeration:communityScope.communityModerationVersion}:{};
+  await c.query('UPDATE publications SET status=$2,moderation_reason=$3,reviewed_at=now(),revision=revision+1,attributes=attributes||$4::jsonb WHERE id=$1',[id,v.status,response,moderation]);
   if(v.status==='closed'){await c.query("UPDATE contact_requests c SET ended_at=coalesce(ended_at,now()) FROM industry_responses r WHERE r.entry_id=$1 AND c.id=r.id AND c.publication_id=r.entry_id",[id]);const ended=(await c.query("UPDATE industry_responses SET status='ended',response='原业务已结束，申请同步结束',revision=revision+1 WHERE entry_id=$1 AND status IN ('pending','accepted') RETURNING user_id",[id])).rows;for(const r of ended)await notify(c,r.user_id,id,'业务结束，原申请已同步结束');}
   await notify(c,row.user_id,id,'行业项目审核状态有更新');await audit(c,id,'industry_review_'+v.status,JSON.stringify({actor,response,revision:row.revision,checks:v,reviewRule:w.reviewRule}));return {ok:true};
  });

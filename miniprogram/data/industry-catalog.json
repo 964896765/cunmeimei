@@ -2243,7 +2243,7 @@
               "publication": {
                 "schemaVersion": 1,
                 "policy": "COMMUNITY",
-                "enabled": false,
+                "enabled": true,
                 "legacyKinds": []
               }
             },
@@ -2354,7 +2354,7 @@
               "publication": {
                 "schemaVersion": 1,
                 "policy": "COMMUNITY",
-                "enabled": false,
+                "enabled": true,
                 "legacyKinds": []
               }
             }
@@ -2420,7 +2420,7 @@
               "publication": {
                 "schemaVersion": 1,
                 "policy": "COMMUNITY",
-                "enabled": false,
+                "enabled": true,
                 "legacyKinds": []
               }
             }

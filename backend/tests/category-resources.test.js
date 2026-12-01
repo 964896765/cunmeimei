@@ -167,7 +167,8 @@ test("resources occupy a separate package, retain all original routes and keep t
   for (const project of catalog.projects.filter((item) =>
     require("../../miniprogram/utils/product-scope").isForumProject(item.id),
   )) {
-    assert.equal(catalog.publicationFor(project.id).enabled, false);
+    assert.equal(catalog.publicationFor(project.id).enabled, true);
+    assert.deepEqual(catalog.kindsFor(project.id), []);
   }
 });
 
@@ -227,7 +228,7 @@ test("catalog images and the 27 industry icons are packaged separately from sour
   const entries = fs.readdirSync(base, { recursive: true, withFileTypes: true });
   for (const entry of entries) {
     if (!entry.isFile()) continue;
-    const filename = path.join(entry.path, entry.name);
+    const filename = path.join(entry.parentPath ?? entry.path, entry.name);
     const file = path.relative(base, filename).split(path.sep).join("/");
     if (rules.ignore.some((rule) => matches(file, rule))) continue;
     const pkg=packages.find(value=>file.startsWith(value.root+'/'));

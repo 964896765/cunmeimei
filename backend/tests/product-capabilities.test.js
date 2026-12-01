@@ -22,12 +22,12 @@ test('real PostgreSQL product capabilities: media, saved items, notifications, c
   const adminLogin=await req('/admin/api/login','POST',{role:'superadmin',password:'local-product-test-password'});const admin={cookie:adminLogin.cookie,csrf:adminLogin.data.csrf};
   const bytes=await sharp({create:{width:120,height:90,channels:3,background:'#176b5b'}}).png().toBuffer();let image,publication,community,contact,comment;
   await t.test('actual image decode, thumbnail and anonymous access denial',async()=>{
-   const response=await fetch(base+'/api/v1/media',{method:'POST',headers:{Authorization:'Bearer '+owner.token,'Content-Type':'image/png'},body:bytes});assert.equal(response.status,201);image=(await response.json()).image;assert.ok(image.id);
+   const response=await fetch(base+'/api/v1/media',{method:'POST',headers:{Authorization:'Bearer '+owner.token,'Content-Type':'image/png'},body:Buffer.from(bytes)});assert.equal(response.status,201);image=(await response.json()).image;assert.ok(image.id);
    assert.equal((await fetch(base+image.url)).status,404);assert.equal((await fetch(base+image.url,{headers:{Authorization:'Bearer '+other.token}})).status,404);
    const privateImage=await fetch(base+image.url,{headers:{Authorization:'Bearer '+owner.token}});assert.equal(privateImage.status,200);assert.equal(privateImage.headers.get('content-type'),'image/jpeg');assert.ok((await privateImage.arrayBuffer()).byteLength>0);
   });
   await t.test('spoofed and oversized uploads rejected',async()=>{
-   assert.equal((await fetch(base+'/api/v1/media',{method:'POST',headers:{Authorization:'Bearer '+owner.token,'Content-Type':'image/jpeg'},body:bytes})).status,415);
+   assert.equal((await fetch(base+'/api/v1/media',{method:'POST',headers:{Authorization:'Bearer '+owner.token,'Content-Type':'image/jpeg'},body:Buffer.from(bytes)})).status,415);
    assert.equal((await fetch(base+'/api/v1/media',{method:'POST',headers:{Authorization:'Bearer '+owner.token,'Content-Type':'image/png'},body:Buffer.alloc(2097153)})).status,413);
   });
   const payload={...residentFields(),type:'used',title:'测试专用闲置书桌',detail:'真实数据库功能验证专用内容，不是实际交易商品。',district:'中心街道',price:'80',attributes:residentFields().attributes,imageIds:[image.id]};
@@ -89,7 +89,7 @@ test('real PostgreSQL product capabilities: media, saved items, notifications, c
    const fresh=createPgRepository(dsn,{options});try{assert.equal((await fresh.profile(owner.userId)).cityCode,'310100');}finally{await fresh.close();}
   });
   await t.test('avatar ownership, private download and referenced image deletion protections',async()=>{
-   const response=await fetch(base+'/api/v1/media',{method:'POST',headers:{Authorization:'Bearer '+owner.token,'Content-Type':'image/png'},body:bytes}),avatar=(await response.json()).image;
+   const response=await fetch(base+'/api/v1/media',{method:'POST',headers:{Authorization:'Bearer '+owner.token,'Content-Type':'image/png'},body:Buffer.from(bytes)}),avatar=(await response.json()).image;
    assert.equal((await req('/api/v1/me/profile','PUT',{avatarImageId:avatar.id},buyer)).status,400);
    assert.equal((await req('/api/v1/me/profile','PUT',{avatarImageId:image.id},owner)).status,400);
    assert.equal((await req('/api/v1/me/profile','PUT',{avatarImageId:avatar.id},owner)).status,200);
@@ -143,7 +143,7 @@ test('real PostgreSQL product capabilities: media, saved items, notifications, c
   });
   await t.test('service galleries enforce upload ownership, review visibility and deletion protection',async()=>{
    const mid=(await pool.query('SELECT merchant_id FROM merchant_members WHERE user_id=$1 AND role=$2',[owner.userId,'owner'])).rows[0].merchant_id;
-   const upload=await fetch(base+'/api/v1/media',{method:'POST',headers:{Authorization:'Bearer '+owner.token,'Content-Type':'image/png'},body:bytes});const photo=(await upload.json()).image;
+   const upload=await fetch(base+'/api/v1/media',{method:'POST',headers:{Authorization:'Bearer '+owner.token,'Content-Type':'image/png'},body:Buffer.from(bytes)});const photo=(await upload.json()).image;
    const value={title:'带图服务数据库验收',description:'真实数据库图片审核和权限校验专用服务。',price:'80',imageIds:[photo.id]};
    assert.equal((await req('/api/v1/merchants/'+mid+'/services','POST',{...value,imageIds:[photo.id,photo.id]},owner)).status,400);
    assert.equal((await req('/api/v1/merchants/'+mid+'/services','POST',{...value,imageIds:Array(7).fill(photo.id)},owner)).status,400);
@@ -215,7 +215,7 @@ test('real PostgreSQL product capabilities: media, saved items, notifications, c
   });
   await t.test('draft images cannot be deleted; submission clears only the matching draft atomically',async()=>{
    const bytes2=await sharp({create:{width:20,height:20,channels:3,background:'#176b5b'}}).png().toBuffer();
-   const upload=await fetch(base+'/api/v1/media',{method:'POST',headers:{Authorization:'Bearer '+owner.token,'Content-Type':'image/png'},body:bytes2});const photo=(await upload.json()).image;
+   const upload=await fetch(base+'/api/v1/media',{method:'POST',headers:{Authorization:'Bearer '+owner.token,'Content-Type':'image/png'},body:Buffer.from(bytes2)});const photo=(await upload.json()).image;
    const draft={kind:'used',title:'跨设备草稿提交测试',detail:'真实数据库跨设备草稿提交验收专用内容。',district:'中心街道',price:'20',attributes:residentFields().attributes,imageIds:[photo.id],clientKey:'cloud_draft_submit_key_001'};
    assert.equal((await req('/api/v1/me/draft','PUT',{expectedRevision:3,payload:draft},owner)).status,200);
    assert.equal((await req('/api/v1/me/media/'+photo.id,'DELETE',{},owner)).status,409);

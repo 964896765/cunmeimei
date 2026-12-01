@@ -71,7 +71,7 @@ for (const [name, directory] of Object.entries(nativeDirectories)) {
 const report = {
   status: 'pass_for_verified_local_scope',
   checkedAt: new Date().toISOString(),
-  projects: 418, resident: 43, industry: 375, bookable: 198,
+  projects: 418, resident: 40, industry: 378, bookable: 198,
   informationMaintenance: inventory.items.filter(item => item.informationOnly).length,
   perProjectPassed: 418,
   sources: {fullLogFile, clientLogFile, nativeLogFile, perProjectCheckedAt: journeys.checkedAt},

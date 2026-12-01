@@ -40,7 +40,7 @@
     <view class="ledger-entry-action"><text class="charity-number amount-{{item.kind}}">{{item.amount}}</text><text class="evidence-link">{{statementOpen===item.id?'收起凭证':'查看凭证 ›'}}</text></view>
    </button>
    <view wx:if="{{statementOpen===item.id}}" class="statement-detail">
-    <view class="notice">{{item.projectTitle}} · 凭证 {{item.reference}}{{item.relatedReference?' · 关联 '+item.relatedReference:''}}</view>
+    <view class="notice">{{item.projectTitle}} · 凭证 {{item.reference}}{{item.relatedReference?' · 关联承诺 '+item.relatedReference:''}}{{item.receiptReference?' · 原收入 '+item.receiptReference:''}}</view>
     <view class="inline-tools"><button class="link" data-url="{{item.evidenceUrl}}" bindtap="copyLink">复制公开凭证链接</button><button wx:if="{{!detailId}}" class="link" data-section="ledger" data-project="{{item.projectId}}" bindtap="selectSection">查看本项目账本</button></view>
    </view>
   </view>

@@ -11,8 +11,12 @@ function validateDeployment(env,root=path.resolve(__dirname,'../..'),{requirePro
  if(requireProduction)add(env.NODE_ENV==='production','PRODUCTION_MODE_REQUIRED');
  if(env.DATA_DRIVER!==undefined)add(['postgres','memory'].includes(env.DATA_DRIVER),'DATA_DRIVER_INVALID');
  if(env.NODE_ENV!=='production'&&env.HOST)add(['127.0.0.1','::1','localhost'].includes(env.HOST),'DEV_LOOPBACK_REQUIRED');
- for(const key of ['ALLOW_DEV_LOGIN','PLATFORM_PUBLISH_APPROVED','PLATFORM_CONTACT_APPROVED','SMS_AUTH_ENABLED','PERSONAL_ADMIN_ACCOUNTS']){
+ for(const key of ['ALLOW_DEV_LOGIN','PLATFORM_PUBLISH_APPROVED','PLATFORM_CONTACT_APPROVED','SMS_AUTH_ENABLED','PERSONAL_ADMIN_ACCOUNTS','CHARITY_ENABLED']){
   if(env[key]!==undefined)add(['true','false'].includes(env[key]),key+'_INVALID');
+ }
+ if(env.CHARITY_FUNDRAISING_ORIGINS){
+  try{require('./charity-policy').fundraisingOrigins(env.CHARITY_FUNDRAISING_ORIGINS.split(',').map(value=>value.trim()).filter(Boolean));}
+  catch{errors.push('CHARITY_FUNDRAISING_ORIGINS_INVALID');}
  }
  if(env.PERSONAL_ADMIN_ACCOUNTS==='true')add((env.DATA_DRIVER||'postgres')==='postgres','PERSONAL_ADMIN_POSTGRES_REQUIRED');
  if(env.SMS_AUTH_ENABLED==='true'){

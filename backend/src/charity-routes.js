@@ -5,7 +5,7 @@ const root='/api/v1/charity',adminRoot='/admin/api/charity';
 const pageOf=items=>({items:items.slice(0,20),hasMore:items.length>20});
 const publicSections=new Set(['donate','vote','projects','aid','ledger','oversight']);
 
-async function charityRoutes({req,res,p,m,url,repo,user,admin,body,json,enabled,localTesting,approvedOrigins=null}){
+async function charityRoutes({req,res,p,m,url,repo,user,admin,body,json,enabled,localTesting,approvedOrigins=null,requireVerification=false}){
  if(!p.startsWith(root+'/')&&!p.startsWith(adminRoot+'/'))return false;
  const send=(value,status=200)=>{json(res,status,value);return true;};
  const offset=()=>{
@@ -135,8 +135,8 @@ async function charityRoutes({req,res,p,m,url,repo,user,admin,body,json,enabled,
   if(!session.accountId)policy.fail('CHARITY_ADMIN','请使用获授权的个人公益管理账号',403);
   if(p===adminRoot+'/projects'){
    if(m==='GET')return send({...pageOf(await repo.charityProjects(offset())),enabled,
-    fundraisingChannels:approvedOrigins?.length??null});
-   if(m==='POST')return send({item:await repo.charityCreate(policy.project(await body(req),approvedOrigins),session.accountId)},201);
+    fundraisingChannels:approvedOrigins?.length??null,requireVerification});
+   if(m==='POST')return send({item:await repo.charityCreate(policy.project(await body(req),approvedOrigins,requireVerification),session.accountId)},201);
   }
   if(p===adminRoot+'/requests'&&m==='GET')return send(pageOf(await repo.charityQueue(offset())));
   if(p===adminRoot+'/participations'&&m==='GET')return send(pageOf(await repo.charityParticipationQueue(offset())));
@@ -162,6 +162,10 @@ async function charityRoutes({req,res,p,m,url,repo,user,admin,body,json,enabled,
    }
    if(parts[4]==='participations'&&parts[6]==='review')
     return send({item:await repo.charityReviewParticipation(id,policy.participationReview(await body(req)),session.accountId)});
+   if(parts[4]==='projects'&&['statement-preview','statement-publish'].includes(parts[6])){
+    const preview=parts[6]==='statement-preview';
+    return send(await repo.charityStatement(id,policy.statement(await body(req)),session.accountId,preview));
+   }
    if(parts[4]==='projects'&&parts[6]==='ledger')
     return send({item:await repo.charityAppend(id,policy.ledger(await body(req)),session.accountId)},201);
    if(parts[4]==='projects'&&parts[6]==='close')

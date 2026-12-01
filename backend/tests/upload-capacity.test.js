@@ -26,7 +26,7 @@ test('HTTP upload capacity spans applications, leaves health available and recov
  }
  const bases=apps.map(app=>'http://127.0.0.1:'+app.address().port);
  const tokens=await Promise.all(bases.map(async base=>(await (await fetch(base+'/api/v1/dev/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({devUser:'upload-capacity-test'})})).json()).token));
- const upload=i=>fetch(bases[i]+'/api/v1/media',{method:'POST',headers:{Authorization:'Bearer '+tokens[i],'Content-Type':'image/png'},body:bytes});
+ const upload=i=>fetch(bases[i]+'/api/v1/media',{method:'POST',headers:{Authorization:'Bearer '+tokens[i],'Content-Type':'image/png'},body:Buffer.from(bytes)});
  async function waitFor(n){for(let i=0;i<100&&pending.length<n;i++)await new Promise(resolve=>setTimeout(resolve,10));assert.equal(pending.length,n);}
  const first=upload(0),second=upload(1);
  try{

@@ -397,7 +397,7 @@ test(
       const upload = await fetch(base + '/api/v1/media', {
         method: 'POST',
         headers: { Authorization: 'Bearer ' + owner.token, 'Content-Type': 'image/png' },
-        body: bytes
+        body: Buffer.from(bytes)
       });
       assert.equal(upload.status, 201);
       const image = (await upload.json()).image;
