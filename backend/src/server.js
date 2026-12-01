@@ -473,6 +473,15 @@ function createApp({repo,areas,charityEnabled=false,charityFundraisingOrigins=nu
    return json(res,200,{booking:b,replayed:true});
   }
   if(m==='POST'&&p==='/api/v1/bookings'){const uid=await user(req);const v=booking(await body(req));const b=await repo.createBooking(uid,v);if(!b||b.error==='service_unavailable')fail(404,'SERVICE_NOT_AVAILABLE','该服务暂时不可预约');if(b.error==='existing_booking_different')fail(409,'EXISTING_BOOKING_DIFFERENT','该时段已有您的另一份预约，请查看我的预约');if(b.error==='slot_taken')fail(409,'SLOT_TAKEN','此时段已被其他预约占用，请重新选择');if(b.error==='slot_expired')fail(409,'SLOT_EXPIRED','该预约时间已失效，请重新选择时段');return json(res,b.replayed?200:201,{booking:b,replayed:!!b.replayed});}
+  if(m==='GET'&&/^\/api\/v1\/me\/(?:bookings|merchant-bookings)\/[0-9a-f-]{36}$/i.test(p)){
+   const uid=await user(req),[, , , , resource,id]=p.split('/');
+   if(!uuid(id))fail(400,'INVALID_ID','预约编号无效');
+   const forMerchant=resource==='merchant-bookings';
+   const merchantId=forMerchant?await repo.bookingMerchantId(id):null;
+   const records=forMerchant?(merchantId?await repo.myMerchantBookings(uid,merchantId,null,id):null):await repo.myBookings(uid,null,id);
+   if(!records?.length)fail(404,'BOOKING_NOT_FOUND','预约记录不存在或无权查看');
+   return json(res,200,{booking:records[0],...(forMerchant?{merchantId}:{})});
+  }
   if(m==='GET'&&p==='/api/v1/me/bookings'){const uid=await user(req),paged=url.searchParams.has('limit')||url.searchParams.has('cursor'),opts=paged?require('./cursor-page').options(url):null,rows=await repo.myBookings(uid,opts);return json(res,200,paged?require('./cursor-page').pack(rows,opts):{items:rows});}
   if(m==='POST'&&/^\/api\/v1\/bookings\/[0-9a-f-]{36}\/cancel$/i.test(p)){const uid=await user(req);const ok=await repo.cancelBooking(uid,p.split('/')[4]);if(!ok)fail(409,'CANNOT_CANCEL','不可取消或记录不存在');return json(res,200,{ok:true});}
   if(m==='POST'&&p==='/admin/api/login'){

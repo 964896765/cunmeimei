@@ -25,7 +25,17 @@ function merchantOperations({apps,services,bookings}){
    s.status=to;s.updatedAt=now();
    return copy(s);
   },
-  async myMerchantBookings(uid,mid,opts){if(!owner(uid,mid))return null;const linked=new Map(services.filter(s=>s.merchantId===mid).map(s=>[s.id,s]));for(const b of bookings){if(linked.has(b.serviceId)&&b.status==='pending_confirm'&&b.holdExpiresAt&&Date.parse(b.holdExpiresAt)<=Date.now())b.status='expired';}return copy(cursorPage(bookings.filter(b=>linked.has(b.serviceId)).map(b=>({...b,serviceTitle:linked.get(b.serviceId).title})),opts));},
+  async bookingMerchantId(bookingId){
+   const record=bookings.find(b=>b.id===bookingId);
+   return record?services.find(s=>s.id===record.serviceId)?.merchantId||null:null;
+  },
+  async myMerchantBookings(uid,mid,opts,bookingId){
+   if(!owner(uid,mid))return null;
+   const linked=new Map(services.filter(s=>s.merchantId===mid).map(s=>[s.id,s]));
+   const records=bookings.filter(b=>linked.has(b.serviceId)&&(!bookingId||b.id===bookingId));
+   for(const b of records)if(b.status==='pending_confirm'&&b.holdExpiresAt&&Date.parse(b.holdExpiresAt)<=Date.now())b.status='expired';
+   return copy(cursorPage(records.map(b=>({...b,serviceTitle:linked.get(b.serviceId).title})),opts));
+  },
   async actOnMerchantBooking(uid,mid,bid,action){if(!owner(uid,mid))return null;const x=bookings.find(b=>b.id===bid&&services.some(s=>s.id===b.serviceId&&s.merchantId===mid));if(!x)return false;const transitions={confirm:['pending_confirm','confirmed'],decline:['pending_confirm','declined'],complete:['confirmed','completed']};const [from,to]=transitions[action]||[];if(x.status==='pending_confirm'&&x.holdExpiresAt&&Date.parse(x.holdExpiresAt)<=Date.now()){x.status='expired';return false;}if(x.status!==from)return false;if(action==='confirm'&&Date.parse(x.requestedAt)<=Date.now())return false;x.status=to;x.updatedAt=now();return copy(x);},
   async createReport(uid,v){const dup=reports.find(r=>r.userId===uid&&r.targetType===v.targetType&&r.targetId===v.targetId&&r.status==='pending');if(dup)return copy(dup);const x={id:id(),userId:uid,...v,status:'pending',createdAt:now()};reports.push(x);return copy(x);},
   async reportsQueue(){return copy(reports.filter(r=>r.status==='pending'));},

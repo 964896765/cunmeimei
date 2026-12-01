@@ -123,5 +123,8 @@ Page({
   }catch(e){if(active())this.setData({submitError:e.code==='BOOKING_SUBMISSION_NOT_FOUND'?'暂未查到本次申请，请稍后核对或重试原申请；尚不能确认原申请失败。':'预约核对暂未完成，请稍后重试。'});}
   finally{if(this.active(owner)&&this._checkTask===task){this._checkTask=null;this.setData({checking:false});}}
  },
- viewBookings(){if(!this._disposed)wx.redirectTo({url:'/pages/my-bookings/index'});}
+ viewBookings(){
+  const id=api.online()?this.data.submitted?.id:'';
+  if(!this._disposed)wx.redirectTo({url:'/pages/my-bookings/index'+(id?'?id='+encodeURIComponent(id):'')});
+ }
 });

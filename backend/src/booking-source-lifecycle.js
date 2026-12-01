@@ -46,14 +46,14 @@ function attachBookingSourceLifecycle(repo, pool) {
         INSERT INTO user_notifications(user_id, title, body, target_kind, target_id)
         SELECT member.user_id, '原服务已暂停，待确认预约已取消',
           '可在商家预约记录核对原申请和取消原因。',
-          'merchant-booking', member.merchant_id
+          'merchant-booking-record', $3
         FROM merchant_members member
         JOIN verified_merchants merchant
           ON merchant.id = member.merchant_id AND merchant.status = 'active'
         WHERE member.merchant_id = $1 AND member.status = 'active'
           AND member.role='owner'
           AND member.user_id <> $2
-      `, [booking.merchant_id, booking.user_id]);
+      `, [booking.merchant_id, booking.user_id, booking.id]);
     }
 
     return {processed: rows.length, bookingIds: rows.map(booking => booking.id)};

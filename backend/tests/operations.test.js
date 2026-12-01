@@ -50,6 +50,19 @@ test('merchant review -> owner-only service moderation -> bookings and reports',
  assert.equal((await api('/api/v1/bookings/'+bid+'/cancel','POST',{},other.token)).status,409);
  assert.equal((await api(act,'POST',{action:'complete'},owner.token)).status,200);
  assert.equal((await api(act,'POST',{action:'complete'},owner.token)).status,409);
+ const receiptPaths=['/api/v1/me/bookings/'+bid,'/api/v1/me/merchant-bookings/'+bid];
+ const receiptOwner=await api(receiptPaths[0],'GET',undefined,other.token);
+ assert.equal(receiptOwner.data.booking.id,bid);
+ assert.equal(receiptOwner.data.booking.status,'completed');
+ const merchantReceipt=await api(receiptPaths[1],'GET',undefined,owner.token);
+ assert.equal(merchantReceipt.data.booking.id,bid);
+ assert.equal(merchantReceipt.data.merchantId,mid);
+ assert.equal((await api(receiptPaths[0],'GET',undefined,owner.token)).status,404);
+ assert.equal((await api(receiptPaths[1],'GET',undefined,other.token)).status,404);
+ for(const path of receiptPaths){
+  assert.equal((await api(path,'GET',undefined,staff.token)).status,404);
+  assert.equal((await api(path)).status,401);
+ }
  const rpt=await api('/api/v1/reports','POST',{targetType:'service',targetId:sid,reason:'false_info',description:'描述不实，需要管理员调查'},other.token);assert.equal(rpt.status,201);
  assert.equal((await api('/admin/api/queue','GET',undefined,'',cookie)).data.reports.length,1);
  assert.equal((await api('/admin/api/review-report','POST',{id:rpt.data.report.id,decision:'removed',note:'调查确认违规'},'',cookie,csrf)).status,200);

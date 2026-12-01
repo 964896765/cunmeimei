@@ -153,7 +153,14 @@ function createPgRepository(connectionString, options={}){
   await pool.query("UPDATE booking_requests SET status='expired',updated_at=now() WHERE service_id=$1 AND status='pending_confirm' AND hold_expires_at<=now()",[serviceId]);
   const reserved=await many("SELECT requested_at FROM booking_requests WHERE service_id=$1 AND status IN ('pending_confirm','confirmed') AND requested_at >= $2::date AT TIME ZONE 'Asia/Shanghai' AND requested_at < ($2::date+1) AT TIME ZONE 'Asia/Shanghai'",[serviceId,date]);
   const busy=new Set(reserved.map(r=>new Date(r.requested_at).valueOf()));return Array.from({length:10},(_,i)=>{const time=String(i+9).padStart(2,'0')+':00',instant=Date.parse(date+'T'+time+':00+08:00');return {time,available:instant>Date.now()+10*60000&&!busy.has(instant)};});},
- async myBookings(uid,opts){await pool.query("UPDATE booking_requests SET status='expired',updated_at=now() WHERE user_id=$1 AND status='pending_confirm' AND hold_expires_at<=now()",[uid]);return (await many('SELECT b.*,b.created_at::text AS "_cursorTime",s.title AS service_title FROM booking_requests b JOIN service_catalog s ON s.id=b.service_id WHERE b.user_id=$1 AND ($2::timestamptz IS NULL OR (b.created_at,b.id)<($2::timestamptz,$3::uuid)) ORDER BY b.created_at DESC,b.id DESC LIMIT $4',[uid,opts?.before?.t||null,opts?.before?.id||null,opts?opts.size+1:100])).map(x=>{const row=book(x);if(!opts)delete row._cursorTime;return row;});},
+ async myBookings(uid,opts,bookingId=null){
+  await pool.query("UPDATE booking_requests SET status='expired',updated_at=now() WHERE user_id=$1 AND status='pending_confirm' AND hold_expires_at<=now() AND ($2::uuid IS NULL OR id=$2)",[uid,bookingId]);
+  const rows=await many(`SELECT b.*,b.created_at::text AS "_cursorTime",s.title AS service_title FROM booking_requests b
+   JOIN service_catalog s ON s.id=b.service_id WHERE b.user_id=$1 AND ($5::uuid IS NULL OR b.id=$5)
+   AND ($2::timestamptz IS NULL OR (b.created_at,b.id)<($2::timestamptz,$3::uuid))
+   ORDER BY b.created_at DESC,b.id DESC LIMIT $4`,[uid,opts?.before?.t||null,opts?.before?.id||null,bookingId?1:opts?opts.size+1:100,bookingId]);
+  return rows.map(x=>{const row=book(x);if(!opts)delete row._cursorTime;return row;});
+ },
  async cancelBooking(uid,id){const c=await pool.connect();try{await c.query('BEGIN');
   await c.query("UPDATE booking_requests SET status='expired',updated_at=now() WHERE id=$1 AND user_id=$2 AND status='pending_confirm' AND (hold_expires_at IS NULL OR hold_expires_at<=now())",[id,uid]);
   const changed=await c.query("UPDATE booking_requests SET status='cancelled',updated_at=now() WHERE id=$1 AND user_id=$2 AND status='pending_confirm' AND hold_expires_at>now() RETURNING id",[id,uid]);

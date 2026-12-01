@@ -4,13 +4,18 @@ const owner=()=>wx.getStorageSync('city_life_user_id')||'';
 const session=()=>owner()+':'+(wx.getStorageSync('city_life_v2_auth_token')||'');
 function slot(value){const n=value?new Date(value).getTime():NaN,date=new Date(n+8*3600e3);if(!Number.isFinite(date.getTime()))return {date:'时间待确认',time:''};const text=date.toISOString();return {date:text.slice(0,10),time:text.slice(11,16)};}
 Page({
- data:{hasMore:false,nextCursor:'',items:[],online:api.online(),loading:false,error:'',actionError:'',cancelingId:'',pendingItems:[],recoveryError:''},
- returnToMe(){require('../../utils/navigation').personalCenter();},
+ data:{bookingId:'',hasMore:false,nextCursor:'',items:[],online:api.online(),loading:false,error:'',actionError:'',cancelingId:'',pendingItems:[],recoveryError:''},
+ onLoad(q={}){this.setData({bookingId:q.id||''});},
+ returnToMe(){
+  const fallback=()=>require('../../utils/navigation').personalCenter();
+  if(this.data.bookingId)wx.navigateBack({fail:fallback});else fallback();
+ },
+ showAll(){this.setData({bookingId:'',items:[],hasMore:false,nextCursor:'',actionError:''});return this.refresh();},
  onShow(){require('../../utils/theme').apply(this);this.bindOwner();return this.refresh();},
  onUnload(){this._disposed=true;this._request=(this._request||0)+1;this._epoch=(this._epoch||0)+1;},
  bindOwner(){const uid=owner();if(this._owner!==undefined&&uid!==this._owner){this._epoch=(this._epoch||0)+1;this._cancelTask=null;this.setData({hasMore:false,nextCursor:'',items:[],error:'',actionError:'',cancelingId:'',pendingItems:[],recoveryError:''});}this._owner=uid;},
  loadRecoveries(){
-  if(!api.online()||!api.hasSession()){this.setData({pendingItems:[],recoveryError:''});return;}
+  if(this.data.bookingId||!api.online()||!api.hasSession()){this.setData({pendingItems:[],recoveryError:''});return;}
   try{this.setData({pendingItems:pendingStore.list(pendingStore.context()).map(entry=>({...entry.payload,title:entry.title})),recoveryError:''});}
   catch(e){this.setData({pendingItems:[],recoveryError:e.message||'待核对申请暂时无法读取。'});}
  },
@@ -24,10 +29,14 @@ Page({
   const request=this._request=(this._request||0)+1;let uid=owner();this.setData({loading:true,error:''});
   try{
    if(!api.hasSession())await api.login();if(this._disposed||request!==this._request)return;this.bindOwner();uid=owner();this.loadRecoveries();
-   const r=await api.request('GET','/api/v1/me/bookings?limit=20'+(more?'&cursor='+encodeURIComponent(this.data.nextCursor):''),null,true,uid);if(!this.active(uid,request))return;
-   const unique=new Map((more?this.data.items:[]).map(x=>[x.id,x]));for(const item of r.items||[])unique.set(item.id,item);
+   const id=this.data.bookingId,path='/api/v1/me/bookings';
+   const route=id?path+'/'+encodeURIComponent(id):path+'?limit=20'+(more?'&cursor='+encodeURIComponent(this.data.nextCursor):'');
+   const r=await api.request('GET',route,null,true,uid);if(!this.active(uid,request))return;
+   const records=id?(r.booking?.id===id?[r.booking]:[]):r.items||[];
+   const unique=new Map((more?this.data.items:[]).map(x=>[x.id,x]));
+   for(const item of records)unique.set(item.id,item);
    this.setData({hasMore:!!r.hasMore,nextCursor:r.nextCursor||'',items:[...unique.values()].map(x=>({...x,...slot(x.requestedAt),cancellationText:require('../../utils/booking-time').cancellationText(x.cancellationReason),statusText:labels[x.status]||'状态待更新',canCancel:x.status==='pending_confirm'})),loading:false,error:'',actionError:''});
-  }catch(error){if(this.active(uid,request))this.setData({loading:false,error:error.message||'预约记录暂时无法读取，请重试。'});}
+  }catch(error){if(this.active(uid,request))this.setData({loading:false,error:error.message||'预约记录暂时无法读取，请重试。',...(error.code==='BOOKING_NOT_FOUND'?{items:[],nextCursor:'',hasMore:false}:{})});}
  },
  cancel(e){
   if(this._disposed||this.data.loading||this.data.cancelingId||this.data.actionError)return;

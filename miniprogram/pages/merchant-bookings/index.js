@@ -6,8 +6,9 @@ const ownerKey=()=>JSON.stringify([uid(),!!wx.getStorageSync('city_life_acceptan
 const sessionKey=()=>ownerKey()+':'+(wx.getStorageSync('city_life_v2_auth_token')||'');
 const row=b=>({...b,cancellationText:clock.cancellationText(b.cancellationReason),statusText:labels[b.status]||'状态待更新',requestedLabel:clock.requestedLabel(b.requestedAt),canConfirm:b.status==='pending_confirm',canComplete:b.status==='confirmed'});
 Page({
- data:{merchantId:'',items:[],nextCursor:'',loading:false,error:'',canAct:false,busyId:'',actionError:'',actionNotice:''},
- onLoad(q={}){this.setData({merchantId:q.merchantId||''});},
+ data:{merchantId:'',bookingId:'',items:[],nextCursor:'',loading:false,error:'',canAct:false,busyId:'',actionError:'',actionNotice:''},
+ onLoad(q={}){this.setData({merchantId:q.merchantId||'',bookingId:q.id||''});},
+ showAll(){this.setData({bookingId:'',items:[],nextCursor:'',actionError:'',actionNotice:''});return this.load();},
  openBusiness(e){const row=this.data.items.find(x=>x.id===e.currentTarget.dataset.id);if(!row)return;wx.navigateTo({url:'/pages/business/index?'+(row.businessCaseId?'id='+encodeURIComponent(row.businessCaseId):'sourceKind=booking&sourceId='+encodeURIComponent(row.id))});},
  onShow(){require('../../utils/theme').apply(this);this.bindOwner();return this.load();},
  onUnload(){this._disposed=true;this._version=(this._version||0)+1;this._actionTask=null;},
@@ -17,19 +18,21 @@ Page({
  moreBookings(){if(this.data.nextCursor&&!this.data.loading&&!this.data.busyId)return this.load(true);},
  async load(append=false){
   const more=append===true;
-  if(this._disposed)return;this.bindOwner();const version=this._version=(this._version||0)+1,merchantId=this.data.merchantId;let owner=ownerKey();
-  if(!/^[0-9a-f-]{36}$/i.test(merchantId)){this.setData({items:[],nextCursor:'',loading:false,canAct:false,error:'商家标识无效，请返回商家中心重新打开。'});return;}
+  if(this._disposed)return;this.bindOwner();const version=this._version=(this._version||0)+1,{merchantId,bookingId}=this.data;let owner=ownerKey();
+  if(!/^[0-9a-f-]{36}$/i.test(bookingId||merchantId)){this.setData({items:[],nextCursor:'',loading:false,canAct:false,error:'商家标识无效，请返回商家中心重新打开。'});return;}
   this.setData({loading:true,error:''});
   try{
    const started=uid();if(!api.hasSession())await api.login();
    if(this._disposed||version!==this._version||(started!=='guest'&&owner!==ownerKey()))return;
    if(started==='guest')this._owner=ownerKey();else this.bindOwner();owner=ownerKey();
-   const route='/api/v1/merchants/'+encodeURIComponent(merchantId)+'/bookings?limit=20'+(more&&started!=='guest'?'&cursor='+encodeURIComponent(this.data.nextCursor):'');
+   const route=bookingId?'/api/v1/me/merchant-bookings/'+encodeURIComponent(bookingId):
+    '/api/v1/merchants/'+encodeURIComponent(merchantId)+'/bookings?limit=20'+(more&&started!=='guest'?'&cursor='+encodeURIComponent(this.data.nextCursor):'');
    const r=await api.request('GET',route,null,true,uid());
    if(!this.active(owner,merchantId)||version!==this._version)return;
-   const items=new Map([...(more?this.data.items:[]),...(r.items||[])].map(item=>[item.id,item]));
-   this.setData({items:[...items.values()].map(row),nextCursor:r.hasMore?r.nextCursor||'':'',canAct:true,loading:false,error:'',actionError:''});
-  }catch(e){if(this.active(owner,merchantId)&&version===this._version){const denied=['MERCHANT_FORBIDDEN','FORBIDDEN','ACCOUNT_CLOSED','ACCOUNT_INACTIVE','LOGIN_REQUIRED','SESSION_EXPIRED'].includes(e.code);this.setData({...(denied?{items:[],nextCursor:''}:{}),loading:false,canAct:false,error:e.message||'预约列表暂不可用，请重试。'});}}
+   const records=bookingId?(r.booking?.id===bookingId?[r.booking]:[]):r.items||[];
+   const items=new Map([...(more?this.data.items:[]),...records].map(item=>[item.id,item]));
+   this.setData({merchantId:r.merchantId||merchantId,items:[...items.values()].map(row),nextCursor:r.hasMore?r.nextCursor||'':'',canAct:true,loading:false,error:'',actionError:''});
+  }catch(e){if(this.active(owner,merchantId)&&version===this._version){const denied=['BOOKING_NOT_FOUND','MERCHANT_FORBIDDEN','FORBIDDEN','ACCOUNT_CLOSED','ACCOUNT_INACTIVE','LOGIN_REQUIRED','SESSION_EXPIRED'].includes(e.code);this.setData({...(denied?{items:[],nextCursor:''}:{}),loading:false,canAct:false,error:e.message||'预约列表暂不可用，请重试。'});}}
  },
  action(e){
   if(this._disposed||this.data.loading||!this.data.canAct||this.data.busyId||this.data.actionError)return;

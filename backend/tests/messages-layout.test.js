@@ -42,6 +42,15 @@ test('message shortcuts open booking notifications and only display real unread 
  assert.equal(page.data.visibleNotices.length,1);
  assert.equal(page.data.visibleNotices[0].id,notice.id);
 });
+test('new merchant booking notifications open a record and old notices keep the merchant history link',async()=>{
+ const id='10000000-0000-4000-8000-000000000001',merchant='10000000-0000-4000-8000-000000000002';
+ const items=[{...notice,targetKind:'merchant-booking-record',targetId:id},{...notice,id:'legacy',targetKind:'merchant-booking',targetId:merchant}];
+ const {page,routes}=client(async(method,url)=>method==='POST'?{ok:true}:url.includes('notifications')?{items,unread:2}:{items:[]});
+ await page.refresh();page.filterNotices(event({category:'booking'}));
+ assert.equal(page.data.visibleNotices.length,2);
+ for(const item of items)await page.open(event({id:item.id}));
+ assert.deepEqual(routes,['/pages/merchant-bookings/index?id='+id,'/pages/merchant-bookings/index?merchantId='+merchant]);
+});
 test('points notices filter actual ledger changes and navigate to their own record view',async()=>{
  const entry={...notice,targetKind:'points-ledger',targetId:'ledger-1'};
  const c=client(async(method,url)=>method==='POST'?{ok:true}:url.includes('notifications')?{items:[entry],unread:1,hasMore:false}:{items:[]});await c.page.refresh();c.page.filterNotices(event({category:'points'}));assert.equal(c.page.data.visibleNotices.length,1);
@@ -99,7 +108,7 @@ test('contact actions preserve direction, blocked restrictions and modal identit
 test('opening a notice updates real read state and existing navigation only once',async()=>{
  const gate=deferred(),{page,routes,badges}=client(()=>gate.promise);page.data.items=[view.notice(notice)];page.data.unread=1;
  const pending=page.open(event({id:'n1'}));await page.open(event({id:'n1'}));assert.equal(routes.length,0);gate.resolve({});await pending;
- assert.equal(routes[0],'/pages/my-bookings/index');assert.equal(page.data.unread,0);assert.ok(page.data.items[0].readAt);assert.equal(badges.at(-1),0);
+ assert.equal(routes[0],'/pages/my-bookings/index?id=b1');assert.equal(page.data.unread,0);assert.ok(page.data.items[0].readAt);assert.equal(badges.at(-1),0);
 });
 test('contact confirmation serializes repeated accept and block taps',async()=>{
  const gate=deferred(),calls=[],{page,modals}=client(async(method,url)=>{calls.push(method);if(method==='POST')return gate.promise;return url.includes('notifications')?{items:[],unread:0}:{items:[]};});page.data.contacts=[view.contact(contact)];

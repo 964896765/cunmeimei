@@ -143,14 +143,20 @@ function pgOperations(pool){
     return service(row);
    });
   },
-  async myMerchantBookings(uid,mid,opts){return wrap(async c=>{
+  async bookingMerchantId(bookingId){
+   const row=await one('SELECT s.merchant_id FROM booking_requests b JOIN service_catalog s ON s.id=b.service_id WHERE b.id=$1',[bookingId]);
+   return row?.merchant_id||null;
+  },
+  async myMerchantBookings(uid,mid,opts,bookingId=null){return wrap(async c=>{
    if(!await lockOwner(c,uid,mid))return null;
    await c.query(`UPDATE booking_requests b SET status='expired',updated_at=now() FROM service_catalog s
-    WHERE b.service_id=s.id AND s.merchant_id=$1 AND b.status='pending_confirm' AND b.hold_expires_at<=now()`,[mid]);
+    WHERE b.service_id=s.id AND s.merchant_id=$1 AND b.status='pending_confirm' AND b.hold_expires_at<=now()
+    AND ($2::uuid IS NULL OR b.id=$2)`,[mid,bookingId]);
+   const paging=bookingId?[null,null,1]:cursorValues(opts);
    const rows=await c.query(`SELECT b.*,s.title AS service_title,CASE WHEN $5 THEN b.created_at::text END AS "_cursorTime"
     FROM booking_requests b JOIN service_catalog s ON s.id=b.service_id
-    WHERE s.merchant_id=$1 AND ($2::timestamptz IS NULL OR (b.created_at,b.id)<($2,$3::uuid))
-    ORDER BY b.created_at DESC,b.id DESC LIMIT $4`,[mid,...cursorValues(opts),!!opts]);
+    WHERE s.merchant_id=$1 AND ($6::uuid IS NULL OR b.id=$6) AND ($2::timestamptz IS NULL OR (b.created_at,b.id)<($2,$3::uuid))
+    ORDER BY b.created_at DESC,b.id DESC LIMIT $4`,[mid,...paging,!!opts,bookingId]);
    return rows.rows.map(book);
   });},
   async actOnMerchantBooking(uid,mid,bid,action){

@@ -103,7 +103,10 @@ test('unavailable industry supply closes pending bookings through worker, lists 
         "SELECT user_id,target_kind,target_id FROM user_notifications WHERE title LIKE '原服务已暂停%'"
       );
       assert.equal(notices.rows.filter(row => row.user_id === customer && row.target_id === pending.id).length, 1);
-      assert.equal(notices.rows.filter(row => row.user_id === owner && row.target_id === merchant.id).length, 1);
+      assert.equal(notices.rows.filter(row => row.user_id === owner && row.target_kind === 'merchant-booking-record' && row.target_id === pending.id).length, 1);
+      const all = await pool.query('SELECT user_id,target_kind,body FROM user_notifications WHERE target_id=$1',[pending.id]);
+      assert.ok(all.rows.some(row => row.user_id === owner && row.target_kind === 'merchant-booking-record' && row.body === '预约已提交，等待确认'));
+      assert.equal(all.rows.filter(row => row.body === '预约已取消').length,0);
     });
 
     await context.test('customer read and original submission replay retain the same cancelled request', async () => {
