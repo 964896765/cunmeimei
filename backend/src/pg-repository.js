@@ -38,7 +38,7 @@ function createPgRepository(connectionString, options={}){
  const one=async(sql,args=[])=> (await pool.query(sql,args)).rows[0]||null;
  const many=async(sql,args=[])=> (await pool.query(sql,args)).rows;
  function pub(x){return x&&{...(x._cursorTime?{_cursorTime:x._cursorTime}:{}),id:x.id,userId:x.user_id,type:x.type,title:x.title,detail:x.description,description:x.description,price:x.price,district:x.district,status:x.status,moderationReason:x.moderation_reason,createdAt:x.created_at,updatedAt:x.updated_at,revision:x.revision,attributes:x.attributes||{},imageIds:x.image_ids||[],expiresAt:x.expires_at};}
- function application(x){return x&&{id:x.id,userId:x.user_id,name:x.name,category:x.category,district:x.district,status:x.status,registrationCode:x.registration_code,licenseHolder:x.license_holder,evidenceReference:x.evidence_reference,offlineEvidenceId:x.current_offline_evidence_id,reviewerNote:x.reviewer_note,createdAt:x.created_at,licenseFileId:x.license_file_id};}
+ function application(x){return x&&{id:x.id,userId:x.user_id,name:x.name,category:x.category,district:x.district,status:x.status,registrationCode:x.registration_code,licenseHolder:x.license_holder,evidenceReference:x.evidence_reference,offlineEvidenceId:x.current_offline_evidence_id,reviewerNote:x.reviewer_note,createdAt:x.created_at,updatedAt:x.updated_at,licenseFileId:x.license_file_id};}
  function book(x){return x&&{...(x._cursorTime?{_cursorTime:x._cursorTime}:{}),id:x.id,userId:x.user_id,serviceId:x.service_id,serviceTitle:x.service_title,requestedAt:x.requested_at,status:x.status,cancellationReason:x.system_cancellation_reason||'',remark:x.remark,holdExpiresAt:x.hold_expires_at,createdAt:x.created_at};}
  const repository = {
  adminDirectory:require('./admin-accounts').adminDirectory(pool),
@@ -116,7 +116,14 @@ function createPgRepository(connectionString, options={}){
   await c.query('COMMIT');return !!r.rowCount;
  }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}},
  async createMerchant(uid,v){return createMerchantApplication(pool,uid,v,application);},
- async myMerchant(uid){return application(await one('SELECT * FROM merchant_applications WHERE user_id=$1 ORDER BY created_at DESC LIMIT 1',[uid]));},
+ async myMerchant(uid,id=null){return application(await one(
+  'SELECT * FROM merchant_applications WHERE user_id=$1 AND ($2::uuid IS NULL OR id=$2) ORDER BY created_at DESC,id DESC LIMIT 1',[uid,id]));},
+ async myMerchantApplications(uid,{before,size}){
+  const rows=(await pool.query(`SELECT id,name,category,district,status,created_at,updated_at,created_at::text AS "_cursorTime"
+   FROM merchant_applications WHERE user_id=$1 AND ($2::timestamptz IS NULL OR (created_at,id)<($2,$3::uuid))
+   ORDER BY created_at DESC,id DESC LIMIT $4`,[uid,before?.t||null,before?.id||null,size+1])).rows;
+  return rows.map(x=>({id:x.id,name:x.name,category:x.category,district:x.district,status:x.status,createdAt:x.created_at,updatedAt:x.updated_at,_cursorTime:x._cursorTime}));
+ },
  async createBooking(uid,v){
   if(!isBookableSlot(v.requestedAt)){
    if(!isValidSlotInstant(v.requestedAt))return {error:'slot_expired'};

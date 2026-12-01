@@ -15,7 +15,8 @@ function dateText(value,now=new Date()){
 function notice(item){
  const kind=item.targetKind;
  const category=kind==='businesscase'?'business':kind==='merchant'?'merchant':['booking','merchant-booking'].includes(kind)?'booking':['publication','publication-expiry','industry'].includes(kind)?'review':['points-ledger','points-reward','points-appeal','commerce','promotion'].includes(kind)?'points':'other';
- return {...item,category,icon:{business:'calendar',merchant:'store',booking:'calendar',review:'review',points:'points',other:'bell'}[category],dateText:dateText(item.createdAt)};
+ const body=kind==='merchant'&&item.body==='已收到资料，等待核验'?'申请已进入人工核验，请查看进度。':item.body;
+ return {...item,body,category,icon:{business:'calendar',merchant:'store',booking:'calendar',review:'review',points:'points',other:'bell'}[category],dateText:dateText(item.createdAt)};
 }
 function contact(item){
  const [topic,topicIcon]=Object.prototype.hasOwnProperty.call(topics,item.type)?topics[item.type]:['',''];

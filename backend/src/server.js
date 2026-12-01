@@ -332,7 +332,18 @@ function createApp({repo,areas,charityEnabled=false,charityFundraisingOrigins=nu
    return json(res,200,{ok:true,status:'closed'});
   }
   if(m==='POST'&&p==='/api/v1/merchant-applications'){const uid=await user(req);await repo.assertTrust?.(uid,'publish',{type:'merchant'});const v={...merchant(await body(req),await activeAreas()),...(testData(req)?{isTest:true}:{})};if(!await canSubmit('merchant'))fail(403,'CATEGORY_CLOSED','商家入驻已暂停');return json(res,201,{application:await repo.createMerchant(uid,v)});}
-  if(m==='GET'&&p==='/api/v1/me/merchant-application'){return json(res,200,{application:await repo.myMerchant(await user(req))});}
+  if(m==='GET'&&p==='/api/v1/me/merchant-application'){
+   const uid=await user(req),id=url.searchParams.get('id');
+   if(id!==null&&!uuid(id))fail(400,'INVALID_ID','申请编号错误');
+   const application=await repo.myMerchant(uid,id);
+   if(id&&!application)fail(404,'APPLICATION_NOT_FOUND','该入驻申请不存在');
+   if(application?.reviewerNote)application.reviewerNote=require('./trust-policy').redact(application.reviewerNote);
+   return json(res,200,{application});
+  }
+  if(m==='GET'&&p==='/api/v1/me/merchant-applications'){
+   const uid=await user(req),cursor=require('./cursor-page'),options=cursor.options(url);
+   return json(res,200,cursor.pack(await repo.myMerchantApplications(uid,options),options));
+  }
   // Merchant activation requires an administrator's manual verification decision.
   if(m==='POST'&&/^\/api\/v1\/merchant-applications\/[0-9a-f-]{36}\/evidence$/i.test(p)){
    if(production)fail(503,'MERCHANT_EVIDENCE_NOT_READY','正式环境暂不收集资质资料，请联系平台进行线下核验');

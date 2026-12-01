@@ -24,7 +24,7 @@ function pgOperations(pool){
   async mayUploadMerchantLicense(uid,aid){return !!(await one("SELECT id FROM merchant_applications WHERE id=$1 AND user_id=$2 AND status IN ('pending','in_review','needs_documents')",[aid,uid]));},
   async saveMerchantLicense(uid,aid,meta){return wrap(async c=>{const row=(await c.query("SELECT license_file_id FROM merchant_applications WHERE id=$1 AND user_id=$2 AND status IN ('pending','in_review','needs_documents') FOR UPDATE",[aid,uid])).rows[0];if(!row)return null;await c.query('INSERT INTO merchant_license_files(id,application_id,sha256,size,content_type) VALUES($1,$2,$3,$4,$5)',[meta.fileId,aid,meta.sha256,meta.size,meta.contentType]);await c.query('UPDATE merchant_applications SET license_file_id=$2,updated_at=now() WHERE id=$1',[aid,meta.fileId]);return {...meta,previousFileId:row.license_file_id};});},
   async merchantLicenseForAdmin(fileId){const x=await one('SELECT f.id AS "fileId",f.application_id AS "applicationId",f.sha256,f.size,f.content_type AS "contentType" FROM merchant_license_files f JOIN merchant_applications a ON a.id=f.application_id AND a.license_file_id=f.id WHERE f.id=$1',[fileId]);return x;},
-  async submitMerchantEvidence(uid,aid,v){return app(await one("UPDATE merchant_applications SET registration_code=$3,license_holder=$4,evidence_reference=$5,current_offline_evidence_id=NULL,status='in_review',updated_at=now() WHERE id=$1 AND user_id=$2 AND status IN ('pending','in_review','needs_documents') RETURNING *",[aid,uid,v.registrationCode,v.licenseHolder,v.evidenceReference]));},
+  async submitMerchantEvidence(uid,aid,v){return app(await one("UPDATE merchant_applications SET registration_code=$3,license_holder=$4,evidence_reference=$5,current_offline_evidence_id=NULL,status='in_review',reviewer_note='',updated_at=now() WHERE id=$1 AND user_id=$2 AND status IN ('pending','in_review','needs_documents') RETURNING *",[aid,uid,v.registrationCode,v.licenseHolder,v.evidenceReference]));},
   async merchantRenewals(opts,scope){
    const rows=await many(`SELECT a.*,e.valid_until,
      COALESCE(e.valid_until,TIMESTAMPTZ '2100-01-01 00:00:00+00')::text AS "_cursorTime"
@@ -75,6 +75,7 @@ function pgOperations(pool){
     VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,[aid,reviewer.accountId,v.source,v.registrationCode,v.licenseHolder,v.evidenceReference,v.summary,v.validUntil])).rows[0];
    const updated=(await c.query(`UPDATE merchant_applications SET registration_code=$2,license_holder=$3,evidence_reference=$4,
     current_offline_evidence_id=$5,status=CASE WHEN $6::boolean THEN status ELSE 'in_review' END,
+    reviewer_note=CASE WHEN $6::boolean THEN reviewer_note ELSE '' END,
     qualification_revoked_at=NULL,
     updated_at=now() WHERE id=$1 RETURNING *`,[aid,v.registrationCode,v.licenseHolder,v.evidenceReference,saved.id,renewal])).rows[0];
    const action=reinstatement?'merchant_qualification_reinstated':renewal?'merchant_qualification_renewed':'merchant_offline_evidence_recorded';

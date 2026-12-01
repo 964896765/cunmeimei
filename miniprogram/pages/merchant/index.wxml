@@ -1,41 +1,105 @@
 <view class="theme-root {{themeClass}}" style="{{themeStyle}}">
- <page-header id="navigation-header" title="{{mode==='apply'?'商家入驻':mode==='status'?'入驻进度':'商家工作台'}}" continuous="{{true}}" large-text="{{displayPreferences.largeText}}" back="{{true}}" native-back="{{true}}"/>
-<view class="container workspace-shell"><feedback-state wx:if="{{loadError}}" kind="error" compact="{{true}}" description="{{loadError}}" action-text="重新读取" bind:action="refresh"/><feedback-state wx:if="{{loading}}" kind="loading" compact="{{true}}" description="正在读取商家资料…"/>
- <view class="merchant-context"><status-badge wx:if="{{!online}}" label="本地演示"/><text class="subtitle">{{mode==='operate'?'管理所属门店、服务与预约':mode==='apply'?'填写主体资料，提交人工核验':'查看入驻资料与处理状态'}}</text></view>
- <view wx:if="{{mode==='apply'}}">
-  <view class="section card"><view class="section-title">申请入驻</view><view class="list-desc">提交基本资料，经后台人工核验后才可管理门店。</view></view>
-  <text class="field-label">商家名称</text><input class="field" maxlength="60" value="{{name}}" placeholder="门店或主体名称" data-field="name" bindinput="input"/>
-  <text class="field-label">经营类型</text><picker mode="selector" range="{{categories}}" bindchange="chooseCategory"><view class="field picker">{{category}} ⌄</view></picker>
-  <text class="field-label">所属地区</text><picker mode="selector" range="{{districts}}" bindchange="chooseDistrict"><view class="field picker">{{district||'请选择区域'}} ⌄</view></picker>
-  <button class="btn" disabled="{{submitting}}" bindtap="submit">{{submitting?'提交中…':'提交入驻申请'}}</button>
- </view>
- <view wx:elif="{{mode==='status'}}">
-  <view class="section card"><view class="section-title">{{request.name}}</view><view class="list-desc">{{request.category}} · {{request.district}}</view><view class="status request-status">{{online?request.statusText:request.status}}</view>
-    <view class="notice">商家资格需要线下核验。填写编号不会自动开通商家权限。</view></view>
-  <view wx:if="{{online && request.status!=='rejected' && request.status!=='approved' && licenseEnabled}}">
-   <text class="field-label">统一社会信用代码 / 注册编号</text><input class="field" maxlength="40" value="{{registrationCode}}" data-field="registrationCode" placeholder="经营主体登记编号" bindinput="input"/>
-   <text class="field-label">登记主体名称</text><input class="field" maxlength="120" value="{{licenseHolder}}" data-field="licenseHolder" placeholder="与线下证照一致" bindinput="input"/>
-   <text class="field-label">线下核验材料编号</text><input class="field" maxlength="200" value="{{evidenceReference}}" data-field="evidenceReference" placeholder="由运营人员提供的核验编号" bindinput="input"/>
-   <button class="btn" bindtap="submitEvidence">提交人工核验资料</button>
-   <view class="section card"><view class="section-title">营业执照材料</view>
-    <view class="list-desc">{{licenseUploaded?'已上传，等待人工核验':'可上传 JPG/PNG，最大 2MB，仅授权运营审核人员可下载。'}}</view>
-    <button class="btn light" disabled="{{uploading}}" bindtap="chooseLicense">{{uploading?'上传中…':licenseUploaded?'重新上传材料':'选择并上传执照图片'}}</button>
-   </view>
-   <view class="notice">请只提交经营主体证照，勿上传身份证或其他无关资料。上传不等于认证通过。开发版尚未进行自动图片安全检测与真实证照鉴伪。</view>
-  </view>
-  <view wx:elif="{{online && !licenseEnabled}}" class="notice">正式环境暂不收集营业执照图片或注册编号，请通过平台公布的线下核验渠道办理。</view>
- </view>
- <view wx:elif="{{mode==='operate'}}">
-  <view class="section-head section"><text class="section-title">我的门店</text><text class="more">{{merchants.length}} 家</text></view>
-  <view class="card" wx:for="{{merchants}}" wx:key="id">
-   <view class="section-title">{{item.name}}</view><view class="list-desc">{{item.category}} · {{item.district}} · 负责人</view><view class="list-desc">服务 {{item.servicesCount||0}} · 待确认 {{item.pendingBookings||0}} · 已完成 {{item.completedBookings||0}}</view>
-   <view wx:if="{{item.qualificationCurrent===false}}" class="notice">{{item.qualificationRevoked?'商家资质已撤销':'商家资质已到期'}}，门店展示和新预约已暂停。请通过平台线下核验渠道申请复核。</view>
-   <view class="merchant-actions"><button class="btn light" data-kind="services" data-id="{{item.id}}" bindtap="goPanel">服务管理</button><button class="btn light" data-kind="bookings" data-id="{{item.id}}" bindtap="goPanel">预约处理</button></view>
-  </view>
-  <view class="notice">服务先提交后台审核，通过后才对外展示。预约只是业务意向，不涉及收款或资金结算。</view>
- </view>
- <view wx:else=""><view class="section card"><view class="section-title">演示经营面板</view><view class="list-desc">本地示例门店 · {{demoBookings}} 条本机演示预约</view></view><text class="field-label">门店公告</text><textarea class="field-area" maxlength="200" value="{{notice}}" data-field="notice" bindinput="input"/><button class="btn" bindtap="saveNotice">保存演示公告</button><view class="preview-link" bindtap="back">返回申请状态</view></view>
- <view wx:if="{{!online && mode!=='demo'}}" class="preview-link" bindtap="demo">查看演示经营面板 →</view>
-</view>
+ <page-header id="navigation-header" title="{{mode==='history'?'入驻申请记录':mode==='apply'?'商家入驻':mode==='status'?'入驻进度':'商家工作台'}}" continuous="{{true}}" large-text="{{displayPreferences.largeText}}" native-back="{{true}}" back="{{true}}"/>
+ <view class="container workspace-shell">
+  <feedback-state wx:if="{{loadError&&mode!=='history'}}" kind="error" compact="{{true}}" description="{{loadError}}" action-text="重新读取" bind:action="refresh"/>
+  <feedback-state wx:if="{{loading&&mode!=='history'}}" kind="loading" compact="{{true}}" description="正在读取商家资料…"/>
+  <view class="merchant-context"><status-badge wx:if="{{!online}}" label="本地演示"/></view>
 
+  <view wx:if="{{mode==='history'}}">
+   <feedback-state wx:if="{{historyError||loadError}}" kind="error" compact="{{true}}" description="{{historyError||loadError}}" action-text="重新读取" bind:action="refresh"/>
+   <feedback-state wx:elif="{{loading&&!records.length}}" kind="loading" compact="{{true}}" description="正在查找本人入驻申请…"/>
+   <feedback-state wx:elif="{{loaded&&!records.length}}" kind="empty" description="还没有提交过商家入驻申请。"/>
+   <button wx:for="{{records}}" wx:key="id" class="card application-row" bindtap="openApplication" data-id="{{item.id}}">
+    <view class="application-row-main"><text class="section-title">{{item.name}}</text><text class="list-desc">{{item.district}} · {{item.createdText}}</text></view>
+    <status-badge label="{{item.statusText}}" status="{{item.status}}"/><text aria-hidden="true">›</text>
+   </button>
+   <button wx:if="{{nextCursor}}" class="btn light" loading="{{historyLoading}}" disabled="{{historyLoading}}" bindtap="moreHistory">继续加载</button>
+  </view>
+
+  <view wx:elif="{{mode==='apply'&&loaded}}">
+   <view class="section card">
+    <view class="section-title">{{canReapply?'修改资料重新申请':'申请入驻'}}</view>
+    <view class="list-desc">提交门店基本资料，经人工核验后可使用门店工作台。</view>
+    <view wx:if="{{online&&!publishingApproved}}" class="notice">平台暂未开放新申请。已提交的申请可继续查看办理进度。</view>
+   </view>
+   <block wx:if="{{!online||publishingApproved}}">
+   <text class="field-label">商家名称</text><input class="field" maxlength="60" value="{{name}}" placeholder="门店或主体名称" data-field="name" bindinput="input"/>
+   <text class="field-label">经营类型</text><picker mode="selector" range="{{categories}}" bindchange="chooseCategory"><view class="field picker">{{category}} ⌄</view></picker>
+   <text class="field-label">所属地区</text><picker mode="selector" range="{{districts}}" bindchange="chooseDistrict"><view class="field picker">{{district||'请选择区域'}} ⌄</view></picker>
+   <button wx:if="{{needsPhone}}" class="btn light" bindtap="openVerification">前往验证手机号</button>
+   <button class="btn" loading="{{submitting}}" disabled="{{submitting||loading||(online&&(!publishingApproved||!district))}}" bindtap="submit">提交入驻申请</button>
+   </block>
+   <button wx:if="{{canReapply}}" class="btn light" disabled="{{submitting}}" bindtap="cancelReapply">返回审核结果</button>
+   <button wx:elif="{{online}}" class="btn light" bindtap="openHistory">查看入驻申请记录</button>
+  </view>
+
+  <view wx:elif="{{mode==='status'&&request}}">
+   <view class="section card application-card">
+    <view class="application-heading"><view class="section-title">{{request.name}}</view><status-badge wx:if="{{online}}" label="{{request.statusText}}" status="{{request.status}}"/><text wx:else>{{request.status}}</text></view>
+    <view class="list-desc">{{request.category}} · {{request.district}}</view>
+    <view wx:if="{{online}}" class="application-meta">
+     <view class="application-number"><text class="field-label">申请编号</text><text selectable="true">{{request.id}}</text></view>
+     <button class="btn light" bindtap="copyNumber" aria-label="复制当前申请编号">复制编号</button>
+    </view>
+    <view wx:if="{{request.createdText}}" class="notice">提交于 {{request.createdText}}</view>
+    <view wx:if="{{request.updatedText}}" class="notice">最近更新 {{request.updatedText}}</view>
+   </view>
+   <view wx:if="{{online}}" class="section card">
+    <view class="section-title">当前办理说明</view>
+    <view class="list-desc">{{request.nextStep}}</view>
+    <view wx:if="{{request.received&&request.status==='in_review'}}" class="notice">核验材料已登记，等待审核结果。</view>
+    <view wx:if="{{request.note}}" class="review-reply"><text class="field-label">审核答复</text><text selectable="true">{{request.note}}</text></view>
+    <view class="merchant-actions">
+     <button class="btn light" loading="{{loading}}" disabled="{{loading||savingEvidence||uploading}}" bindtap="refresh">刷新办理进度</button>
+     <button class="btn light" bindtap="toggleSupport" aria-expanded="{{supportOpen}}">联系平台核验</button>
+    </view>
+   </view>
+
+   <view wx:if="{{online&&licenseEnabled&&request.status!=='rejected'&&request.status!=='approved'}}" class="section card">
+    <view class="section-title">补充核验资料</view>
+    <text class="field-label">统一社会信用代码 / 注册编号</text><input class="field" maxlength="40" value="{{registrationCode}}" data-field="registrationCode" placeholder="经营主体登记编号" bindinput="input"/>
+    <text class="field-label">登记主体名称</text><input class="field" maxlength="120" value="{{licenseHolder}}" data-field="licenseHolder" placeholder="与线下证照一致" bindinput="input"/>
+    <text class="field-label">线下核验材料编号</text><input class="field" maxlength="200" value="{{evidenceReference}}" data-field="evidenceReference" placeholder="由核验人员提供的材料编号" bindinput="input"/>
+    <button class="btn" loading="{{savingEvidence}}" disabled="{{loading||savingEvidence||uploading}}" bindtap="submitEvidence">提交人工核验资料</button>
+    <view class="notice">{{licenseUploaded?'已上传执照图片，等待核验。':'执照图片支持 JPG、PNG，单张不超过 2 MB。请勿附带身份证或其他无关资料。'}}</view>
+    <button class="btn light" loading="{{uploading}}" disabled="{{loading||uploading||savingEvidence}}" bindtap="chooseLicense">{{licenseUploaded?'重新上传执照图片':'选择并上传执照图片'}}</button>
+   </view>
+   <button wx:if="{{online&&request.status==='approved'&&merchants.length}}" class="btn" bindtap="openWorkbench">进入商家工作台</button>
+   <button wx:if="{{canReapply&&publishingApproved}}" class="btn" bindtap="startReapply">修改资料重新申请</button>
+   <button wx:elif="{{targeted&&request.status==='rejected'}}" class="btn light" bindtap="openWorkbench">查看当前办理</button>
+   <view wx:elif="{{canReapply&&!publishingApproved}}" class="notice">当前暂未开放重新申请，可联系平台核对审核答复。</view>
+   <button wx:if="{{online}}" class="btn light" bindtap="openHistory">查看入驻申请记录</button>
+  </view>
+
+  <view wx:elif="{{mode==='operate'}}">
+   <view class="section-head section"><text class="section-title">我的门店</text><text class="more">{{merchants.length}} 家</text></view>
+   <view class="card" wx:for="{{merchants}}" wx:key="id">
+    <view class="section-title">{{item.name}}</view><view class="list-desc">{{item.category}} · {{item.district}} · 负责人</view>
+    <view wx:if="{{item.validUntilText}}" class="list-desc">资质有效至 {{item.validUntilText}}</view>
+    <view class="list-desc">服务 {{item.servicesCount||0}} · 待确认 {{item.pendingBookings||0}} · 已完成 {{item.completedBookings||0}}</view>
+    <view wx:if="{{item.qualificationCurrent===false}}" class="notice">{{item.qualificationRevoked?'商家资质已撤销':'商家资质已到期'}}，门店展示和新预约已暂停。可联系平台申请复核。</view>
+    <view class="merchant-actions"><button class="btn light" data-kind="services" data-id="{{item.id}}" bindtap="goPanel">服务管理</button><button class="btn light" data-kind="bookings" data-id="{{item.id}}" bindtap="goPanel">预约处理</button></view>
+   </view>
+   <view class="notice">服务审核通过后对外展示。预约用于登记服务意向。</view>
+   <view class="merchant-actions">
+    <button class="btn light" bindtap="openHistory">入驻申请记录</button>
+    <button class="btn light" bindtap="toggleSupport" aria-expanded="{{supportOpen}}">联系平台核验</button>
+   </view>
+  </view>
+
+  <view wx:elif="{{mode==='demo'}}"><view class="section card"><view class="section-title">演示经营面板</view><view class="list-desc">本地示例门店 · {{demoBookings}} 条本机演示预约</view></view><text class="field-label">门店公告</text><textarea class="field-area" maxlength="200" value="{{notice}}" data-field="notice" bindinput="input"/><button class="btn" bindtap="saveNotice">保存演示公告</button><view class="preview-link" bindtap="back">返回申请状态</view></view>
+
+  <view wx:if="{{online&&supportOpen}}" class="section card verification-support" id="verification-support">
+   <view class="section-title">联系平台核验</view>
+   <view class="list-desc">联系时请提供门店名称和申请编号。平台会核对经营主体名称、统一社会信用代码或登记编号及经营范围。补充材料以审核答复为准。</view>
+   <view wx:if="{{!licenseEnabled}}" class="notice">当前证照由核验人员线下受理，办理状态可在此页查询。</view>
+   <feedback-state wx:if="{{supportError}}" kind="error" compact="{{true}}" description="{{supportError}}" action-text="重新读取联系方式" bind:action="loadSupport"/>
+   <view wx:elif="{{supportLoading}}" class="notice">正在读取平台联系方式…</view>
+   <view wx:elif="{{!support.phone&&!support.email}}" class="notice">暂无法读取平台联系电话或邮箱，可提交使用反馈。</view>
+   <view wx:if="{{support.phone}}" class="support-contact"><text selectable="true">{{support.phone}}</text><button class="btn light" bindtap="callSupport">拨打平台电话</button></view>
+   <view wx:if="{{support.email}}" class="support-contact"><text selectable="true">{{support.email}}</text><button class="btn light" bindtap="copyEmail">复制平台邮箱</button></view>
+   <button class="btn light" open-type="feedback">反馈办理问题</button>
+  </view>
+  <view wx:if="{{!online&&mode!=='demo'}}" class="preview-link" bindtap="demo">查看演示经营面板 →</view>
+ </view>
 </view>

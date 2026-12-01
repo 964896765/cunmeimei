@@ -87,12 +87,28 @@ test('personal administration and offline merchant review use PostgreSQL, role g
   await assert.rejects(pool.query("UPDATE merchant_members SET role='owner' WHERE user_id=$1 AND merchant_id=$2",[historicalUser,merchantId]),{code:'23505'});
   assert.equal((await pool.query('SELECT role,status FROM merchant_members WHERE user_id=$1',[historicalUser])).rows[0].role,'manager');
 
+  const ownerToken = crypto.randomBytes(32).toString('base64url');
+  await repo.newSession(user,crypto.createHash('sha256').update(ownerToken).digest('hex'),new Date(Date.now()+3600000).toISOString());
+  const intakeAuth={bearer:ownerToken};
+  const own=(await request('/api/v1/me/merchant-application?id='+merchant.id,{auth:intakeAuth})).data.application;
+  assert.equal(own.id,merchant.id);
+  assert.equal(own.status,'approved');
+  assert.ok(own.updatedAt);
+  const intakeList=(await request('/api/v1/me/merchant-applications',{auth:intakeAuth})).data.items;
+  assert.deepEqual(intakeList.map(item=>item.id),[merchant.id]);
+  assert.ok(!Object.hasOwn(intakeList[0],'registrationCode'));
+  const intakeNotices=(await request('/api/v1/me/notifications',{auth:intakeAuth})).data.items;
+  assert.ok(intakeNotices.some(item=>item.targetKind==='merchant'&&item.targetId===merchant.id&&item.body==='入驻审核通过'));
+  const otherToken = crypto.randomBytes(32).toString('base64url');
+  await repo.newSession(historicalUser,crypto.createHash('sha256').update(otherToken).digest('hex'),new Date(Date.now()+3600000).toISOString());
+  const otherIntake={auth:{bearer:otherToken}};
+  assert.equal((await request('/api/v1/me/merchant-application?id='+merchant.id,otherIntake)).status,404);
+  assert.deepEqual((await request('/api/v1/me/merchant-applications',otherIntake)).data.items,[]);
+
   const services = await pool.query(`INSERT INTO service_catalog(merchant_id,title,district)
     SELECT $1,'隔离分页服务 '||i,'中心街道' FROM generate_series(1,105) i RETURNING id`,[merchantId]);
   await pool.query(`INSERT INTO booking_requests(user_id,service_id,requested_at,status)
     SELECT $1,id,now(),'completed' FROM service_catalog WHERE merchant_id=$2`,[historicalUser,merchantId]);
-  const ownerToken = crypto.randomBytes(32).toString('base64url');
-  await repo.newSession(user,crypto.createHash('sha256').update(ownerToken).digest('hex'),new Date(Date.now()+3600000).toISOString());
   for(const resource of ['services','bookings']){
     const root = '/api/v1/merchants/'+merchantId+'/'+resource;
     const auth = {bearer:ownerToken};

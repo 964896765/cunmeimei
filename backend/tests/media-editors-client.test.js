@@ -12,7 +12,7 @@ function editor(name){
  const post={id:'post',type:'used',title:'本地测试发布',detail:'足够完整的本地测试发布内容',district:'中心街道',canEdit:true,canWithdraw:true,imageIds:[]};
  if(name==='my-posts'){page.data.items=[post];page.data.editing=true;page.data.editForm={...post,revision:1,attributes:{},price:'10',photos:[],originalImageIds:[]};}
  if(name==='merchant-services'){page.data.items=[{...post,id:'service'}];page.data.merchantId='merchant';page.data.canEdit=true;page.data.editingId='service';}
- if(name==='merchant'){page.data.request={id:'application-one'};page.data.licenseEnabled=true;api.uploadLicense=async(...args)=>calls.push({license:args});}
+ if(name==='merchant'){page.data.request={id:'application-one',status:'pending'};page.data.licenseEnabled=true;api.uploadLicense=async(...args)=>calls.push({license:args});}
  const event=id=>({currentTarget:{dataset:{id}}});
  return {page,api,wx,calls,pickers,modals,toasts,reads,event,post,switchOwner(){uid='two';token='token-two';}};
 }
@@ -70,7 +70,7 @@ test('service loading failure is distinct from a legitimate zero service count',
  const c=editor('merchant-services');c.api.request=async()=>{throw Error('服务列表暂不可用');};await c.page.load();assert.equal(c.page.data.loading,false);assert.equal(c.page.data.loadError,'服务列表暂不可用');
 });
 test('license chooser cannot upload old materials to a replacement application',async()=>{
- const c=editor('merchant');c.page.chooseLicense();c.page.data.request={id:'application-two'};await c.pickers[0].success({tempFiles:[{tempFilePath:'old-license',size:200}]});assert.equal(c.reads.length,0);assert.equal(c.calls.length,0);
+ const c=editor('merchant');c.page.chooseLicense();c.page.data.request={id:'application-two',status:'pending'};await c.pickers[0].success({tempFiles:[{tempFilePath:'old-license',size:200}]});assert.equal(c.reads.length,0);assert.equal(c.calls.length,0);
 });
 test('account switching during license read prevents any evidence upload',async()=>{
  const c=editor('merchant');c.page.chooseLicense();c.pickers[0].success({tempFiles:[{tempFilePath:'old-license',size:200}]});c.switchOwner();await c.reads[0].success({data:new ArrayBuffer(10)});assert.equal(c.calls.length,0);assert.equal(c.toasts.length,0);

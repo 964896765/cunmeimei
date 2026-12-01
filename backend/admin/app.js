@@ -77,7 +77,7 @@ async function openTask(kind,id){
   else {
    root.append(cell('p','主体：'+(d.licenseHolder||'未提交')+'；登记编号：'+(d.registrationCode||'未提交')+'；材料引用：'+(d.evidenceReference||'未提交')));
    if(d.licenseFileId){const link=cell('a','查看私有证照材料（审计）');link.href='/admin/api/licenses/'+d.licenseFileId;link.target='_blank';link.rel='noopener';root.append(link);}
-   if(canAdmin('operations'))for(const status of ['in_review','needs_documents','rejected'])actions.append(button({in_review:'标记初审',needs_documents:'要求补材料',rejected:'拒绝申请'}[status],async()=>{const reason=await adminPrompt('填写审核说明');if(reason)await finish('/admin/api/review',{target:'merchant',id,status,reason},'处理商家材料');}));
+   if(canAdmin('operations'))for(const status of ['in_review','needs_documents','rejected'])actions.append(button({in_review:'标记初审',needs_documents:'要求补材料',rejected:'拒绝申请'}[status],async()=>{const reason=await adminPrompt('填写给申请人看的审核答复');if(reason)await finish('/admin/api/review',{target:'merchant',id,status,reason},'处理商家材料');}));
    if(currentAdminAccount)root.append(offlineEvidenceEditor({...d,id},()=>openTask(kind,id)));
    if(d.status==='in_review'&&d.registrationCode&&d.licenseHolder&&d.evidenceReference&&(!currentAdminAccount||d.offlineEvidenceId))actions.append(button('人工核验后开通',async()=>{const note=await adminPrompt('记录实际完成的主体与业务资质核验依据');if(note)await finish('/admin/api/approve-merchant',{id,note,manuallyVerified:true,evidenceId:d.offlineEvidenceId||null},'人工确认开通');}));
   }
@@ -211,7 +211,7 @@ async function reload(){
   if(x.licenseFileId&&/^[a-f0-9-]{36}$/i.test(x.licenseFileId)){
    const link=cell('a','下载私有证照图片（仅管理员）');link.href='/admin/api/licenses/'+x.licenseFileId;link.rel='noopener';r.append(link);
   }
-  if(canAdmin('operations'))for(const [status,label] of [['in_review','标记初审'],['needs_documents','需要补充资料'],['rejected','拒绝申请']])actions.append(button(label,async()=>{const reason=await adminPrompt('审核备注')||'';await process('/admin/api/review',{target:'merchant',id:x.id,status,reason},label);},status==='rejected'));
+  if(canAdmin('operations'))for(const [status,label] of [['in_review','标记初审'],['needs_documents','需要补充资料'],['rejected','拒绝申请']])actions.append(button(label,async()=>{const reason=await adminPrompt('填写给申请人看的审核答复');if(reason)await process('/admin/api/review',{target:'merchant',id:x.id,status,reason},label);},status==='rejected'));
   if(canRole('verifier')&&currentAdminAccount)r.append(offlineEvidenceEditor(x));
   if(canRole('verifier')&&x.status==='in_review'&&x.registrationCode&&x.licenseHolder&&x.evidenceReference&&(!currentAdminAccount||x.offlineEvidenceId)){
    actions.append(button('人工核验后开通',async()=>{

@@ -12,7 +12,7 @@ const businessEntries=[
 const businessLinks={
  dealings:[['我发起的申请','咨询、岗位申请和报名','/pages/industry/index?tab=sent&group=dealings'],['收到的申请','接受、回复或结束申请','/pages/industry/index?tab=received&group=dealings'],['消息与会话','联系申请和后续沟通','messages']],
  materials:[['行业资质','主体核验和审核说明','/pages/industry/index?tab=credentials&group=materials'],['发布草稿','继续编辑本机或账号草稿','/pages/drafts/index'],['发布须知','核对发布要求、审核规则和发布者责任','/pages/legal/index?kind=publication']],
- progress:[['双方业务进度','时间约定、完成与取消','/pages/business/index?filter=active'],['我的预约','查看我发出的预约与服务记录','/pages/my-bookings/index'],['普通信息发布进度','查看审核、重新提交或结束展示','/pages/my-posts/index'],['行业项目进度','查看行业申报和审核','/pages/industry/index?tab=mine&group=progress']],
+ progress:[['双方业务进度','时间约定、完成与取消','/pages/business/index?filter=active'],['我的预约','查看我发出的预约与服务记录','/pages/my-bookings/index'],['普通信息发布进度','查看审核、重新提交或结束展示','/pages/my-posts/index'],['行业项目进度','查看行业申报和审核','/pages/industry/index?tab=mine&group=progress'],['商家入驻进度','查询本人申请和核验答复','/pages/merchant/index?view=history']],
  aftercare:[['业务反馈','查看履约问题和处理进度','/pages/business/index?filter=disputed'],['已结束的业务','查看完成或取消后的记录','/pages/business/index?filter=closed'],['举报与答复','查看行业项目举报结果','/pages/industry/index?tab=reports&group=aftercare']]
 };
 Page({

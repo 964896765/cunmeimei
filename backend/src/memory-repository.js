@@ -64,8 +64,9 @@ function createMemoryRepository(){
   return clone(x);
  },
  async withdrawPublication(uid,pid){const x=pubs.find(x=>x.id===pid&&x.userId===uid&&['pending','published'].includes(x.status));if(!x)return false;x.status='closed';x.withdrawnAt=when();audits.push({action:'user_withdraw',id:pid,time:when()});return true;},
- async createMerchant(uid,v){const old=apps.find(x=>x.userId===uid&&['pending','in_review','needs_documents'].includes(x.status));if(old)return clone(old);const x={id:id(),userId:uid,...v,status:'pending',createdAt:when()};apps.unshift(x);return clone(x);},
- async myMerchant(uid){return clone(apps.find(x=>x.userId===uid)||null);},
+ async createMerchant(uid,v){const old=apps.find(x=>x.userId===uid&&['pending','in_review','needs_documents'].includes(x.status));if(old)return clone(old);const x={id:id(),userId:uid,...v,status:'pending',createdAt:when(),updatedAt:when()};apps.unshift(x);return clone(x);},
+ async myMerchant(uid,id=null){return clone(apps.find(x=>x.userId===uid&&(!id||x.id===id))||null);},
+ async myMerchantApplications(uid,opts){return require('./cursor-page').memory(clone(apps.filter(x=>x.userId===uid).map(({id,name,category,district,status,createdAt,updatedAt})=>({id,name,category,district,status,createdAt,updatedAt}))),opts);},
  async createBooking(uid,v){const s=services.find(x=>x.id===v.serviceId&&x.status==='published'&&(!regions.length||regions.some(r=>r.name===x.district&&r.enabled)));if(!s)return null;
   const instant=Date.now();for(const b of bookings){if(b.status==='pending_confirm'&&Date.parse(b.holdExpiresAt||'2099-01-01T00:00:00Z')<=instant)b.status='expired';}
   const occupied=bookings.find(b=>b.serviceId===v.serviceId&&b.requestedAt===v.requestedAt&&['pending_confirm','confirmed'].includes(b.status));
@@ -82,7 +83,7 @@ function createMemoryRepository(){
   x.status='cancelled';return true;},
  async queue(){return {publications:clone(pubs.filter(x=>x.status==='pending')),merchantApplications:clone(apps.filter(x=>['pending','in_review','needs_documents'].includes(x.status)))};},
  async reviewPublication(pid,status,reason){const x=pubs.find(x=>x.id===pid&&x.status==='pending');if(!x)return false;x.status=status;x.moderationReason=reason;audits.push({action:status,id:pid,time:when()});return true;},
- async reviewMerchant(pid,status,note){const x=apps.find(x=>x.id===pid&&['pending','in_review','needs_documents'].includes(x.status));if(!x)return false;x.status=status;x.reviewerNote=note;audits.push({action:status,id:pid,time:when()});return true;},
+ async reviewMerchant(pid,status,note){const x=apps.find(x=>x.id===pid&&['pending','in_review','needs_documents'].includes(x.status));if(!x)return false;x.status=status;x.reviewerNote=note;x.updatedAt=when();audits.push({action:status,id:pid,time:when()});return true;},
  async stats(){return {pendingPublications:pubs.filter(x=>x.status==='pending').length,published:pubs.filter(x=>x.status==='published').length,merchantApplications:apps.length,users:users.size};},
  async addTestService(v){const x={id:id(),status:'published',...v};services.push(x);return x;},
  async recordAdminAccess(event){audits.push({action:'admin_access',...clone(event),time:when()});},

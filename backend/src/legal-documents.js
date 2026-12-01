@@ -17,6 +17,7 @@ function documents(config = {}) {
  const contactAddress = String(config.contactAddress || process.env.PLATFORM_CONTACT_ADDRESS || '').trim();
  const contactPhone = String(config.contactPhone || process.env.PLATFORM_CONTACT_PHONE || '').trim();
  const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail);
+ const validPhone = /^\+?[\d][\d ()-]{5,22}$/.test(contactPhone) && contactPhone.replace(/\D/g,'').length >= 7;
  const configured = operatorName.length >= 2 && operatorName.length <= 120 && validEmail;
  const values = {
   OPERATOR:operatorName || OPERATOR,
@@ -29,10 +30,10 @@ function documents(config = {}) {
  const terms = render(termsTemplate);
  const privacy = render(privacyTemplate);
  const productionReady = configured && contactAddress.length >= 5 && contactAddress.length <= 250 &&
-   /^\+?[\d][\d ()-]{5,22}$/.test(contactPhone) && contactPhone.replace(/\D/g,'').length >= 7 &&
+   validPhone &&
    !/\{\{[A-Z_]+\}\}|【(?:填写|待补充)[^】]*】/.test(terms + privacy);
  const hash = crypto.createHash('sha256').update(JSON.stringify([TERMS,PRIVACY,terms,privacy])).digest('hex');
- return {brand:BRAND,configured,productionReady,operatorName,contactEmail,termsVersion:TERMS,privacyVersion:PRIVACY,hash,terms,privacy};
+ return {brand:BRAND,configured,productionReady,operatorName,contactEmail,contactPhone:validPhone?contactPhone:'',termsVersion:TERMS,privacyVersion:PRIVACY,hash,terms,privacy};
 }
 
 function consent(value, docs) {
