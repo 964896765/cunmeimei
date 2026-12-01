@@ -11,7 +11,7 @@
 .nav-logo { position:absolute; display:block; width:var(--header-logo-image-width,100%); height:var(--header-logo-image-height,100%); left:var(--header-logo-offset-x,0); top:var(--header-logo-offset-y,0); }
 .nav-action { position:absolute; top:0; bottom:0; display:flex; align-items:center; justify-content:flex-end; min-width:44px; min-height:44px; margin:0; padding:0 4px; border:0; background:transparent; color:var(--link); font-size:28rpx; line-height:1.5; }
 .nav-back:active,.nav-action:active { opacity:.65; }
-.nav-action[disabled] { opacity:.45; }
+.nav-action.is-disabled { opacity:.45; }
 .header-large-text .nav-title { font-size:40rpx; }
 .header-large-text .nav-action { font-size:32rpx; }
 

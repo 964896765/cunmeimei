@@ -10,8 +10,8 @@
  <view class="auth-brand"><view class="auth-logo-frame"><image class="auth-logo" src="/assets/brand-butterfly-transparent.png" mode="aspectFill"/></view><view class="brand">青方睐村美美</view><view class="intro">身边生活 · 简单相遇</view></view>
  <view class="login-card">
   <view class="login-methods" role="group" aria-label="登录方式">
-   <button id="login-mode-wechat" class="{{mode==='wechat'?'selected':''}}" data-mode="wechat" bindtap="chooseMode" aria-pressed="{{mode==='wechat'}}" disabled="{{busy}}">微信快捷登录</button>
-   <button id="login-mode-sms" class="{{mode==='sms'?'selected':''}}" data-mode="sms" bindtap="chooseMode" aria-pressed="{{mode==='sms'}}" disabled="{{busy}}">手机注册登录</button>
+   <button id="login-mode-wechat" class="login-method {{mode==='wechat'?'selected':''}} {{busy?'is-disabled':''}}" data-mode="wechat" bindtap="chooseMode" aria-pressed="{{mode==='wechat'}}" disabled="{{busy}}">微信快捷登录</button>
+   <button id="login-mode-sms" class="login-method {{mode==='sms'?'selected':''}} {{busy?'is-disabled':''}}" data-mode="sms" bindtap="chooseMode" aria-pressed="{{mode==='sms'}}" disabled="{{busy}}">手机注册登录</button>
   </view>
   <view wx:if="{{loading||loadError}}" class="login-status">
    <view class="login-connection" role="status">{{loading?'正在连接登录服务…':loadError}}</view>
@@ -32,6 +32,6 @@
   </view>
   <view wx:if="{{error}}" class="login-feedback" role="status">{{error}}</view>
  </view>
- <button class="guest-button" bindtap="guest">游客浏览<text aria-hidden="true">›</text></button>
+ <button class="guest-button" bindtap="guest">游客浏览<text class="guest-arrow" aria-hidden="true">›</text></button>
  <button wx:if="{{docs.localPreview&&!loading&&!loadError}}" id="local-preview-login" class="preview-button" disabled="{{busy}}" loading="{{busy}}" bindtap="previewLogin">进入本机测试账号</button>
 </view>

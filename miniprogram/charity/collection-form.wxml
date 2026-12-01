@@ -1,6 +1,6 @@
 <view class="section-card collection-form">
  <view class="section-title panel-title"><charity-symbol name="checklist"/>筹集信息</view>
- <feedback-state wx:if="{{error||detailError||participationError}}" kind="error" compact="{{true}}" description="{{error||detailError||participationError}}" action-text="重试" bind:action="retryOversight"/>
+ <feedback-state wx:if="{{detailError||participationError}}" kind="error" compact="{{true}}" description="{{detailError||participationError}}" action-text="重试" bind:action="retryOversight"/>
  <view wx:if="{{aidSent||pending}}" class="charity-callout" role="status">{{aidSent?'援助需求已提交，可查询处理进度。':'此项目已有援助记录正在处理。'}}<button class="link" bindtap="resetAidProject" disabled="{{busy}}">{{aidSent?'登记其他援助需求':'改为由机构协助匹配'}}</button></view>
  <block wx:else>
   <view class="feedback-form-row"><text>筹集类型 <text class="required">*</text></text><view class="choice-row">
@@ -36,7 +36,6 @@
  <view class="aid-consent"><checkbox-group bindchange="aidConsentInput"><label><checkbox value="aid" checked="{{aidConsent}}" color="#a33143" disabled="{{busy}}"/><text>我已阅读申请确认及隐私说明，承诺所填信息真实、完整、有效。{{aidFor==='other'?'我已取得对方授权。':''}}</text></label></checkbox-group></view>
  <view class="inline-tools aid-reading"><button class="link" bindtap="openAidConsent">援助申请确认</button><button class="link" bindtap="showPrivacy">隐私说明</button></view>
  <view class="charity-callout inline-disclosure aid-compliance"><charity-symbol name="info"/><text>合规提示</text><view>公益资金由具备资质的合作机构依法管理。证件、病历或收款信息请通过机构官方渠道提交。</view></view>
- <view wx:if="{{ready&&!enabled}}" class="notice">合作机构完成核验后开放登记。遇到紧急困难，可联系所在地街道、乡镇或民政部门。</view>
  <button class="btn reference-submit" data-action="request" bindtap="participate" disabled="{{!enabled||!!error||!!detailError||!aidChoice||!regionCode||supportDetail.length<2||draft.length<8||!aidConsent||busy||detailLoading||participationBusy||!!participationError||(detailId&&(!detail.aidRegion||detail.status!=='open'))}}">{{busy?'正在提交…':'提交援助需求'}}</button>
 </block>
 </view>

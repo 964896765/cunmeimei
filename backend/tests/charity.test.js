@@ -1,5 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),crypto=require('node:crypto');
+const fs=require('node:fs'),vm=require('node:vm');
 const {createApp}=require('../src/server');
 const {createMemoryRepository}=require('../src/memory-repository');
 const {assertIsolatedDatabase}=require('../src/test-database-guard');
@@ -21,6 +22,39 @@ async function client(t,app){
 }
 const post=(body,auth={})=>({method:'POST',body,...auth});
 const dev=(request,user)=>request('/api/v1/dev/login',post({devUser:user})).then(r=>r.data.token);
+
+test('charity collection waits for current availability and closes the form if the server stops intake',async()=>{
+ const pageSource=require.resolve('../../miniprogram/charity/index.js');
+ const calls=[];
+ const api={request:async(method,url)=>{
+  calls.push({method,url});
+  if(method==='GET')return {enabled:true,items:[],aidKinds:{living:'困难家庭'},voteChoices:{},hasMore:false};
+  throw Object.assign(Error('合作机构核验通过后开放'),{code:'CHARITY_PREPARING'});
+ }};
+ let definition;
+ vm.runInNewContext(fs.readFileSync(pageSource,'utf8'),{
+  Page:value=>{definition=value;},
+  require:name=>name.endsWith('/api')?api:name.endsWith('/tab-bar')?{context:()=> 'test-owner'}:
+   name.endsWith('/geography')?require('../../miniprogram/utils/geography'): {},
+  wx:{showModal:options=>options.success({confirm:true})}
+ });
+ const page={...definition,data:{...definition.data,section:'collect',enabled:true,aidChoice:'living',regionCode:'420602',
+  supportDetail:'隔离测试物资',draft:'隔离测试记录只用于验证援助登记状态',aidConsent:true},
+  setData(value){Object.assign(this.data,value);},login:async()=>true,syncAccount(){}};
+ const event={currentTarget:{dataset:{action:'request'}}};
+ await page.participate(event);
+ assert.equal(calls.length,0);
+ await page.loadProjects();
+ assert.equal(page.data.ready,true);
+ assert.equal(page.data.enabled,true);
+ await page.participate(event);
+ assert.equal(page.data.enabled,false);
+ assert.equal(page.data.busy,false);
+ assert.equal(page.data.aidSent,false);
+ await page.participate(event);
+ assert.deepEqual(calls.map(call=>call.method),['GET','POST']);
+});
+
 test('device revocation preserves current and unrelated account sessions, and disabled charity shows preparation',async t=>{
  const repo=createMemoryRepository(),request=await client(t,createApp({repo,areas:['襄城区'],allowDevLogin:true}));
  const current=await dev(request,'session-test-one'),older=await dev(request,'session-test-one'),other=await dev(request,'session-test-two');

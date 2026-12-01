@@ -59,12 +59,22 @@
    <template is="statementList" data="{{detailId,detail,statementTotals,statementMeta,statementsReady,statementsBusy,statementsError,statements,statementOpen,statementsMore,ledgerFilters,ledgerKind,ledgerPeriods,ledgerPeriodLabel,ledgerProjectOptions,ledgerProjectLabel,ledgerProjectMore,ledgerProjectsBusy,ledgerProjectsError}}"/>
   </block>
   <block wx:elif="{{section==='collect'||section==='aid'}}">
-   <include src="./collection-form.wxml"/>
+   <feedback-state wx:if="{{error}}" kind="error" description="{{error}}" action-text="重新加载" bind:action="loadProjects"/>
+   <feedback-state wx:elif="{{!ready}}" kind="loading" description="正在查询援助登记状态…"/>
+   <view wx:elif="{{!enabled}}" class="section-card charity-detail">
+    <view class="section-title">援助登记暂未开放</view>
+    <view class="notice">合作机构完成核验后将在这里开放登记。遇到紧急困难，可联系所在地的乡镇、街道或民政部门。</view>
+    <view class="collection-links">
+     <button class="link" data-section="collection-guide" bindtap="selectSection">查看援助条件 ›</button>
+     <button class="link" data-section="collection-records" bindtap="selectSection">我的筹集记录 ›</button>
+    </view>
+   </view>
+   <block wx:else><include src="./collection-form.wxml"/></block>
   </block>
   <view wx:elif="{{section==='proposal'}}" class="section-card charity-detail">
    <view class="notice">{{activeAction.summary}}</view>
    <feedback-state wx:if="{{error}}" kind="error" description="{{error}}" action-text="重新加载" bind:action="loadProjects"/>
-   <view wx:elif="{{loading}}" class="notice">正在读取公益用途…</view>
+   <view wx:elif="{{!ready}}" class="notice" role="status">正在读取公益用途…</view>
    <view wx:elif="{{!enabled}}" class="charity-callout">爱心传递筹备中，建议提交将在模块开放后提供。</view>
    <view wx:elif="{{proposalSent}}" class="charity-callout" role="status">
     <view>用途建议已提交，等待审核。</view>
@@ -107,7 +117,7 @@
     <view class="notice">以项目公布的受理地区、援助范围和合作机构核验结果为准。证明材料须按受理机构指引提交。</view>
     <view class="charity-callout">平台提供需求登记、进度查询和合规渠道指引。合作机构负责核验、立项、资金审批、执行和公示。</view>
     <view class="notice">请准备受理机构要求的困难情况、所属地区及援助用途说明。通过机构官方渠道提交敏感材料。生活、就医、就学等紧急困难，可咨询所在地乡镇、街道或民政部门。</view>
-    <button class="btn light" data-section="aid" bindtap="selectSection">登记援助需求</button>
+    <button class="btn light" data-section="aid" bindtap="selectSection">查看援助登记状态</button>
     <button class="btn light" data-section="collection-records" bindtap="selectSection">查询我的筹集记录</button>
    </view>
   </block>

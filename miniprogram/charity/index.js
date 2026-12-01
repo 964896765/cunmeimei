@@ -528,9 +528,9 @@ Page({
  proposalInput(e){this.setData({proposalChoice:this.data.aidOptions[Number(e.detail.value)]?.id||''});},
  input(e){this.setData({draft:e.detail.value});},
  async submitProposal(){
-  const {busy,section,draft,proposalChoice,enabled}=this.data;
+  const {busy,section,draft,proposalChoice,enabled,ready,error}=this.data;
   const reason=draft.trim(),version=this.version;
-  if(busy||!enabled||section!=='proposal'||!proposalChoice||reason.length<8)return;
+  if(busy||!ready||!enabled||error||section!=='proposal'||!proposalChoice||reason.length<8)return;
   this.setData({busy:true,actionError:''});
   try{
    if(!await this.login()||this.disposed||this.version!==version)return;
@@ -540,7 +540,7 @@ Page({
      this.disposed||this.version!==version||owner!==tabs.context())return;
    await api.request('POST',root+'/proposals',{reason,purposeCode:proposalChoice,consent:true},true);
    if(!this.disposed&&this.version===version&&owner===tabs.context())this.setData({draft:'',proposalChoice:'',proposalSent:true});
-  }catch(error){if(!this.disposed&&this.version===version)this.setData({actionError:error.message});}
+  }catch(error){if(!this.disposed&&this.version===version)this.setData(error.code==='CHARITY_PREPARING'?{ready:true,enabled:false}:{actionError:error.message});}
   finally{if(!this.disposed)this.setData({busy:false});}
  },
  async participate(e){
@@ -552,7 +552,7 @@ Page({
    {kind,reason:data.aidChoice,aidFor:data.aidFor,aidMethod:data.aidMethod,description:reason,regionCode:data.regionCode,urgency:data.urgency,supportDetail:data.supportDetail.trim(),consent:data.aidConsent}:
    {kind,reason,feedbackType:data.feedbackType,contact:data.feedbackContact.trim(),consent:true};
   if(aid){
-   if(!data.enabled||data.aidSent||!payload.reason||!payload.regionCode||!payload.consent||payload.supportDetail.length<2||reason.length<8||id&&(!data.detail?.aidRegion||data.detail.status!=='open'))return;
+   if(!data.ready||!data.enabled||data.error||data.detailError||data.aidSent||!payload.reason||!payload.regionCode||!payload.consent||payload.supportDetail.length<2||reason.length<8||id&&(!data.detail?.aidRegion||data.detail.status!=='open'))return;
   }else if(!id||!data.detail||action==='vote'&&(!payload.choice||!data.detail.voteOpen||data.alreadyVoted)||kind==='oversight'&&(!payload.feedbackType||reason.length<8))return;
   this.setData({busy:true,actionError:''});
   try{
@@ -570,6 +570,7 @@ Page({
    wx.showToast({title:action==='vote'?'投票已提交':'已提交，可在我的爱心查看',icon:'none'});
    return this.loadDetail();
   }catch(error){if(!this.disposed&&version===this.version){
+   if(aid&&error.code==='CHARITY_PREPARING'){this.setData({ready:true,enabled:false});return;}
    this.setData({actionError:error.message});
    if(['CHARITY_ALREADY_VOTED','CHARITY_VOTE_ENDED','CHARITY_REQUEST_PENDING','CHARITY_CLOSED','CHARITY_AID_UNAVAILABLE'].includes(error.code))return this.loadDetail();
   }}
