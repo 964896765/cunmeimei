@@ -38,6 +38,24 @@ async function requireOpenCategory(c,workflow){
  if(!current?.enabled)fail('CATEGORY_CLOSED','当前业务分类已暂停新发布',403);
 }
 async function visibility(c,id){return (await c.query("SELECT e.*,p.title FROM industry_entries e JOIN industry_public_eligibility ok ON ok.id=e.id JOIN publications p ON p.id=e.id AND p.status='published' AND (p.expires_at IS NULL OR p.expires_at>now()) JOIN service_regions r ON r.name=p.district AND r.enabled WHERE e.id=$1 AND "+require('./public-information-policy').eligibilitySql('p'),[id])).rows[0];}
+async function endIndustryApplications(c,id,response){
+ await c.query("UPDATE contact_requests c SET ended_at=coalesce(ended_at,now()) FROM industry_responses r WHERE r.entry_id=$1 AND c.id=r.id AND c.publication_id=r.entry_id",[id]);
+ const ended=(await c.query("UPDATE industry_responses SET status='ended',response=$2,revision=revision+1 WHERE entry_id=$1 AND status IN ('pending','accepted') RETURNING id,user_id",[id,response])).rows;
+ for(const row of ended)await notify(c,row.user_id,row.id,'业务结束，原申请已同步结束');
+}
+async function lockIndustryForRemoval(c,id){
+ const identity=(await c.query('SELECT user_id FROM industry_entries WHERE id=$1',[id])).rows[0];
+ if(!identity)return null;
+ await c.query('SELECT id FROM app_users WHERE id=$1 FOR NO KEY UPDATE',[identity.user_id]);
+ return (await c.query('SELECT id,user_id,status,revision FROM industry_entries WHERE id=$1 FOR UPDATE',[id])).rows[0];
+}
+async function removeReportedIndustry(c,entry){
+ const notice='平台核查后已关闭本条信息，请通过帮助与反馈联系平台。';
+ await c.query("UPDATE industry_entries SET status='closed',response=$2,source_verified=false,revision=revision+1,updated_at=now() WHERE id=$1",[entry.id,notice]);
+ await c.query("UPDATE publications SET status='closed',moderation_reason=$2,reviewed_at=now(),updated_at=now(),revision=revision+1 WHERE id=$1",[entry.id,notice]);
+ await endIndustryApplications(c,entry.id,'原业务因平台核查关闭，未办结的申请已结束。');
+ await notify(c,entry.user_id,entry.id,'行业信息已下架，请查看办理记录');
+}
 function attachIndustry(repo,pool){
  repo.industryCredentials=async uid=>(await pool.query('SELECT * FROM industry_credentials WHERE user_id=$1 ORDER BY created_at DESC LIMIT 100',[uid])).rows;
  repo.applyIndustryCredential=(uid,v)=>transaction(pool,async c=>{await active(c,uid);const w=workflows.workflow(v.projectId);if(!w?.credential)fail('INVALID_SCOPE','该项目无需机构资质申请',400);const subject=text(v.subject,120,2),reference=require('./trust-policy').reference(v.evidenceReference);const old=(await c.query('SELECT * FROM industry_credentials WHERE user_id=$1 AND project_id=$2 FOR UPDATE',[uid,v.projectId])).rows[0];if(old?.status==='pending'){if(old.subject!==subject||old.evidence_reference!==reference)fail('CREDENTIAL_PENDING','原申请处理中，请等候答复后再提交');return old;}if(old&&old.revision!==v.revision)fail('CREDENTIAL_CHANGED','核验记录已变化');
@@ -78,7 +96,7 @@ function attachIndustry(repo,pool){
   await c.query('UPDATE industry_entries SET status=$2,response=$3,revision=revision+1,source_verified=$4,updated_at=now() WHERE id=$1',[id,v.status,response,v.status==='published'&&w.source===true]);
   const moderation=v.status==='published'&&communityScope.isForumProject(row.project_id)?{communityModeration:communityScope.communityModerationVersion}:{};
   await c.query('UPDATE publications SET status=$2,moderation_reason=$3,reviewed_at=now(),revision=revision+1,attributes=attributes||$4::jsonb WHERE id=$1',[id,v.status,response,moderation]);
-  if(v.status==='closed'){await c.query("UPDATE contact_requests c SET ended_at=coalesce(ended_at,now()) FROM industry_responses r WHERE r.entry_id=$1 AND c.id=r.id AND c.publication_id=r.entry_id",[id]);const ended=(await c.query("UPDATE industry_responses SET status='ended',response='原业务已结束，申请同步结束',revision=revision+1 WHERE entry_id=$1 AND status IN ('pending','accepted') RETURNING user_id",[id])).rows;for(const r of ended)await notify(c,r.user_id,id,'业务结束，原申请已同步结束');}
+  if(v.status==='closed')await endIndustryApplications(c,id,'原业务已结束，申请同步结束');
   await notify(c,row.user_id,id,'行业项目审核状态有更新');await audit(c,id,'industry_review_'+v.status,JSON.stringify({actor,response,revision:row.revision,checks:v,reviewRule:w.reviewRule}));return {ok:true};
  });
  repo.closeIndustryEntry=(uid,id,v)=>transaction(pool,async c=>{await active(c,uid);const row=(await c.query('SELECT * FROM industry_entries WHERE id=$1 AND user_id=$2 FOR UPDATE',[id,uid])).rows[0];if(!row)fail('NOT_FOUND','记录不存在',404);if(row.status==='closed')return {ok:true,replayed:true};if(row.revision!==v.revision)fail('INDUSTRY_CHANGED','内容已变化');const response=text(v.response||'发布者主动结束本条业务内容',800,8);await c.query("UPDATE industry_entries SET status='closed',response=$2,revision=revision+1 WHERE id=$1",[id,response]);await c.query("UPDATE publications SET status='closed',moderation_reason=$2 WHERE id=$1",[id,response]);await c.query("UPDATE contact_requests c SET ended_at=coalesce(ended_at,now()) FROM industry_responses r WHERE r.entry_id=$1 AND c.id=r.id AND c.publication_id=r.entry_id",[id]);const rows=(await c.query("UPDATE industry_responses SET status='ended',response=$2,revision=revision+1 WHERE entry_id=$1 AND status IN ('pending','accepted') RETURNING user_id",[id,response])).rows;for(const r of rows)await notify(c,r.user_id,id,'发布者结束业务，原申请已结束');await audit(c,id,'industry_owner_closed',response);return {ok:true};});
@@ -97,7 +115,30 @@ function attachIndustry(repo,pool){
   await active(c,uid);const identity=(await c.query('SELECT entry_id FROM industry_responses WHERE id=$1',[id])).rows[0];if(!identity)fail('NOT_FOUND','申请不存在',404);await c.query('SELECT id FROM industry_entries WHERE id=$1 FOR UPDATE',[identity.entry_id]);const row=(await c.query('SELECT r.*,e.user_id owner_id FROM industry_responses r JOIN industry_entries e ON e.id=r.entry_id WHERE r.id=$1 FOR UPDATE OF r',[id])).rows[0];if(row.user_id!==uid&&row.owner_id!==uid)fail('NOT_FOUND','申请不存在',404);const status=row.user_id===uid?'withdrawn':v.status;if(!['withdrawn','accepted','rejected'].includes(status))fail('INVALID_ACTION','申请操作无效',400);if(row.status===status)return {ok:true,replayed:true};if(row.revision!==v.revision||!['pending','accepted'].includes(row.status)||row.status==='accepted'&&status==='accepted')fail('APPLICATION_CHANGED','申请状态已变化');if(status==='accepted'&&(await c.query('SELECT 1 FROM user_blocks WHERE (user_id=$1 AND blocked_user_id=$2) OR (user_id=$2 AND blocked_user_id=$1)',[row.user_id,row.owner_id])).rows.length)fail('CONTACT_BLOCKED','双方存在屏蔽记录，不能接受新申请',403);if(status==='accepted'&&!await visibility(c,row.entry_id))fail('ENTRY_UNAVAILABLE','业务已失效，不能接受申请');const response=text(v.response||'申请者主动撤回本次业务申请',800,8);await c.query('UPDATE industry_responses SET status=$2,response=$3,revision=revision+1 WHERE id=$1',[id,status,response]);if(status==='accepted'){await c.query("INSERT INTO contact_requests(id,publication_id,requester_id,owner_id,message,response,status) VALUES($1,$2,$3,$4,$5,$6,'pending') ON CONFLICT(id) DO NOTHING",[id,row.entry_id,row.user_id,row.owner_id,row.body.length>300?row.body.slice(0,275)+'…完整申请见行业业务记录':row.body,response.length>300?response.slice(0,275)+'…完整答复见行业业务记录':response]);const contact=(await c.query('SELECT publication_id,requester_id,owner_id FROM contact_requests WHERE id=$1',[id])).rows[0];if(contact.publication_id!==row.entry_id||contact.requester_id!==row.user_id||contact.owner_id!==row.owner_id)fail('APPLICATION_CONTACT_CHANGED','会话关联异常，请核对原申请');await c.query("UPDATE contact_requests SET status='accepted' WHERE id=$1 AND status='pending'",[id]);}else await c.query('UPDATE contact_requests SET ended_at=coalesce(ended_at,now()) WHERE id=$1 AND publication_id=$2',[id,row.entry_id]);await notify(c,row.user_id,row.entry_id,'业务申请状态有更新');await notify(c,row.owner_id,row.entry_id,'业务申请处理记录已更新');await audit(c,id,'industry_response_'+status,response);return {ok:true};
  });
  repo.reportIndustry=(uid,id,reason)=>transaction(pool,async c=>{await active(c,uid);if(!await visibility(c,id))fail('ENTRY_UNAVAILABLE','内容已停止展示',404);const note=text(reason,500,8),old=(await c.query("SELECT id FROM industry_reports WHERE entry_id=$1 AND user_id=$2 AND status='pending'",[id,uid])).rows[0];if(old)return old;if((await c.query("SELECT count(*)::int n FROM industry_reports WHERE user_id=$1 AND created_at>now()-interval '1 hour'",[uid])).rows[0].n>=5)fail('REPORT_LIMIT','举报较频繁',429);return (await c.query('INSERT INTO industry_reports(entry_id,user_id,reason) VALUES($1,$2,$3) RETURNING id',[id,uid,note])).rows[0];});
- repo.resolveIndustryReport=(id,v,actor)=>transaction(pool,async c=>{const response=text(v.response,800,8);if(!['resolved','rejected'].includes(v.status))fail('INVALID_ACTION','处理状态无效',400);const row=(await c.query("UPDATE industry_reports SET status=$2,response=$3,revision=revision+1 WHERE id=$1 AND revision=$4 AND status='pending' RETURNING user_id,entry_id",[id,v.status,response,v.revision])).rows[0];if(!row)fail('REPORT_CHANGED','举报已处理');await notify(c,row.user_id,row.entry_id,'项目举报已有处理答复');await audit(c,id,'industry_report_'+v.status,actor+': '+response);return {ok:true};});
+ repo.resolveIndustryReport=(id,v,actor)=>transaction(pool,async c=>{
+  const response=text(v.response,800,8);
+  if(!['resolved','rejected'].includes(v.status)||!Number.isSafeInteger(v.revision)||
+   v.removeEntry!==undefined&&typeof v.removeEntry!=='boolean'||v.removeEntry&&(v.status!=='resolved'||!Number.isSafeInteger(v.entryRevision)))
+   fail('INVALID_ACTION','请核对举报处理状态与原内容版本',400);
+  let entry;
+  if(v.removeEntry){
+   const identity=(await c.query("SELECT entry_id FROM industry_reports WHERE id=$1 AND status='pending'",[id])).rows[0];
+   if(!identity)fail('REPORT_CHANGED','举报已处理或不存在');
+   entry=await lockIndustryForRemoval(c,identity.entry_id);
+   if(entry?.status!=='published'||entry.revision!==v.entryRevision)
+    fail('INDUSTRY_CHANGED','原内容状态或版本已变化，请重新核对后决定是否下架');
+  }
+  const row=(await c.query(`UPDATE industry_reports SET status=$2,response=$3,revision=revision+1,reviewed_at=now()
+   WHERE id=$1 AND revision=$4 AND status='pending' RETURNING user_id,entry_id`,[id,v.status,response,v.revision])).rows[0];
+  if(!row)fail('REPORT_CHANGED','举报已处理');
+  if(entry){
+   await removeReportedIndustry(c,entry);
+   await audit(c,entry.id,'industry_removed_on_report',JSON.stringify({actor,reportId:id,revision:entry.revision}));
+  }
+  await require('./report-records').notify(c,row.user_id,id);
+  await audit(c,id,'industry_report_'+v.status,actor+': '+response);
+  return {ok:true,entryRemoved:!!entry};
+ });
  repo.industryReports=async uid=>(await pool.query('SELECT id,entry_id,reason,status,response,created_at FROM industry_reports WHERE user_id=$1 ORDER BY created_at DESC LIMIT 100',[uid])).rows;
  repo.expireIndustry=async()=>{const rows=(await pool.query("SELECT e.id,e.user_id,e.revision FROM industry_entries e JOIN publications p ON p.id=e.id JOIN app_users u ON u.id=e.user_id AND u.status='active' WHERE e.status='published' AND (e.ends_at<=now() OR p.expires_at<=now()) ORDER BY e.id LIMIT 100")).rows;let processed=0;for(const row of rows){try{await repo.closeIndustryEntry(row.user_id,row.id,{revision:row.revision,response:'系统按业务截止时间结束展示，并同步结束尚未完成申请'});processed++;}catch(e){if(!['INDUSTRY_CHANGED','ACCOUNT_INACTIVE'].includes(e.code))throw e;}}return {processed};};
  repo.industryTarget=async(uid,id)=>{
@@ -115,4 +156,4 @@ function attachIndustry(repo,pool){
  for(const name of ['reviewPublication','updatePublication','renewPublication','closePublication','withdrawPublication','saveContactSettings']){const original=repo[name];if(!original)continue;repo[name]=async(...args)=>{const id=name==='reviewPublication'?args[0]:args[1];if((await pool.query('SELECT 1 FROM industry_entries WHERE id=$1',[id])).rows.length)fail('INDUSTRY_WORKSPACE_REQUIRED','此内容须从行业业务工作台操作',400);return original(...args);};}
  return repo;
 }
-module.exports={attachIndustry,normalize,sourceUrl};
+module.exports={attachIndustry,normalize,sourceUrl,lockIndustryForRemoval,removeReportedIndustry};

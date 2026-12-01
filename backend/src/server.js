@@ -439,6 +439,21 @@ function createApp({repo,areas,charityEnabled=false,charityFundraisingOrigins=nu
    const v=await body(req);if(!['confirm','decline','complete'].includes(v.action))fail(400,'INVALID_ACTION','预约操作不允许');
    const result=await repo.actOnMerchantBooking(uid,mid,bid,v.action);if(result===null)fail(403,'MERCHANT_FORBIDDEN','没有管理该商家的权限');if(!result)fail(409,'STALE_BOOKING','预约状态已变化或不属于该商家');return json(res,200,{booking:result});
   }
+  if(m==='GET'&&/^\/(?:api\/v1\/me|admin\/api)\/report-records(?:\/[0-9a-f-]{36})?$/i.test(p)){
+   const adminRead=p.startsWith('/admin/'),session=adminRead?admin(req):null,uid=adminRead?null:await user(req);
+   const reportRecords=require('./report-records'),cursor=require('./cursor-page'),filters=reportRecords.filters(url);
+   if(!repo.reportRecords)fail(503,'REPORT_RECORDS_UNAVAILABLE','举报记录暂时无法读取');
+   const id=p.split('/')[adminRead?4:5];
+   if(id){
+    if(!uuid(id))fail(400,'INVALID_ID','举报编号无效');
+    const item=await repo.reportRecord(id,uid,filters.source,session);
+    if(!item)fail(404,'REPORT_NOT_FOUND','举报记录不存在');
+    return json(res,200,{item});
+   }
+   if(!adminRead&&filters.q)fail(400,'INVALID_FILTER','请使用本人举报编号查询');
+   const options=cursor.options(url);
+   return json(res,200,cursor.pack(await repo.reportRecords(uid,filters,options),options));
+  }
   if(m==='POST'&&p==='/api/v1/reports'){
    const uid=await user(req),v=report(await body(req));if(['user','message'].includes(v.targetType)){if(!await repo.extendedReportTarget?.(uid,v.targetType,v.targetId))fail(404,'NOT_FOUND','举报对象不属于你的联系记录');return json(res,201,{report:await repo.createReport(uid,v)});}const visible=await repo.getItem(v.targetId);if(!visible||(v.targetType==='service')!==(visible.kind==='service')||!await repo.publicReportTarget(v.targetType,v.targetId,repo.__publications))fail(404,'NOT_FOUND','举报目标不存在或不可见');
    return json(res,201,{report:await repo.createReport(uid,v)});

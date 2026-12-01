@@ -29,6 +29,19 @@ function merchantOperations({apps,services,bookings}){
   async actOnMerchantBooking(uid,mid,bid,action){if(!owner(uid,mid))return null;const x=bookings.find(b=>b.id===bid&&services.some(s=>s.id===b.serviceId&&s.merchantId===mid));if(!x)return false;const transitions={confirm:['pending_confirm','confirmed'],decline:['pending_confirm','declined'],complete:['confirmed','completed']};const [from,to]=transitions[action]||[];if(x.status==='pending_confirm'&&x.holdExpiresAt&&Date.parse(x.holdExpiresAt)<=Date.now()){x.status='expired';return false;}if(x.status!==from)return false;if(action==='confirm'&&Date.parse(x.requestedAt)<=Date.now())return false;x.status=to;x.updatedAt=now();return copy(x);},
   async createReport(uid,v){const dup=reports.find(r=>r.userId===uid&&r.targetType===v.targetType&&r.targetId===v.targetId&&r.status==='pending');if(dup)return copy(dup);const x={id:id(),userId:uid,...v,status:'pending',createdAt:now()};reports.push(x);return copy(x);},
   async reportsQueue(){return copy(reports.filter(r=>r.status==='pending'));},
+  async reportRecords(uid,filters,options){
+   const {memoryRecord}=require('./report-records');
+   const matches=reports.filter(row=>(!uid||row.userId===uid)&&(!filters.source||filters.source==='content')&&(!filters.q||row.id===filters.q))
+    .map(row=>{
+    const {reply,...record}=memoryRecord(row,false);
+    return record;
+   });
+   return copy(cursorPage(matches.filter(row=>!filters.status||row.status===filters.status),options));
+  },
+  async reportRecord(appId,uid,source,session){
+   const row=reports.find(row=>row.id===appId&&(!uid||row.userId===uid)&&(!source||source==='content'));
+   return row?copy(require('./report-records').memoryRecord(row,!!uid||session?.permissions.includes('evidence'))):null;
+  },
   async reportDecision(reportId,decision,note,publications){const r=reports.find(r=>r.id===reportId&&r.status==='pending');if(!r)return false;r.status=decision;r.reviewerNote=note;r.reviewedAt=now();if(decision==='removed'){
    const target=r.targetType==='publication'?publications.find(p=>p.id===r.targetId&&p.status==='published'):services.find(s=>s.id===r.targetId&&s.status==='published');
    if(target)target.status=r.targetType==='publication'?'closed':'disabled';

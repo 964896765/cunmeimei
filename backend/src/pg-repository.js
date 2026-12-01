@@ -206,6 +206,7 @@ function createPgRepository(connectionString, options={}){
   return {token,expiresIn,userId};
  };
  require('./review-workbench').attachWorkbench(trusted,pool);
+ require('./report-records').attach(trusted,pool);
  require('./admin-merchant-intake').attach(trusted,pool);
  require('./points-repository').attachPoints(trusted,pool);
  require('./contribution-rewards').attachContributionRewards(trusted,pool);

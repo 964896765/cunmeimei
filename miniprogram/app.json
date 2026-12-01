@@ -27,7 +27,8 @@
     "pages/login/index",
     "pages/legal/index",
     "pages/business/index",
-    "pages/memorial/index"
+    "pages/memorial/index",
+    "pages/reports/index"
   ],
   "window": {
     "navigationBarTitleText": "青方睐村美美",

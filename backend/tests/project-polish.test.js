@@ -78,11 +78,26 @@ test('real PostgreSQL whole-product polish: home publishing, review, ads, report
   await t.test('home reports deduplicate, enter the common workbench and notify only their author',async()=>{
    const first=await req('/api/v1/home/content/'+article.id+'/reports','POST',{reason:'隔离测试：来源日期需要重新核查'},reader);assert.equal(first.status,201);reportId=first.data.id;
    const replay=await req('/api/v1/home/content/'+article.id+'/reports','POST',{reason:'隔离测试：来源日期需要重新核查'},reader);assert.equal(replay.data.id,reportId);
-   assert.ok((await repo.reviewWorkbench({kind:'homereport'})).items.some(r=>r.id===reportId));
+   const task=(await req('/admin/api/workbench/homereport/'+reportId,'GET',undefined,operator)).data.detail;
+   assert.equal(task.contentId,article.id);
+   const receipt='/api/v1/me/report-records/'+reportId;
+   assert.equal((await req(receipt,'GET',undefined,reader)).data.item.status,'pending');
+   assert.equal((await req(receipt,'GET',undefined,other)).status,404);
+   assert.equal((await req('/api/v1/me/report-records?source=invalid')).status,401);
+   assert.equal((await req('/admin/api/report-records/'+reportId,'GET',undefined,verifier)).status,403);
+   assert.equal((await req('/admin/api/report-records/'+reportId,'GET',undefined,operator)).data.item.description,undefined);
    assert.equal((await req('/api/v1/me/home-reports/'+reportId,'GET',undefined,other)).status,404);
    assert.equal((await req('/admin/api/home-reports/'+reportId,'POST',{status:'resolved',revision:1,response:'隔离夹具已核对来源并补充说明'},verifier)).status,403);
-   assert.equal((await req('/admin/api/home-reports/'+reportId,'POST',{status:'resolved',revision:1,response:'隔离夹具已核对来源并补充说明'},operator)).status,200);
-   assert.ok((await repo.notifications(reader.userId,0)).items.some(n=>n.targetKind==='home-report'&&n.targetId===reportId));
+   const action={status:'resolved',revision:1,response:'隔离夹具已核对来源并补充说明',removeContent:true,contentRevision:task.contentRevision};
+   assert.equal((await req('/admin/api/home-reports/'+reportId,'POST',{...action,contentRevision:0},operator)).status,409);
+   assert.equal((await req(receipt,'GET',undefined,reader)).data.item.status,'pending');
+   assert.equal((await req('/api/v1/home/content/'+article.id)).status,200);
+   assert.equal((await req('/admin/api/home-reports/'+reportId,'POST',action,operator)).status,200);
+   assert.equal((await req('/api/v1/home/content/'+article.id)).status,404);
+   assert.equal((await req(receipt,'GET',undefined,reader)).data.item.reply,action.response);
+   const archive=await req('/admin/api/report-records?source=home&status=handled&q='+reportId,'GET',undefined,operator);
+   assert.deepEqual(archive.data.items.map(x=>x.id),[reportId]);
+   assert.ok((await repo.notifications(reader.userId,0)).items.some(n=>n.targetKind==='report-record'&&n.targetId===reportId));
    assert.equal((await repo.exportOwnData(reader.userId,'home_reports')).items[0].id,reportId);
   });
   await t.test('discovery saved-state batches are private and reflect existing bookmarks',async()=>{
@@ -90,6 +105,23 @@ test('real PostgreSQL whole-product polish: home publishing, review, ads, report
    const saved=await req('/api/v1/me/saved-state?ids='+pubId,'GET',undefined,reader);assert.deepEqual(saved.data.savedIds,[pubId]);
    assert.deepEqual((await req('/api/v1/me/saved-state?ids='+pubId,'GET',undefined,other)).data.savedIds,[]);
    assert.equal((await req('/api/v1/me/saved-state?ids=not-an-id','GET',undefined,reader)).status,400);
+  });
+  await t.test('ordinary report keeps its receipt after removal and audit reads restrict private evidence',async()=>{
+   const target=(await pool.query("INSERT INTO publications(user_id,type,title,description,district,status,attributes) VALUES($1,'used','隔离举报目标','仅用于本机隔离测试','中心街道','published',$2) RETURNING id",[owner.userId,{cityCode:'441900'}])).rows[0].id;
+   const sent=await req('/api/v1/reports','POST',{targetType:'publication',targetId:target,reason:'false_info',description:'仅举报人和授权审查员可读的隔离说明'},reader);
+   assert.equal(sent.status,201);
+   const id=sent.data.report.id,receipt='/api/v1/me/report-records/'+id;
+   assert.equal((await req('/admin/api/review-report','POST',{id,decision:'removed',note:'隔离核查后停止该信息展示'},operator)).status,200);
+   assert.equal((await req('/api/v1/items/'+target)).status,404);
+   const reviewed=(await req(receipt,'GET',undefined,reader)).data.item;
+   assert.equal(reviewed.status,'handled');
+   assert.equal(reviewed.description,'仅举报人和授权审查员可读的隔离说明');
+   assert.equal((await req(receipt,'GET',undefined,other)).status,404);
+   assert.equal((await req('/admin/api/report-records/'+id,'GET',undefined,operator)).data.item.description,undefined);
+   assert.equal((await req('/admin/api/reports/'+id+'/evidence','GET',undefined,operator)).status,403);
+   assert.ok((await repo.notifications(reader.userId,0)).items.some(n=>n.targetKind==='report-record'&&n.targetId===id));
+   const reads=await pool.query("SELECT target_id FROM admin_audit_events WHERE action='report_record_read' AND target_id=$1",[id]);
+   assert.equal(reads.rowCount,1);
   });
   await t.test('points notify once per ledger event and target lookup can read an older own entry',async()=>{
    let first;for(let i=0;i<25;i++){const entry=await repo.postPoints(owner.userId,{kind:'earn',amount:1,key:'polish_points_event_000'+i,source:'ticket:POLISH-'+i,reason:'隔离测试：贡献账本与消息联动',actor:'fixture'});if(i===0)first=entry;}

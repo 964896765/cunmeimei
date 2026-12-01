@@ -1,0 +1,12 @@
+@import "../../styles/personal-workspace.wxss";
+.report-filters { display:flex; gap:14rpx; }
+.report-filters picker { flex:1; min-width:0; }
+.report-filters .field { margin:0; display:flex; justify-content:space-between; gap:6rpx; padding:15rpx 18rpx; font-size:25rpx; }
+.report-row,.report-entry,.report-number { display:flex; align-items:center; justify-content:space-between; gap:16rpx; }
+.report-entry { width:100%; text-align:left; }
+.report-entry-copy { flex:1; min-width:0; display:flex; flex-direction:column; }
+.report-chevron { color:var(--muted); }
+.report-number { color:var(--muted); font-size:23rpx; overflow-wrap:anywhere; margin-top:14rpx; }
+.report-number .center-link { flex-shrink:0; margin:0; }
+.report-text { margin:20rpx 0; padding:18rpx; border-radius:16rpx; background:var(--soft); }
+.report-text .body-copy { white-space:pre-wrap; overflow-wrap:anywhere; }

@@ -63,7 +63,17 @@ function renderHomeTask(root,kind,id,d){
  }else{
   root.append(cell('p',d.title+' · '+d.contentStatus));
   if(!canRole('operator'))return;
-  root.append(button('先停止相关首页内容',async()=>{const reason=await adminPrompt('已核实的停止展示原因（至少8字）');if(!reason)return;await api('/admin/api/home-content/'+d.contentId+'/review','POST',{status:'disabled',revision:d.contentRevision,reason});await openTask(kind,id);await loadHomeConsole();},true));
-  for(const status of ['resolved','rejected'])root.append(button(status==='resolved'?'记录已处理答复':'记录不予处理说明',async()=>{const response=await adminPrompt('填写实际处理范围和用户答复（至少8字）');if(!response)return;await api('/admin/api/home-reports/'+id,'POST',{status,revision:d.revision,response});root.replaceChildren();await reload();}));
+  const session=csrf;
+  for(const [status,label,removeContent] of [['resolved','记录已处理答复',false],['rejected','记录不予处理说明',false],['resolved','停止展示并答复',true]]){
+   if(removeContent&&d.contentStatus!=='published')continue;
+   root.append(button(label,async()=>{
+    const response=await adminPrompt('填写实际处理范围和用户答复（至少8字）');
+    if(!response||session!==csrf)return;
+    if(removeContent&&!await adminConfirm('确认停止展示该资讯并发送处理答复？'))return;
+    if(session!==csrf)return;
+    await api('/admin/api/home-reports/'+id,'POST',{status,revision:d.revision,response,removeContent,contentRevision:d.contentRevision});
+    if(session===csrf){root.replaceChildren();await reload();}
+   },removeContent));
+  }
  }
 }

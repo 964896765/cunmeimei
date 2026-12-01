@@ -17,7 +17,7 @@ test('current agreements show the known official contact and omit unconfigured a
  assert.match(docs.privacy,/chenjun@qingfanglai\.cn/);
  assert.doesNotMatch(docs.terms+docs.privacy,/联系地址：|联系电话：|【填写/);
  assert.ok(!docs.terms.includes('{{'));
- assert.equal(docs.termsVersion,'terms-1.2-20261128');
+ assert.equal(docs.termsVersion,'terms-1.3-20261202');
  assert.equal(docs.privacyVersion,'privacy-1.5-20261201');
  assert.match(docs.privacy,/捐助凭证编号或报名志愿服务/);
  assert.match(docs.terms,/当前开放地区为湖北省襄阳市/);

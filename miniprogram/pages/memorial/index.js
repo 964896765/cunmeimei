@@ -566,23 +566,34 @@ Page({
         reason: this.data.reportReason,
       },
     );
-    if (result) {
-      this.setData({ reportOpen: false, reportReason: "" });
-      wx.showModal({
-        title: "核查请求已提交",
-        content: "可在纪念馆管理中查看本人请求及处理答复。",
-        showCancel: false,
-      });
-    }
+    if (result) this.showReportReceipt(result.id);
+  },
+  showReportReceipt(id) {
+    this.setData({ reportOpen: false, reportReason: "" });
+    const { context } = require("../../utils/tab-bar");
+    const account = context();
+    wx.showModal({
+      title: "核查请求已提交",
+      content: "处理答复可在「举报与答复」查看。",
+      confirmText: "查看进度",
+      cancelText: "留在此页",
+      success: ({ confirm }) => {
+        if (confirm && !this.disposed && account === context())
+          require("../../utils/report-navigation").open(id);
+      },
+    });
   },
   search() {
     this.options = { mode: "browse" };
     return this.load();
   },
   async resume() {
+    const pending = flow.pending(this);
     try {
       const result = await flow.resume(this);
       if (result?.live) {
+        if (pending?.url.endsWith("/reports"))
+          return this.showReportReceipt(result.result.id);
         if (result.result.hall) this.options = { own: result.result.hall.id };
         this.formLoaded = false;
         await this.load();

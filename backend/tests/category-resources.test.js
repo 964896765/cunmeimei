@@ -144,7 +144,7 @@ test("resources occupy a separate package, retain all original routes and keep t
   for (const page of resourcePackage.pages)
     for (const extension of [".js", ".json", ".wxml"])
       assert.ok(fs.existsSync(path.join(root, "miniprogram", resourcePackage.root, page + extension)));
-  assert.equal(app.pages.length, 28);
+  assert.equal(app.pages.length, 29);
   assert.deepEqual(app.preloadRule["pages/publish/index"], {
     network: "all",
     packages: [resourcePackage.name],

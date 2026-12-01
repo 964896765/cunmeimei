@@ -35,7 +35,15 @@ function renderWorkflowTask(root,kind,id,d){
   const read=checks(root,[['textReviewed','已核查全部公开文字与业务规则'],['imagesReviewed','已核查本条原图及使用权'],['sourceReviewed','已打开原始来源核对日期、主管主体及引用范围'],['scopeReviewed','已核对该项目当前主体资质与本条业务范围']]);if(d.status==='pending'){action('审核后公开展示','/admin/api/industry/entries/'+id,()=>({status:'published',...read(),...sectorChecks()}));action('驳回并说明','/admin/api/industry/entries/'+id,()=>({status:'rejected'}));}if(d.status==='published'||d.status==='pending')action('结束展示及未结束申请','/admin/api/industry/entries/'+id,()=>({status:'closed'}));
  }else if(kind==='industryreport'){
   root.append(cell('p',d.reason));root.append(cell('p','原业务编号：'+d.entry_id));root.append(button('读取原业务并处理展示',async()=>{const data=await api('/admin/api/industry/entries/'+d.entry_id),entry=data.entry;renderWorkflowTask(root,'industry',entry.id,entry);}));
-  if(d.status==='pending')for(const status of ['resolved','rejected'])action(status==='resolved'?'核查后记录已处理答复':'记录不予处理说明','/admin/api/industry/reports/'+id,()=>({status}));
+  if(d.entryTitle)root.append(cell('p','原业务：'+d.entryTitle));
+  if(d.status!=='pending')return;
+  const url='/admin/api/industry/reports/'+id;
+  action('记录核查答复',url,()=>({status:'resolved'}));
+  action('记录不予处理说明',url,()=>({status:'rejected'}));
+  if(d.entryStatus==='published')action('核实后下架并答复',url,async()=>{
+   if(!await adminConfirm('确认下架原信息、结束未办结申请和关联会话，并向举报人发送答复？'))throw Error('已取消下架');
+   return {status:'resolved',removeEntry:true,entryRevision:d.entryRevision};
+  });
  }
 }
 let workflowGeneration=0;const workflowOffsets={orders:0,campaigns:0,entries:0,credentials:0,reports:0};

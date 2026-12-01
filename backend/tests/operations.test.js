@@ -55,6 +55,12 @@ test('merchant review -> owner-only service moderation -> bookings and reports',
  assert.equal((await api('/admin/api/review-report','POST',{id:rpt.data.report.id,decision:'removed',note:'调查确认违规'},'',cookie,csrf)).status,200);
  assert.equal((await api('/api/v1/items/'+sid)).status,404);
  assert.equal((await api('/api/v1/reports','POST',{targetType:'service',targetId:sid,reason:'spam'},other.token)).status,404);
+ const receipt='/api/v1/me/report-records/'+rpt.data.report.id;
+ const own=await api(receipt,'GET',undefined,other.token);
+ assert.equal(own.status,200);
+ assert.equal(own.data.item.status,'handled');
+ assert.equal(own.data.item.reply,'调查确认违规');
+ assert.equal((await api(receipt,'GET',undefined)).status,401);
  assert.equal((await api(memberPath,'GET',undefined,staff.token)).status,410);
  assert.equal((await api(memberPath+'/'+staff.userId+'/remove','POST',{},owner.token)).status,410);
  assert.equal((await api(`/api/v1/merchants/${mid}/bookings`,'GET',undefined,staff.token)).status,403);

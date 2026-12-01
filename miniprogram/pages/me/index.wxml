@@ -96,11 +96,12 @@
   <view class="support-section"><view class="support-section-title">办理入口</view><view class="support-list">
    <button class="support-row" bindtap="goMessages"><view class="support-row-copy"><text>通知与处理结果</text><text>查看审核结果、系统通知与会话</text></view><text class="center-chevron" aria-hidden="true">›</text></button>
    <button class="support-row" data-section="aftercare" bindtap="openBusinessGroup"><view class="support-row-copy"><text>业务善后</text><text>查看履约反馈、已结束业务和举报答复</text></view><text class="center-chevron" aria-hidden="true">›</text></button>
+   <button class="support-row" bindtap="openReportRecords"><view class="support-row-copy"><text>举报与答复</text><text>查看本人举报和纠错的受理进度</text></view><text class="center-chevron" aria-hidden="true">›</text></button>
    <button class="support-row" open-type="feedback"><view class="support-row-copy"><text>投诉与建议</text><text>提交使用问题或改进建议</text></view><text class="center-chevron" aria-hidden="true">›</text></button>
    <button class="support-row" bindtap="copySupportContact" data-kind="email"><view class="support-row-copy"><text>联系官方邮箱</text><text>{{officialEmail}}</text></view><text class="support-row-action">复制</text></button>
   </view></view>
   <view class="support-section"><view class="support-section-title">常见问题</view><view class="support-list support-guidance">
-   <view><text>如何举报违规信息？</text><text>在对应信息的详情页发起举报。行业项目的处理结果可在「举报与答复」查看，其他举报可通过官方邮箱咨询。</text></view>
+   <view><text>如何举报违规信息？</text><text>在对应信息的详情页发起举报。提交后可在「举报与答复」查看进度，处理结果会通过站内消息通知。</text></view>
    <view><text>如何安全联系与交易？</text><text>联系前请核实对方身份与信息，谨慎对待预付要求。如遇骚扰，可在消息中屏蔽。</text></view>
    <view><text>如何申诉？</text><text>账号处置申诉可在「账号与安全」的验证页面提交。积分异议可在积分中心查看明细后申诉。</text></view>
   </view></view>

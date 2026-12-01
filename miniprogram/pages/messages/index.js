@@ -105,6 +105,9 @@ Page({
    this.setData({items:this.data.items.map(x=>x.id===n.id?{...x,readAt:x.readAt||new Date().toISOString()}:x),unread:Math.max(0,this.data.unread-(n.readAt?0:1))});this.filter();tabs.setUnread(this.data.unread,this,owner);
    if(['points-appeal','points-ledger','points-reward'].includes(n.targetKind)){getApp().globalData.openPoints=true;getApp().globalData.pointsTarget={view:n.targetKind==='points-appeal'?'appeals':n.targetKind==='points-ledger'?'ledger':'rewards',id:n.targetId};wx.switchTab({url:'/pages/me/index'});return;}
    if(n.targetKind==='privacy'){getApp().globalData.openPrivacy=true;wx.switchTab({url:'/pages/me/index'});return;}
+   if(n.targetKind==='report-record'||n.targetKind==='report-history'){
+    require('../../utils/report-navigation').open(n.targetKind==='report-record'?n.targetId:undefined);return;
+   }
    if(n.targetKind==='home-report'){wx.navigateTo({url:'/pages/information/index?reportId='+encodeURIComponent(n.targetId)});return;}
    if(n.targetKind==='commerce'||n.targetKind==='promotion'){wx.navigateTo({url:'/pages/commerce/index?tab='+(n.targetKind==='promotion'?'promotion':'orders')+'&focusId='+encodeURIComponent(n.targetId)});return;}
    if(n.targetKind==='businesscase'){wx.navigateTo({url:'/pages/business/index?id='+encodeURIComponent(n.targetId)});return;}

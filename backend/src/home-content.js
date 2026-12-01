@@ -89,10 +89,20 @@ function attachHomeContent(repo,pool){
  });
  repo.homeReports=async(page=1)=>({items:(await pool.query("SELECT r.id,r.content_id,r.reason,r.status,r.response,r.revision,r.created_at,c.payload->>'title' title FROM home_content_reports r JOIN home_content c ON c.id=r.content_id ORDER BY (r.status='pending') DESC,r.created_at,r.id LIMIT 20 OFFSET $1",[(page-1)*20])).rows,total:(await pool.query('SELECT count(*)::int n FROM home_content_reports')).rows[0].n});
  repo.resolveHomeReport=(id,v,actor)=>transaction(pool,async c=>{
-  if(!uuid(id)||!['resolved','rejected'].includes(v.status)||!Number.isSafeInteger(v.revision))fail('INVALID_HOME_REPORT_REVIEW','纠错处理参数无效');
-  const response=text(v.response,800,8),r=(await c.query("UPDATE home_content_reports SET status=$3,response=$4,revision=revision+1,updated_at=now() WHERE id=$1 AND revision=$2 AND status='pending' RETURNING user_id,content_id",[id,v.revision,v.status,response])).rows[0];if(!r)fail('HOME_REPORT_CHANGED','该纠错记录已处理',409);
+  if(!uuid(id)||!['resolved','rejected'].includes(v.status)||!Number.isSafeInteger(v.revision)||
+   v.removeContent!==undefined&&typeof v.removeContent!=='boolean'||v.removeContent&&(v.status!=='resolved'||!Number.isSafeInteger(v.contentRevision)))
+   fail('INVALID_HOME_REPORT_REVIEW','纠错处理参数无效');
+  const response=text(v.response,800,8);
+  const r=(await c.query("UPDATE home_content_reports SET status=$3,response=$4,revision=revision+1,updated_at=now() WHERE id=$1 AND revision=$2 AND status='pending' RETURNING user_id,content_id",[id,v.revision,v.status,response])).rows[0];
+  if(!r)fail('HOME_REPORT_CHANGED','该纠错记录已处理',409);
+  if(v.removeContent){
+   const result=await c.query("UPDATE home_content SET status='disabled',revision=revision+1,updated_at=now() WHERE id=$1 AND revision=$2 AND status='published'",[r.content_id,v.contentRevision]);
+   if(!result.rowCount)fail('HOME_CONTENT_CHANGED','原内容状态或版本已变化，请重新核对',409);
+   await audit(c,r.content_id,'disabled',actor+': 纠错核查后停止展示');
+  }
   await audit(c,r.content_id,'report_'+v.status,actor+': '+response);
-  await c.query("INSERT INTO user_notifications(user_id,title,body,target_kind,target_id) VALUES($1,'首页内容纠错已有答复',$3,'home-report',$2)",[r.user_id,id,response]);return {ok:true};
+  await require('./report-records').notify(c,r.user_id,id);
+  return {ok:true};
  });
  repo.ownHomeReport=async(uid,id)=>(await pool.query('SELECT id,content_id,status,response,reason,created_at FROM home_content_reports WHERE id=$1 AND user_id=$2',[id,uid])).rows[0]||null;
  return repo;

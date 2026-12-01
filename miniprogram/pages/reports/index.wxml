@@ -1,0 +1,38 @@
+<view class="theme-root {{themeClass}}" style="{{themeStyle}}">
+ <page-header title="举报与答复" back="{{true}}" large-text="{{displayPreferences.largeText}}" bind:back="back"/>
+ <view class="container workspace-shell">
+  <view wx:if="{{!signedIn}}" class="section-card">
+   <view class="section-title">登录后查看本人的记录</view>
+   <view wx:if="{{error}}" class="notice" role="alert">{{error}}</view>
+   <button class="btn" bindtap="signIn" loading="{{loading}}" disabled="{{loading}}">登录并查看</button>
+  </view>
+  <block wx:else>
+   <view wx:if="{{!id}}" class="report-filters section-card">
+    <picker range="{{sourceLabels}}" value="{{sourceIndex}}" bindchange="changeSource"><view class="field">{{sourceLabels[sourceIndex]}} <text aria-hidden="true">⌄</text></view></picker>
+    <picker range="{{stateLabels}}" value="{{stateIndex}}" bindchange="changeState"><view class="field">{{stateLabels[stateIndex]}} <text aria-hidden="true">⌄</text></view></picker>
+   </view>
+   <feedback-state wx:if="{{error}}" kind="error" description="{{error}}" action-text="重新读取" bind:action="retry"/>
+   <feedback-state wx:elif="{{loading&&!item&&!items.length}}" kind="loading" description="正在读取举报记录…"/>
+   <block wx:if="{{id}}">
+    <view wx:if="{{item}}" class="section-card">
+     <view class="report-row"><text class="section-title">{{item.title}}</text><status-badge status="{{item.tone}}" label="{{item.label}}"/></view>
+     <view class="notice">提交于 {{item.date}}</view>
+     <view wx:if="{{item.reviewed}}" class="notice">处理于 {{item.reviewed}}</view>
+     <view class="report-number"><text selectable="true">编号 {{item.id}}</text><button class="center-link" bindtap="copyNumber">复制</button></view>
+     <view wx:if="{{item.reasonLabel||item.description}}" class="report-text"><text class="field-label">我的说明</text><view class="body-copy" selectable="true">{{item.reasonLabel}}{{item.reasonLabel&&item.description?' · ':''}}{{item.description}}</view></view>
+     <view class="report-text"><text class="field-label">处理答复</text><view class="body-copy" selectable="true">{{item.reply||(item.status==='pending'?'平台正在核查，答复后会通过消息通知。':'已记录处理结果。')}}</view></view>
+     <button class="btn light" bindtap="retry" loading="{{loading}}" disabled="{{loading}}">刷新进度</button>
+    </view>
+    <button class="btn light" bindtap="all">查看全部举报记录</button>
+   </block>
+   <block wx:else>
+    <button wx:for="{{items}}" wx:key="id" class="section-card report-entry" data-id="{{item.id}}" bindtap="open">
+     <view class="report-entry-copy"><text class="section-title">{{item.title}}</text><text class="notice">{{item.date}}</text></view>
+     <status-badge status="{{item.tone}}" label="{{item.label}}"/><text class="report-chevron" aria-hidden="true">›</text>
+    </button>
+    <feedback-state wx:if="{{!loading&&!error&&!items.length}}" kind="empty" description="暂无符合条件的举报记录。"/>
+    <button wx:if="{{nextCursor&&!error}}" class="btn light" loading="{{loading}}" disabled="{{loading}}" bindtap="more">继续加载</button>
+   </block>
+  </block>
+ </view>
+</view>

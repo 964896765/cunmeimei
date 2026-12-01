@@ -64,6 +64,10 @@ function attachWorkbench(repo,pool){
    if(['benefit','promotion','advertiser','industry','industrycredential','industryreport'].includes(kind)){
     const table={benefit:'benefit_orders',promotion:'ad_campaigns',advertiser:'advertisers',industry:'industry_entries',industrycredential:'industry_credentials',industryreport:'industry_reports'}[kind];
     detail=(await c.query('SELECT * FROM '+table+' WHERE id=$1',[id])).rows[0];
+    if(kind==='industryreport'){
+     const row=(await c.query("SELECT status,revision,payload->>'title' title FROM industry_entries WHERE id=$1",[detail.entry_id])).rows[0];
+     detail.entryRevision=row?.revision;detail.entryStatus=row?.status;detail.entryTitle=row?.title;
+    }
     if(kind==='industrycredential')detail.reviewRule=require('../../miniprogram/utils/industry-workflows').workflow(detail.project_id)?.reviewRule;
     if(kind==='industry')detail.workflow=require('../../miniprogram/utils/industry-workflows').workflow(detail.project_id);
     if(['industrycredential','advertiser'].includes(kind)&&!hasRole(role,'verifier'))detail={revision:detail.revision,description:'主体和专项资料仅业务核验角色读取与核查。'};
@@ -102,8 +106,14 @@ function attachWorkbench(repo,pool){
  repo.emergencyRemove=async(id,reason,role)=>{
   const c=await pool.connect();try{
    await c.query('BEGIN');
-   const r=await c.query("UPDATE publications SET status='closed',moderation_reason=$2,updated_at=now() WHERE id=$1 AND status IN ('published','pending') RETURNING id",[id,reason]);
-   if(!r.rowCount)throw new ApiError(409,'CONTENT_CHANGED','信息已结束或不存在');
+   const industry=require('./industry'),entry=await industry.lockIndustryForRemoval(c,id);
+   if(entry){
+    if(!['published','pending'].includes(entry.status))throw new ApiError(409,'CONTENT_CHANGED','信息已结束或不存在');
+    await industry.removeReportedIndustry(c,entry);
+   }else{
+    const r=await c.query("UPDATE publications SET status='closed',moderation_reason=$2,updated_at=now() WHERE id=$1 AND status IN ('published','pending') RETURNING id",[id,reason]);
+    if(!r.rowCount)throw new ApiError(409,'CONTENT_CHANGED','信息已结束或不存在');
+   }
    await c.query("INSERT INTO admin_audit_events(action,target_type,target_id,notes) VALUES('emergency_remove','publication',$1,$2)",[id,role+': '+reason]);
    await c.query('COMMIT');return {ok:true};
   }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}

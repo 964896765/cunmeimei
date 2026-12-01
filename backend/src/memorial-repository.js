@@ -445,13 +445,19 @@ function attachMemorial(repo, pool) {
       if (!["impersonation", "privacy", "rights", "other"].includes(input.kind))
         policy.fail("MEMORIAL_REPORT_INVALID", "请选择核查事项");
       const reason = text(input.reason, 1000, 8);
-      const row = (
+      const current = (
         await client.query(
-          "INSERT INTO memorial_reports(hall_id,user_id,kind,reason) VALUES($1,$2,$3,$4) ON CONFLICT(hall_id,user_id) WHERE status='pending' DO NOTHING RETURNING id,status",
+          "SELECT id,status FROM memorial_reports WHERE hall_id=$1 AND user_id=$2 AND status='pending'",
+          [id, uid],
+        )
+      ).rows[0];
+      if (current) return { ...current, alreadySubmitted: true };
+      return (
+        await client.query(
+          "INSERT INTO memorial_reports(hall_id,user_id,kind,reason) VALUES($1,$2,$3,$4) RETURNING id,status",
           [id, uid, input.kind, reason],
         )
       ).rows[0];
-      return row || { status: "pending", alreadySubmitted: true };
     });
   repo.memorialOwnReports = async (uid) =>
     (
@@ -634,10 +640,11 @@ function attachMemorial(repo, pool) {
           [hall.id],
         );
       await client.query(
-        "UPDATE memorial_reports SET status=$2::text,response=$3,revision=revision+1 WHERE id=$1",
+        "UPDATE memorial_reports SET status=$2::text,response=$3,revision=revision+1,reviewed_at=now() WHERE id=$1",
         [id, input.status, response],
       );
       await audit(client, hall, "report_" + input.status, actor, response);
+      await require('./report-records').notify(client,row.user_id,id);
       return { ok: true };
     });
   const readImage = repo.readContentImage;

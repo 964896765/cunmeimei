@@ -22,6 +22,7 @@
  <button class="btn light" bindtap="copyFeedbackReference">复制内容编号</button>
  <button class="btn light" open-type="feedback">投诉、建议与使用反馈</button>
 </bottom-sheet>
+<button wx:if="{{reportReceipt}}" class="center-link" bindtap="openReportRecord">查看本次举报进度</button>
  <view class="detail-buttons"><button class="btn light favorite" loading="{{saving||favoriteLoading}}" disabled="{{saving||!favoriteReady}}" bindtap="toggleFavorite">{{faved?'已收藏':'收藏'}}</button><button wx:if="{{canBook}}" class="btn primary" bindtap="book">选择时段 · 预约</button><block wx:elif="{{item.kind!=='merchant'}}"><button wx:if="{{item.contact.phoneAvailable}}" class="btn light" bindtap="callPublisher" loading="{{phoneBusy}}" disabled="{{phoneBusy}}">拨打电话</button><button wx:if="{{!item.contact||item.contact.allowMessages}}" class="btn primary" bindtap="talk" loading="{{contactBusy}}" disabled="{{contactBusy}}">私信发布者</button><text wx:else class="notice">发布者已关闭陌生人私信</text></block></view>
  </block>
 </view>

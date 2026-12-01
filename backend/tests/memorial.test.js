@@ -12,8 +12,8 @@ test("memorial module preserves the existing catalogs and gives only its own pag
   assert.equal(catalog.categories.length, 27);
   assert.equal(catalog.projects.length, 418);
   const app = require("../../miniprogram/app.json");
-  assert.equal(app.pages.length, 28);
-  assert.equal(app.pages.at(-1), "pages/memorial/index");
+  assert.equal(app.pages.length, 29);
+  assert.ok(app.pages.includes("pages/memorial/index"));
   assert.equal(
     require("../../miniprogram/pages/memorial/index.json").usingComponents[
       "page-header"
@@ -977,6 +977,10 @@ test(
             visitor,
           );
           assert.equal(report.status, 200);
+          const replay = await request(publicRoute() + "/reports", "POST",
+            { kind: "rights", reason: "隔离近亲属权利核查请求，仅用于回归" }, visitor);
+          assert.equal(replay.data.id, report.data.id);
+          assert.equal(replay.data.alreadySubmitted, true);
           const privateReports = await request(
             "/api/v1/memorial/me/reports",
             "GET",
@@ -1007,6 +1011,14 @@ test(
             operator,
           );
           assert.equal(resolution.status, 200);
+          const receiptPath = "/api/v1/me/report-records/" + report.data.id;
+          const receipt = await request(receiptPath, "GET", undefined, visitor);
+          assert.equal(receipt.data.item.status, "handled");
+          assert.equal(receipt.data.item.kind, "rights");
+          assert.ok(receipt.data.item.reviewedAt);
+          assert.equal((await request(receiptPath, "GET", undefined, owner)).status, 404);
+          assert.ok((await repo.notifications(visitor.userId, 0)).items.some(
+            n => n.targetKind === "report-record" && n.targetId === report.data.id));
           await readOwn();
           assert.equal((await request(publicRoute())).status, 404);
           assert.equal(

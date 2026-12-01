@@ -10,7 +10,7 @@
  </form></section>
  <div id="dashboard" hidden>
 
-  <nav class="admin-nav"><a href="#review-workbench">统一待办</a><a id="merchant-intake-nav" href="#merchant-intake" hidden>商家入驻办理</a><a id="map-directory-nav" href="#map-directory" hidden>公开地图点位</a><a href="#workflow-console">权益、推广与行业业务</a><a href="#home-console">首页轮播与资讯</a><a href="#trust-users">用户管理</a><a href="#publications">内容审核</a><a href="#trust-qualifications">业务资质</a><a href="#trust-risks">风险管理</a><a href="#reports">举报处理</a><a id="charity-nav" href="#charity-console" hidden>爱心传递</a><a href="#categories">分类管理</a><a href="#trust-audit">操作日志</a></nav><div id="stats" class="grid"></div>
+  <nav class="admin-nav"><a href="#review-workbench">统一待办</a><a id="merchant-intake-nav" href="#merchant-intake" hidden>商家入驻办理</a><a id="map-directory-nav" href="#map-directory" hidden>公开地图点位</a><a href="#workflow-console">权益、推广与行业业务</a><a href="#home-console">首页轮播与资讯</a><a href="#trust-users">用户管理</a><a href="#publications">内容审核</a><a href="#trust-qualifications">业务资质</a><a href="#trust-risks">风险管理</a><a id="report-directory-nav" href="#report-directory" hidden>举报办理</a><a id="charity-nav" href="#charity-console" hidden>爱心传递</a><a href="#categories">分类管理</a><a href="#trust-audit">操作日志</a></nav><div id="stats" class="grid"></div>
 <details class="card" id="admin-accounts" hidden><summary>管理员账号</summary><div id="admin-accounts-body"></div></details>
 <details class="card intake-directory" id="merchant-intake" hidden>
  <summary>商家入驻办理</summary>
@@ -22,6 +22,14 @@
  <summary>公开地图点位</summary>
  <form class="directory-search"><label>商家、服务名称或记录编号<input name="q" maxlength="80"></label>
  <label>业务类型<select name="kind"><option value="">全部</option><option value="merchant">商家</option><option value="service">预约服务</option></select></label><button type="submit">查询</button></form>
+ <div class="directory-list" aria-live="polite"></div><div class="directory-pages actions"></div><div class="directory-detail" aria-live="polite"></div>
+</details>
+<details class="card intake-directory" id="report-directory" hidden>
+ <summary>举报办理与答复记录</summary>
+ <form class="directory-search"><label>举报编号<input name="q" maxlength="36" placeholder="可粘贴用户提供的完整编号"></label>
+ <label>来源<select name="source"><option value="">全部来源</option><option value="content">信息、服务与会话</option><option value="industry">行业项目</option><option value="home">同城资讯</option><option value="memorial">纪念馆</option></select></label>
+ <label>状态<select name="status"><option value="">全部状态</option><option value="pending">待核查</option><option value="handled">已处理</option><option value="dismissed">未采纳</option></select></label>
+ <button type="submit">查询</button></form>
  <div class="directory-list" aria-live="polite"></div><div class="directory-pages actions"></div><div class="directory-detail" aria-live="polite"></div>
 </details>
 <details class="card" id="merchant-renewals" hidden><summary>商家资质续核与撤销</summary><div class="actions"><label for="merchant-qualification-scope">资质范围</label><select id="merchant-qualification-scope"><option value="due">到期或待补录</option><option value="all">全部已核验商家</option><option value="revoked">已撤销</option></select></div><div id="merchant-renewal-list" aria-live="polite"></div><div id="merchant-renewal-paging" class="actions"></div></details>

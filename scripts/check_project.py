@@ -48,7 +48,7 @@ for template in p.rglob('*.wxml'):
  for handler in set(re.findall(r'\b(?:bind|catch):?[A-Za-z][\w-]*="([A-Za-z_]\w*)"',wxml)):
   if not re.search(r'\b'+re.escape(handler)+r'\s*\(',js):errors.append(f'{template}: no handler {handler}')
 # Every page JSON must parse, and every literal navigation target must exist.
-expected=['home','discover','publish','messages','me','regions','detail','booking','my-posts','my-bookings','merchant','chat','merchant-services','merchant-bookings','merchant-team','search','categories','map','publish-form','drafts','verification','information','commerce','industry','login','legal','business','memorial']
+expected=['home','discover','publish','messages','me','regions','detail','booking','my-posts','my-bookings','merchant','chat','merchant-services','merchant-bookings','merchant-team','search','categories','map','publish-form','drafts','verification','information','commerce','industry','login','legal','business','memorial','reports']
 if app['pages'] != ['pages/'+name+'/index' for name in expected]: errors.append('Registered routes including the independent publishing form must match')
 if [t['text'] for t in app['tabBar']['list']] != ['首页','发现','发布','消息','我的']:
  errors.append('Unexpected five-tab navigation')

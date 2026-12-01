@@ -19,7 +19,7 @@ Page({
  onShow(){this.disposed=false;this.version=(this.version||0)+1;require('../../utils/theme').apply(this);const uid=flow.owner();if(this.owner!==undefined&&this.owner&&this.owner!==uid)this.reset();const locked=!api.hasSession()&&!this.options.id&&!!(this.options.own||this.options.target||this.options.recoveryId&&uid||!this.options.projectId||this.owner);this.owner=uid;this.setData({busy:false,pending:flow.pending(),privateLocked:locked,...(!api.hasSession()?{items:[],credentials:[],credential:null,responseDrafts:{},hasMore:false}:{})});if(locked&&(this.options.recoveryId||require('../../utils/auth-intent').isReturning(this.route))){this.setData({loading:false,error:''});return;}return this.load();},
  async signin(){try{await flow.login();if(!this.disposed){this.setData({privateLocked:false});return this.load();}}catch(e){if(!this.disposed)this.setData({error:e.message});}},
  onAuthResumed(result){if(result?.entry){this.options={own:result.entry.id};this.loadedOwn=false;}return this.load();},onHide(){this._recovery?.flush();this.version=(this.version||0)+1;},onUnload(){this._recovery?.dispose();this.disposed=true;this.version=(this.version||0)+1;},
- reset(){this._recovery?.dispose();this._recovery=null;this._recoveryRecord=null;this._recoveryRestored=false;this.loadedClean=false;this.loadedOwn=false;this.setData({mode:'workspace',workflow:null,statusText:'',response:'',entryStatus:'',form:blank(),photos:[],serviceLink:null,managedMerchants:[],merchantNames:[],selectedMerchant:null,items:[],credentials:[],credential:null,publicItem:null,reportOpen:false,evidenceReference:'',subject:'',applicationBody:'',reportReason:'',responseDrafts:{},entryId:'',clientKey:'',revision:0});},
+ reset(){this._recovery?.dispose();this._recovery=null;this._recoveryRecord=null;this._recoveryRestored=false;this.loadedClean=false;this.loadedOwn=false;this.setData({mode:'workspace',workflow:null,statusText:'',response:'',entryStatus:'',form:blank(),photos:[],serviceLink:null,managedMerchants:[],merchantNames:[],selectedMerchant:null,items:[],credentials:[],credential:null,publicItem:null,reportOpen:false,reportReceipt:'',evidenceReference:'',subject:'',applicationBody:'',reportReason:'',responseDrafts:{},entryId:'',clientKey:'',revision:0});},
  async load(more=false){more=more===true;const version=this.version;if(api.hasSession())this.setData({privateLocked:false});let uid=flow.owner();this.setData({loading:true,error:'',pending:flow.pending()});try{
   if(this.options.target){uid=await flow.login();const r=await api.request('GET','/api/v1/industry/me/target/'+encodeURIComponent(this.options.target),null,true,uid);if(!flow.alive(this,uid,version))return;if(r.target.own){this.options={own:r.target.own};this.loadedOwn=false;}else{const item=r.target.record;this.setData({mode:'workspace',tab:r.target.tab,items:[{...item,statusText:flow.status(item.status),dateText:flow.date(item.created_at)}],hasMore:false,focusId:item.id});return;}}
   if(this.options.id){const r=await api.request('GET','/api/v1/industry/public/'+encodeURIComponent(this.options.id));if(!this.disposed&&version===this.version)this.setData({mode:'public',publicItem:{...r.item,images:r.item.images.map(x=>require('../../utils/presentation').media(x)),startText:flow.date(r.item.startsAt),endText:flow.date(r.item.endsAt)}});return;}
@@ -55,7 +55,20 @@ Page({
  async applyCredential(){const c=this.data.credential;if(await flow.confirm('提交本项目实际主体、授权及专项资质的材料工单引用。材料会由独立核验角色处理，不自动获得经营资格。'))return this.act('POST','/api/v1/industry/credentials',{projectId:this.data.workflow.projectId,subject:this.data.subject||this.data.form.fields.subject||this.data.form.fields.organizer||'',evidenceReference:this.data.evidenceReference,...(c?{revision:c.revision}:{})});},
  async close(){if(await flow.confirm('结束该业务并结束尚在处理的申请？'))return this.act('POST','/api/v1/industry/entries/'+this.data.entryId+'/close',{revision:this.data.revision,response:'本人主动结束该业务，并通知尚未结束的申请者'});},
  async apply(){const item=this.data.publicItem;if(item&&await flow.confirm('提交申请说明给组织者或服务方？不填写手机号、证件号、银行卡或简历附件。'))return this.act('POST','/api/v1/industry/entries/'+item.id+'/responses',{body:this.data.applicationBody},true);},
- async report(){const item=this.data.publicItem;if(item&&await flow.confirm('提交内容问题，平台将核查并保留本人处理记录。')){const result=await this.act('POST','/api/v1/industry/entries/'+item.id+'/reports',{reason:this.data.reportReason});if(result)this.setData({reportOpen:false,reportReason:''});}},
+ async report(){
+  const item=this.data.publicItem,started=flow.owner(),version=this.version;
+  if(!item||!await flow.confirm('提交内容问题，平台将核查并保留本人处理记录。')||
+   this.disposed||started!==flow.owner()||version!==this.version)return;
+  try{
+   const result=await flow.write(this,'POST','/api/v1/industry/entries/'+item.id+'/reports',{reason:this.data.reportReason});
+   if(result.live)this.showReportReceipt(result.result.id);
+  }catch(error){if(!this.disposed)api.showError(error);}
+ },
+ showReportReceipt(id){
+  this.setData({reportOpen:false,reportReason:'',reportReceipt:id||''});
+  wx.showToast({title:'举报已提交',icon:'success'});
+ },
+ openReportRecord(){require('../../utils/report-navigation').open(this.data.reportReceipt);},
  copySource(){const source=this.data.publicItem?.fields.find(x=>x.key==='sourceUrl');if(source)wx.setClipboardData({data:source.value});},preview(e){const urls=this.data.publicItem?.images||[];if(urls.length)wx.previewImage({urls,current:e.currentTarget.dataset.url||urls[0]});},
  tab(e){if(this.data.busy)return;this.version++;this.options={};this.setData({tab:e.currentTarget.dataset.tab,mode:'workspace',items:[],offset:0,hasMore:false});return this.load();},
  openBusiness(e){const row=this.data.items.find(x=>x.id===e.currentTarget.dataset.id);if(!row)return;const suffix=row.businessCaseId?'id='+encodeURIComponent(row.businessCaseId):'sourceKind=contact&sourceId='+encodeURIComponent(row.contact_id||row.id);wx.navigateTo({url:'/pages/business/index?'+suffix});},
@@ -63,7 +76,16 @@ Page({
  openOwn(e){this.options={own:e.currentTarget.dataset.id};this.loadedOwn=false;return this.load();},openPublic(e){this.options={id:e.currentTarget.dataset.id};return this.load();},
  responseInput(e){this.setData({['responseDrafts.'+e.currentTarget.dataset.id]:e.detail.value});},
  async resolve(e){const id=e.currentTarget.dataset.id,status=e.currentTarget.dataset.status,row=this.data.items.find(x=>x.id===id);if(row&&await flow.confirm('确认'+(status==='accepted'?'接受':status==='rejected'?'拒绝':'撤回')+'这次申请？'))return this.act('POST','/api/v1/industry/responses/'+id,{status,revision:row.revision,response:this.data.responseDrafts[id]||undefined});},
- async resume(){try{const r=await flow.resume(this);if(r?.live){if(r.result.entry){this.options={own:r.result.entry.id};this.loadedOwn=false;}await this.load();}}catch(e){require('../../utils/publication-consent').recover(this,e);api.showError(e);}},
+ async resume(){
+  const pending=flow.pending(this);
+  try{
+   const r=await flow.resume(this);
+   if(!r?.live)return;
+   if(pending?.url.endsWith('/reports'))return this.showReportReceipt(r.result.id);
+   if(r.result.entry){this.options={own:r.result.entry.id};this.loadedOwn=false;}
+   await this.load();
+  }catch(e){require('../../utils/publication-consent').recover(this,e);api.showError(e);}
+ },
  async clearPending(){if(await flow.confirm('请先刷新业务记录核对原结果。清除本机请求不会撤销已提交业务；确认已核对？')){flow.abandon();this.setData({pending:null});}},
  more(){return this.load(true);},back(){if(this.data.previewing){this.editForm();return;}this.leaveWith(()=>wx.navigateBack({delta:1,fail:()=>wx.switchTab({url:'/pages/publish/index'})}));}
 });

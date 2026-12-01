@@ -176,8 +176,13 @@ function pgOperations(pool){
   async createReport(uid,v){const r=await one("INSERT INTO content_reports(user_id,target_type,target_id,reason,description) VALUES($1,$2,$3,$4,$5) ON CONFLICT (user_id,target_type,target_id) WHERE status='pending' DO UPDATE SET reason=EXCLUDED.reason,description=EXCLUDED.description RETURNING *",[uid,v.targetType,v.targetId,v.reason,v.description]);return {id:r.id,status:r.status,targetType:r.target_type,targetId:r.target_id};},
   async reportsQueue(){return many("SELECT id,user_id AS \"userId\",target_type AS \"targetType\",target_id AS \"targetId\",reason,description,status FROM content_reports WHERE status='pending' ORDER BY created_at LIMIT 100");},
   async reportDecision(reportId,decision,note){return wrap(async c=>{
+   const industry=require('./industry');
+   const target=decision==='removed'?(await c.query("SELECT target_id FROM content_reports WHERE id=$1 AND target_type='publication' AND status='pending'",[reportId])).rows[0]:null;
+   const entry=target?await industry.lockIndustryForRemoval(c,target.target_id):null;
    const r=(await c.query("UPDATE content_reports SET status=$2,reviewer_note=$3,reviewed_at=now() WHERE id=$1 AND status='pending' RETURNING *",[reportId,decision,note])).rows[0];if(!r)return false;
-   if(decision==='removed'){
+   if(entry){
+    if(entry.status==='published')await industry.removeReportedIndustry(c,entry);
+   }else if(decision==='removed'){
     const table=r.target_type==='publication'?'publications':'service_catalog',status=r.target_type==='publication'?'closed':'disabled';
     await c.query(`UPDATE ${table} SET status=$2 WHERE id=$1 AND status='published'`,[r.target_id,status]);
    }

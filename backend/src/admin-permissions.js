@@ -47,6 +47,7 @@ const routes = [
     'session'
   ],
   ['POST', /^\/admin\/api\/logout$/, 'session'],
+  ['GET', /^\/admin\/api\/report-records(?:\/[0-9a-f-]{36})?$/i, 'operations'],
   ['GET', /^\/admin\/api\/workbench\/[a-z]+\/[0-9a-f-]{36}$/i, 'task'],
   ['GET', /^\/admin\/api\/privacy-requests(?:\/[0-9a-f-]{36})?$/i, 'privacy'],
   ['POST', /^\/admin\/api\/privacy-requests\/[0-9a-f-]{36}(?:\/execute-closure)?$/i, 'privacy'],

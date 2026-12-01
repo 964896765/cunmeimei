@@ -20,13 +20,13 @@ function action(page,name){
 }
 Page({
  toggleReport(){this.setData({reportOpen:!this.data.reportOpen});},
- data:{item:null,loading:true,error:'',faved:false,saving:false,favoriteReady:false,favoriteLoading:false,favoriteError:'',typelabel:'',canBook:false,canChat:false,online:api.online(),contactBusy:false,contactDraft:'',contactError:'',phoneBusy:false,reportBusy:false,reportDraft:'',reportError:'',historyNotice:''},
+ data:{item:null,loading:true,error:'',faved:false,saving:false,favoriteReady:false,favoriteLoading:false,favoriteError:'',typelabel:'',canBook:false,canChat:false,online:api.online(),contactBusy:false,contactDraft:'',contactError:'',phoneBusy:false,reportBusy:false,reportDraft:'',reportError:'',reportReceipt:'',historyNotice:''},
  onLoad(opts){this.itemId=opts.id;if(!this.itemId)this.setData({loading:false,error:'缺少信息标识，请返回重新选择。'});},
  syncOwner(){
   const owner=ownerKey();
   if(this.pageOwner!==undefined&&this.pageOwner!==owner){
    for(const name of ['_contactTask','_phoneTask','_reportTask','_favoriteTask'])this[name]=null;
-   this.setData({reportOpen:false,item:null,faved:false,saving:false,favoriteReady:false,favoriteLoading:false,contactDraft:'',contactBusy:false,contactError:'',reportDraft:'',reportBusy:false,reportError:'',phoneBusy:false});
+   this.setData({reportOpen:false,item:null,faved:false,saving:false,favoriteReady:false,favoriteLoading:false,contactDraft:'',contactBusy:false,contactError:'',reportDraft:'',reportBusy:false,reportError:'',reportReceipt:'',phoneBusy:false});
   }
   this.pageOwner=owner;
  },
@@ -98,12 +98,13 @@ Page({
     if(!a.sameSession()||!codes[tapIndex]){a.finish({reportBusy:false});return;}
     wx.showModal({title:'确认举报',editable:true,content:this.data.reportDraft||'',placeholderText:'补充描述（选填），不填写无关隐私',success:async r=>{
      if(!r.confirm||!a.sameSession()){a.finish({reportBusy:false});return;}this.setData({reportDraft:r.content||''});
-     try{await api.request('POST','/api/v1/reports',{targetType:item.kind==='service'?'service':'publication',targetId:item.id,reason:codes[tapIndex],description:r.content||''},true,owner);if(a.valid()){this.setData({reportDraft:'',reportError:'',reportOpen:false});wx.showToast({title:'已提交举报'});}}
+     try{const result=await api.request('POST','/api/v1/reports',{targetType:item.kind==='service'?'service':'publication',targetId:item.id,reason:codes[tapIndex],description:r.content||''},true,owner);if(a.valid()){this.setData({reportDraft:'',reportError:'',reportOpen:false,reportReceipt:result?.report?.id||''});wx.showToast({title:'已提交举报'});}}
      catch(e){if(a.valid())this.setData({reportError:e.message||'举报暂未提交，请重试。'});}finally{a.finish({reportBusy:false});}
     },fail:()=>a.finish({reportBusy:false})});
    },fail:()=>a.finish({reportBusy:false})});
   }catch(e){if(a.valid())this.setData({reportError:e.message});a.finish({reportBusy:false});}
  },
+ openReportRecord(){require('../../utils/report-navigation').open(this.data.reportReceipt);},
  copyFeedbackReference(){
   if(this.data.item)wx.setClipboardData({data:'内容：'+this.data.item.title+'\n编号：'+this.data.item.id});
  },

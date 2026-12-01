@@ -97,6 +97,48 @@ test('real PostgreSQL redemption, promotion and industry workspaces',{skip:!proc
    assert.equal((await req('/api/v1/industry/responses/'+r.id,'POST',{revision:1,status:'accepted',response:'隔离组织者已经核对申请并同意站内联系'},owner)).status,200);assert.equal((await repo.industryResponses(auth.userId))[0].contact_id,r.id);assert.equal((await pool.query("SELECT count(*)::int n FROM points_reward_events WHERE rule_code='accepted_contact' AND source_id=$1",[r.id])).rows[0].n,1);assert.equal((await repo.chat(auth.userId,r.id)).canSend,true);await repo.sendChat(auth.userId,r.id,'隔离报名站内确认信息，不是真实会话','industry_chat_fixture_0001');assert.equal((await req('/api/v1/industry/responses/'+r.id,'POST',{revision:2,status:'withdrawn'},auth)).status,200);assert.equal((await repo.chat(auth.userId,r.id)).canSend,false);assert.equal((await req('/api/v1/industry/public/'+e.id)).data.item.remaining,1);
    const report=await req('/api/v1/industry/entries/'+e.id+'/reports','POST',{reason:'隔离活动规则说明需要补充核对'},other);assert.equal(report.status,201);assert.equal((await req('/admin/api/industry/reports/'+report.data.id,'POST',{revision:1,status:'resolved',response:'隔离活动规则已经人工核对并记录答复'},operator)).status,200);assert.ok((await req('/api/v1/industry/me/reports','GET',undefined,other)).data.items.some(x=>x.id===report.data.id&&x.status==='resolved'));
   });
+  await t.test('report removal closes both industry records and ends the original accepted application and chat',async()=>{
+   const entry=await repo.saveIndustryEntry(owner.userId,null,fixture(project('EVENT')));
+   await repo.reviewIndustryEntry(entry.id,{...completedSectorChecks(),...checks,revision:1},'fixture');
+   const applied=await req('/api/v1/industry/entries/'+entry.id+'/responses','POST',{body:'隔离活动报名申请，已阅读安全说明',clientKey:'report_removal_application_01'},third);
+   assert.equal(applied.status,201);
+   const applicationId=applied.data.id;
+   assert.equal((await req('/api/v1/industry/responses/'+applicationId,'POST',{revision:1,status:'accepted',response:'隔离组织者同意站内联系与报名'},owner)).status,200);
+   assert.equal((await repo.chat(third.userId,applicationId)).canSend,true);
+   const report=await req('/api/v1/industry/entries/'+entry.id+'/reports','POST',{reason:'核查隔离活动信息的准确性'},other);
+   assert.equal(report.status,201);
+   const id=report.data.id;
+   const task=(await req('/admin/api/workbench/industryreport/'+id,'GET',undefined,operator)).data.detail;
+   assert.equal(task.entryStatus,'published');
+   const resolution={revision:task.revision,entryRevision:task.entryRevision,status:'resolved',removeEntry:true,response:'已核对隔离验收记录并停止展示'};
+   const adminPath='/admin/api/industry/reports/'+id,ownPath='/api/v1/me/report-records/'+id;
+   assert.equal((await req(adminPath,'POST',{...resolution,entryRevision:1},operator)).status,409);
+   assert.equal((await req(ownPath,'GET',undefined,other)).data.item.status,'pending');
+   assert.equal((await repo.chat(third.userId,applicationId)).canSend,true);
+   assert.equal((await req(adminPath,'POST',resolution,operator)).data.entryRemoved,true);
+   assert.equal((await req(adminPath,'POST',resolution,operator)).status,409);
+   assert.equal((await req('/api/v1/industry/public/'+entry.id)).status,404);
+   assert.equal((await req('/api/v1/items/'+entry.id)).status,404);
+   assert.equal((await repo.industryAdminEntry(entry.id)).status,'closed');
+   assert.equal((await pool.query('SELECT status FROM publications WHERE id=$1',[entry.id])).rows[0].status,'closed');
+   assert.equal((await repo.industryResponses(third.userId)).find(x=>x.id===applicationId).status,'ended');
+   assert.ok((await repo.notifications(third.userId,0)).items.some(n=>n.targetKind==='industry'&&n.targetId===applicationId));
+   const original=(await req('/api/v1/industry/me/target/'+applicationId,'GET',undefined,third)).data.target;
+   assert.equal(original.record.id,applicationId);
+   assert.equal(original.record.status,'ended');
+   assert.equal((await repo.chat(third.userId,applicationId)).canSend,false);
+   const receipt=(await req(ownPath,'GET',undefined,other)).data.item;
+   assert.equal(receipt.reply,resolution.response);
+   assert.equal(receipt.status,'handled');
+   assert.ok(receipt.reviewedAt);
+   assert.equal((await req(ownPath,'GET',undefined,third)).status,404);
+   assert.ok((await repo.notifications(other.userId,0)).items.some(n=>n.targetKind==='report-record'&&n.targetId===id));
+   const first=(await req('/api/v1/me/report-records?source=industry&status=handled&limit=1','GET',undefined,other)).data;
+   assert.ok(first.nextCursor);
+   const last=(await req('/api/v1/me/report-records?source=industry&status=handled&limit=1&cursor='+first.nextCursor,'GET',undefined,other)).data;
+   assert.equal(last.nextCursor,null);
+   assert.notEqual(first.items[0].id,last.items[0].id);
+  });
   await t.test('editorial and licensed directory flows retain source and scope checks, with no service-transaction shortcut',async()=>{
    for(const policy of ['JOB','JOB_FILTER','MERCHANT_SERVICE','PROPERTY_BIZ','EVENT_BIZ','CURATED_INFO','OFFICIAL_DIRECTORY','LICENSED_PROVIDER','LICENSED_DIRECTORY']){
     const p=project(policy),auth=third;if(workflows.workflow(p.id).credential)await credential(auth,p);const e=await repo.saveIndustryEntry(auth.userId,null,fixture(p));await repo.reviewIndustryEntry(e.id,{...completedSectorChecks(),...checks,revision:1},'fixture');const publicEntry=await repo.publicIndustryEntry(e.id);assert.ok(publicEntry,p.id);assert.equal(publicEntry.projectId,p.id);if(['OFFICIAL_DIRECTORY','LICENSED_DIRECTORY','CURATED_INFO'].includes(policy))assert.equal(publicEntry.responseKind,'');

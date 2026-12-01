@@ -12,7 +12,7 @@ Page({
  historyAtBottom(){this._chatReadingHistory=false;},
  scrollLatest(){this.setData({chatScrollAnchor:''},()=>this.setData({chatScrollAnchor:'chat-history-end'}));},
 
- data:{historyHasMore:false,historyCursor:'',historyLoading:false,historyError:'',layoutStyle:'',chatScrollAnchor:'',id:'',chat:null,messages:[],draft:'',loading:false,sending:false,error:'',sendError:'',warning:'',hasSession:false,permissionsReady:false,safetyBusy:false,reportBusy:false,reportDraft:'',reportError:''},
+ data:{historyHasMore:false,historyCursor:'',historyLoading:false,historyError:'',layoutStyle:'',chatScrollAnchor:'',id:'',chat:null,messages:[],draft:'',loading:false,sending:false,error:'',sendError:'',warning:'',hasSession:false,permissionsReady:false,safetyBusy:false,reportBusy:false,reportDraft:'',reportError:'',reportReceipt:''},
  onLoad(q){const id=q.id||'';this.setData({id});if(!/^[0-9a-f-]{36}$/i.test(id))this.setData({error:'会话标识无效，演示记录不会当作真实聊天发送。'});},
  onShow(){pageLayout.show(this,{keyboard:true,tabBar:false});this._visible=true;require('../../utils/theme').apply(this);this.refresh();clearInterval(this._timer);this._timer=setInterval(()=>{if(this._visible&&!this.data.sending)this.refresh(true);},8000);},
  onHide(){pageLayout.hide(this);this._visible=false;clearInterval(this._timer);this._version=(this._version||0)+1;this._readPromise=null;},
@@ -20,7 +20,7 @@ Page({
  valid(owner,id=this.data.id){return !this._disposed&&owner===ownerKey()&&id===this.data.id;},
  syncOwner(){
   const owner=ownerKey();
-  if(this._owner!==undefined&&this._owner!==owner){this._historyLoaded=false;this._historyTask=null;this._sendAttempt=null;this._sendTask=null;this._safetyTask=null;this._reportTask=null;this._readPromise=null;this.setData({historyHasMore:false,historyCursor:'',historyLoading:false,historyError:'',chat:null,messages:[],draft:'',warning:'',sendError:'',sending:false,safetyBusy:false,reportBusy:false,reportDraft:'',reportError:'',permissionsReady:false});}
+  if(this._owner!==undefined&&this._owner!==owner){this._historyLoaded=false;this._historyTask=null;this._sendAttempt=null;this._sendTask=null;this._safetyTask=null;this._reportTask=null;this._readPromise=null;this.setData({historyHasMore:false,historyCursor:'',historyLoading:false,historyError:'',chat:null,messages:[],draft:'',warning:'',sendError:'',sending:false,safetyBusy:false,reportBusy:false,reportDraft:'',reportError:'',reportReceipt:'',permissionsReady:false});}
   this._owner=owner;return owner;
  },
  refresh(quiet=false,force=false){quiet=quiet===true;if(!quiet){this._historyLoaded=false;this._chatReadingHistory=false;}
@@ -76,6 +76,7 @@ Page({
    },fail:release});
   },fail:release});
  },
+ openReportRecord(){require('../../utils/report-navigation').open(this.data.reportReceipt);},
  report(e){
   if(!this.data.chat||this.data.reportBusy||this._disposed)return;
   const {id,type}=e.currentTarget.dataset;
@@ -87,7 +88,7 @@ Page({
   const release=()=>{if(current()){this._reportTask=null;this.setData({reportBusy:false});}};
   wx.showModal({title:type==='user'?'举报用户':'举报这条消息',editable:true,content:this.data.reportDraft||'',placeholderText:'说明问题，不要填写无关个人信息',success:async r=>{
    if(!r.confirm||!active()){release();return;}this.setData({reportDraft:r.content||''});
-   try{await api.request('POST','/api/v1/reports',{targetType:type,targetId:id,reason:'unsafe',description:r.content||''},true,uid());if(current()){this.setData({reportDraft:'',reportError:''});wx.showToast({title:'举报已提交'});}}
+   try{const result=await api.request('POST','/api/v1/reports',{targetType:type,targetId:id,reason:'unsafe',description:r.content||''},true,uid());if(current()){this.setData({reportDraft:'',reportError:'',reportReceipt:result?.report?.id||''});wx.showToast({title:'举报已提交'});}}
    catch(e){if(current())this.setData({reportError:e.message});}finally{release();}
   },fail:release});
  }
