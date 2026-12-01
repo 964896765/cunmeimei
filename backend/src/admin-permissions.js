@@ -54,6 +54,7 @@ const routes = [
   ['GET', /^\/admin\/api\/licenses\/[0-9a-f-]{36}$/i, 'qualification'],
   ['POST', /^\/admin\/api\/approve-merchant$/, 'qualification'],
   ['GET', /^\/admin\/api\/merchant-renewals$/, 'qualification'],
+  ['GET', /^\/admin\/api\/merchant-applications(?:\/[0-9a-f-]{36})?$/i, 'qualification-or-operations'],
   ['POST', /^\/admin\/api\/merchant-applications\/[0-9a-f-]{36}\/(?:offline-evidence|renewal|qualification-revocation|qualification-reinstatement)$/i, 'qualification'],
   [
     'POST',
@@ -75,6 +76,8 @@ const routes = [
     /^\/admin\/api\/(?:regions|regions\/status|categories\/status|review|review-service|review-report|comments\/review|emergency-remove|operations\/run)$/,
     'operations'
   ],
+  ['GET', /^\/admin\/api\/map-locations(?:\/[0-9a-f-]{36})?$/i, 'operations'],
+  ['POST', /^\/admin\/api\/map-locations\/[0-9a-f-]{36}\/withdraw$/i, 'operations'],
   ['PUT', /^\/admin\/api\/map-locations\/[0-9a-f-]{36}$/i, 'operations'],
   [
     'POST',

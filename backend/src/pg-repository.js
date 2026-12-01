@@ -172,7 +172,20 @@ function createPgRepository(connectionString, options={}){
    await client.query('COMMIT');return true;
   }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
  },
- async reviewMerchant(id,status,note){const c=await pool.connect();try{await c.query('BEGIN');const r=await c.query("UPDATE merchant_applications SET status=$2,reviewer_note=$3,updated_at=now() WHERE id=$1 AND status IN ('pending','in_review','needs_documents') RETURNING id",[id,status,note]);if(r.rowCount)await c.query('INSERT INTO admin_audit_events(action,target_type,target_id,notes) VALUES($1,$2,$3,$4)',[status,'merchant',id,note]);await c.query('COMMIT');return !!r.rowCount;}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}},
+ async reviewMerchant(id,status,note,{version=null,accountId=null}={}){
+  return require('./points-repository').transaction(pool,async c=>{
+   const {rows:[prior]}=await c.query(`SELECT status,reviewer_note,user_id FROM merchant_applications
+    WHERE id=$1 AND status IN ('pending','in_review','needs_documents')
+     AND ($2::timestamptz IS NULL OR updated_at=$2) FOR UPDATE`,[id,version]);
+   if(!prior)return false;
+   if(prior.status===status&&prior.reviewer_note===note)return true;
+   await c.query('UPDATE merchant_applications SET status=$2,reviewer_note=$3,updated_at=clock_timestamp() WHERE id=$1',[id,status,note]);
+   if(prior.status===status)await c.query(`INSERT INTO user_notifications(user_id,title,body,target_kind,target_id)
+    VALUES($1,'商家申请有新答复','请查看申请最新答复。','merchant',$2)`,[prior.user_id,id]);
+   await c.query("INSERT INTO admin_audit_events(action,target_type,target_id,notes,admin_account_id) VALUES($1,'merchant',$2,$3,$4)",[status,id,note,accountId]);
+   return true;
+  });
+ },
  async stats(){const rows=await many("SELECT (SELECT count(*)::int FROM publications WHERE status='pending') AS \"pendingPublications\",(SELECT count(*)::int FROM publications WHERE status='published') AS published,(SELECT count(*)::int FROM merchant_applications) AS \"merchantApplications\",(SELECT count(*)::int FROM app_users) AS users");return rows[0];},
  async close(){await pool.end();}
  };
@@ -193,6 +206,7 @@ function createPgRepository(connectionString, options={}){
   return {token,expiresIn,userId};
  };
  require('./review-workbench').attachWorkbench(trusted,pool);
+ require('./admin-merchant-intake').attach(trusted,pool);
  require('./points-repository').attachPoints(trusted,pool);
  require('./contribution-rewards').attachContributionRewards(trusted,pool);
  require('./reward-appeals').attachRewardAppeals(trusted,pool);

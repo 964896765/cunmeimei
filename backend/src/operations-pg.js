@@ -57,7 +57,7 @@ function pgOperations(pool){
   async recordMerchantOfflineEvidence(aid,v,reviewer,{renewal=false,reinstatement=false}={}){return wrap(async c=>{
    if(!await lockVerifier(c,reviewer))return null;
    const existing=(await c.query(`SELECT a.current_offline_evidence_id,a.registration_code,a.license_holder,
-      a.qualification_revoked_at,e.valid_until
+      a.status,a.qualification_revoked_at,e.valid_until
     FROM merchant_applications a LEFT JOIN merchant_offline_evidence e ON e.id=a.current_offline_evidence_id
     WHERE a.id=$1 AND (CASE WHEN $2::boolean THEN a.status='approved' AND EXISTS(
       SELECT 1 FROM verified_merchants m WHERE m.application_id=a.id AND m.status='active'
@@ -81,6 +81,8 @@ function pgOperations(pool){
    const action=reinstatement?'merchant_qualification_reinstated':renewal?'merchant_qualification_renewed':'merchant_offline_evidence_recorded';
    await c.query(`INSERT INTO admin_audit_events(action,target_type,target_id,admin_account_id)
     VALUES($3,'merchant',$1,$2)`,[aid,reviewer.accountId,action]);
+   if(!renewal&&existing.status==='in_review')await c.query(`INSERT INTO user_notifications(user_id,title,body,target_kind,target_id)
+    VALUES($1,'商家核验材料已登记','请查看申请的办理进度。','merchant',$2)`,[updated.user_id,aid]);
    return {...app(updated),validUntil:v.validUntil};
   });},
   async approveMerchantApplication(aid,note,verified,{requireOffline=false,evidenceId=null,reviewerId=null,reviewerRevision=null}={}){if(!verified)return null;return wrap(async c=>{

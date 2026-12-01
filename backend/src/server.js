@@ -156,9 +156,40 @@ function createApp({repo,areas,charityEnabled=false,charityFundraisingOrigins=nu
    if(!repo.listPublicLocations)fail(503,'MAP_UNAVAILABLE','地图检索暂不可用');const page=Number(rawPage),rows=await repo.listPublicLocations({...box,cityCode,districtCode,type,q,categoryId,...filters,refinements,limit:51,offset:(page-1)*50,includeTest:testData(req)});
    return json(res,200,{items:rows.slice(0,50).map(({totalCount,...item})=>item),total:rows[0]?.totalCount||0,pagination:{page,hasMore:rows.length>50},policy:'verified_public_business_only'});
   }
-  if(m==='PUT'&&/^\/admin\/api\/map-locations\/[0-9a-f-]{36}$/i.test(p)){
-   admin(req,true);const id=p.split('/').at(-1),v=geography.location(await body(req));if(!uuid(id))fail(400,'INVALID_ID','信息标识无效');const item=await repo.getItem(id,{includeTest:testData(req)});
-   if(!item||!['service','merchant'].includes(item.kind)||item.kind!==v.kind)fail(409,'MAP_TARGET_UNAVAILABLE','仅可核验已公开的商家或可预约服务，个人信息不可精确定位');if(!repo.setPublicLocation)fail(503,'MAP_UNAVAILABLE','地图检索暂不可用');await repo.setPublicLocation(id,v);return json(res,200,{ok:true});
+  if(p==='/admin/api/map-locations'&&m==='GET'){
+   admin(req);
+   const kind=url.searchParams.get('kind')||'',page=Number(url.searchParams.get('page')||1),q=text(url.searchParams.get('q')||'',80);
+   if(!['','merchant','service'].includes(kind)||!Number.isSafeInteger(page)||page<1||page>500)fail(400,'BAD_QUERY','地图点位筛选无效');
+   if(!repo.adminMapTargets)fail(503,'MAP_UNAVAILABLE','地图点位管理需要持久化数据库');
+   const city=geography.serviceCity;
+   return json(res,200,{...await repo.adminMapTargets({q,kind,page}),city:{code:city.code,name:city.name,districts:city.districts}});
+  }
+  if(/^\/admin\/api\/map-locations\/[0-9a-f-]{36}(?:\/withdraw)?$/i.test(p)&&['GET','PUT','POST'].includes(m)){
+   const session=admin(req),id=p.split('/')[4];
+   if(!uuid(id))fail(400,'INVALID_ID','信息标识无效');
+   if(!repo.adminMapLocation)fail(503,'MAP_UNAVAILABLE','地图点位管理需要持久化数据库');
+   const version=value=>value===undefined||value===null?value:require('./admin-merchant-intake').reviewVersion(value);
+   if(m==='POST'){
+    const v=await body(req);
+    if(!v.version)fail(400,'INVALID_VERSION','请先读取当前点位');
+    await repo.withdrawPublicLocation(id,{version:version(v.version),note:require('./trust-policy').note(v.note)},session);
+    return json(res,200,{ok:true});
+   }
+   const item=await repo.getItem(id,{includeTest:testData(req)});
+   const eligible=item&&['service','merchant'].includes(item.kind);
+   if(m==='GET'){
+    const point=await repo.adminMapLocation(id);
+    if(!point&&!eligible)fail(404,'NOT_FOUND','没有找到可管理的地图点位');
+    const target=eligible?{id:item.id,title:require('./trust-policy').redact(item.title),kind:item.kind,district:item.district,categoryId:item.attributes?.categoryId||''}:null;
+    return json(res,200,{target,point});
+   }
+   const v=geography.location(await body(req));
+   if(!eligible||item.kind!==v.kind)fail(409,'MAP_TARGET_UNAVAILABLE','仅可核验已公开的商家或可预约服务');
+   if(production&&!geography.openCity(v.cityCode))fail(400,'CITY_CLOSED','目前仅开放襄阳市地图点位');
+   const district=geography.serviceCity.districts.find(row=>row.name===item.district);
+   if(production&&district&&v.districtCode!==district.code)fail(400,'DISTRICT_MISMATCH','点位区县须与已公开业务所属地区一致');
+   await repo.setPublicLocation(id,{...v,version:version(v.version)},session);
+   return json(res,200,{ok:true});
   }
   if(m==='GET'&&p==='/api/v1/search/popular'){
    const cityCode=url.searchParams.get('cityCode')||'';geography.cityReference(cityCode);
@@ -510,6 +541,19 @@ function createApp({repo,areas,charityEnabled=false,charityFundraisingOrigins=nu
    const updated=await repo.setCategoryEnabled(v.id,v.enabled);if(!updated)fail(409,'CATEGORY_UPDATE_FAILED','分类更新失败');return json(res,200,{category:updated});
   }
   if(m==='GET'&&p==='/admin/api/stats'){admin(req);return json(res,200,await repo.stats());}
+  if(m==='GET'&&/^\/admin\/api\/merchant-applications(?:\/[0-9a-f-]{36})?$/i.test(p)){
+   const session=admin(req),intake=require('./admin-merchant-intake'),cursor=require('./cursor-page');
+   if(!repo.adminMerchantApplications)fail(503,'DATABASE_REQUIRED','商家入驻办理需要持久化数据库');
+   const id=p.split('/')[4];
+   if(id){
+    if(!uuid(id))fail(400,'INVALID_ID','申请编号无效');
+    const item=await repo.adminMerchantApplication(id,session);
+    if(!item)fail(404,'NOT_FOUND','没有找到该入驻申请');
+    return json(res,200,{item});
+   }
+   const options=cursor.options(url);
+   return json(res,200,cursor.pack(await repo.adminMerchantApplications(intake.filters(url),options),options));
+  }
   if(m==='GET'&&p==='/admin/api/merchant-renewals'){
    const session=admin(req),pagination=require('./cursor-page');
    if(!session.accountId||!repo.merchantRenewals)fail(403,'PERSONAL_VERIFIER_REQUIRED','续核资料须由个人核验账号查看');
@@ -563,7 +607,7 @@ function createApp({repo,areas,charityEnabled=false,charityFundraisingOrigins=nu
    admin(req,true);const v=await body(req);if(!uuid(v.id)||!['dismissed','removed'].includes(v.decision))fail(400,'INVALID_STATUS','举报处理参数无效');
    const note=text(v.note||'',500,5);if(!await repo.reportDecision(v.id,v.decision,note,repo.__publications))fail(409,'STALE_REVIEW','举报已被处理');return json(res,200,{ok:true});
   }
-  if(m==='POST'&&p==='/admin/api/review'){admin(req,true);const v=await body(req);const id=text(v.id,36,36);if(!/^[0-9a-f-]{36}$/i.test(id))fail(400,'INVALID_ID','记录标识无效');const reason=text(v.reason||'',500);let ok=false;
+  if(m==='POST'&&p==='/admin/api/review'){const session=admin(req,true);const v=await body(req);const id=text(v.id,36,36);if(!/^[0-9a-f-]{36}$/i.test(id))fail(400,'INVALID_ID','记录标识无效');const reason=text(v.reason||'',500);let ok=false;
    if(v.target==='publication'&&['published','rejected'].includes(v.status)){
     if(v.status==='published'){
      if(production&&!platformPublishApproved)fail(503,'PLATFORM_PUBLISH_NOT_APPROVED','当前平台发布服务资格尚未确认');
@@ -571,7 +615,10 @@ function createApp({repo,areas,charityEnabled=false,charityFundraisingOrigins=nu
     }
     ok=await repo.reviewPublication(id,v.status,reason,v.expectedRevision??null,v,admin(req).role);
    }
-   else if(v.target==='merchant'&&['in_review','needs_documents','rejected'].includes(v.status))ok=await repo.reviewMerchant(id,v.status,reason);
+   else if(v.target==='merchant'&&['in_review','needs_documents','rejected'].includes(v.status)){
+    const version=require('./admin-merchant-intake').reviewVersion(v.version);
+    ok=await repo.reviewMerchant(id,v.status,reason,{version,accountId:session.accountId||null});
+   }
    else fail(400,'INVALID_STATUS','审核动作不允许');if(!ok)fail(409,'STALE_REVIEW','审核状态已变化或记录不存在');return json(res,200,{ok:true});
   }
   fail(404,'NOT_FOUND','接口不存在');

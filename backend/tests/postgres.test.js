@@ -263,9 +263,28 @@ test('real PostgreSQL: migration, concurrent slot claim, expiry and schema check
      assert.equal((await send(publication.id,payload,'')).status,403);assert.equal((await send(publication.id,payload)).status,409);
      const service=(await pool.query("INSERT INTO service_catalog(title,description,district,price,status) VALUES('geo http public','isolated fixture','中心街道','20','published') RETURNING id")).rows[0];
      assert.equal((await send(service.id,{...payload,cityCode:'999999'})).status,400);
+     const directory=base+'/admin/api/map-locations',headers={Cookie:cookie};
+     const lookup=await fetch(directory+'?q='+service.id,{headers});
+     assert.equal(lookup.status,200);
+     assert.equal((await lookup.json()).items[0].eligible,true);
+     const state=()=>fetch(directory+'/'+service.id,{headers}).then(response=>response.json());
+     assert.equal((await state()).point,null);
      assert.equal((await send(service.id,{...payload,precision:'approximate',latitude:23.123456,longitude:113.123456})).status,200);
      const stored=(await pool.query('SELECT latitude,longitude FROM public_map_locations WHERE item_id=$1',[service.id])).rows[0];assert.equal(stored.latitude,23.12);assert.equal(stored.longitude,113.12);
-     const result=await fetch(base+'/api/v1/map?cityCode=441900&west=112&east=114&south=22&north=24&q=geo%20http');assert.equal(result.status,200);const body=await result.json();assert.equal(body.items.length,1);assert.equal(body.items[0].verificationNote,undefined);
+     const publicMap=base+'/api/v1/map?cityCode=441900&west=112&east=114&south=22&north=24&q=geo%20http';
+     const result=await fetch(publicMap);assert.equal(result.status,200);const body=await result.json();assert.equal(body.items.length,1);assert.equal(body.items[0].verificationNote,undefined);
+     const saved=(await state()).point;
+     assert.equal(saved.approved,true);
+     assert.equal((await send(service.id,{...payload,version:null})).status,409);
+     await pool.query("UPDATE service_catalog SET status='disabled' WHERE id=$1",[service.id]);
+     assert.equal((await state()).target,null);
+     assert.deepEqual((await (await fetch(publicMap)).json()).items,[]);
+     const withdraw=(token=csrf)=>fetch(directory+'/'+service.id+'/withdraw',{method:'POST',headers:{...headers,'Content-Type':'application/json','X-CSRF-Token':token},body:JSON.stringify({version:saved.version,note:'已核对下架原因，撤下原公开点位'})});
+     assert.equal((await withdraw('')).status,403);
+     assert.equal((await withdraw()).status,200);
+     assert.equal((await state()).point.approved,false);
+     assert.equal((await withdraw()).status,409);
+     assert.deepEqual((await (await fetch(publicMap)).json()).items,[]);
     }finally{await new Promise(r=>app.close(r));}
    });
    await t.test('discovery sorts use real favorites, global pagination and verified public distances without private point leakage',async()=>{

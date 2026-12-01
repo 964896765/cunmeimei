@@ -69,6 +69,11 @@ async function openTask(kind,id){
  if(kind==='service')for(const status of ['published','disabled'])actions.append(button(status==='published'?'上架服务':'驳回服务',()=>finish('/admin/api/review-service',{id,status},'审核服务')));
  if(kind==='qualification'||kind==='merchant'){
   root.append(cell('p','账号：'+task.userId+' · '+(task.metadata.scope||'商家申请：'+id),'muted'));
+  if(kind==='merchant'&&currentAdminAccount){
+   actions.append(button('打开商家入驻办理',()=>openMerchantIntake(id)));
+   root.scrollIntoView({behavior:'smooth',block:'start'});
+   return;
+  }
   if(!canRole('verifier'))root.append(cell('p','请使用业务资质核验账号处理此任务，当前账号不能读取私有材料或确认核验。'));
   else if(kind==='qualification')actions.append(button('核验本条材料',async()=>{
    const reference=await adminPrompt('填写已实际核验的外部材料工单编号'),reason=await adminPrompt('填写材料核查依据和授权范围'),validUntil=await adminPrompt('材料实际有效期 YYYY-MM-DD');
@@ -94,6 +99,170 @@ function cell(tag,t,cls){const e=document.createElement(tag);e.textContent=t==nu
 function button(label,callback,danger=false){const b=cell('button',label,danger?'danger':'secondary');b.type='button';b.addEventListener('click',async()=>{b.disabled=true;try{await callback();}catch(e){notify(e.message);}finally{b.disabled=false;}});return b;}
 function row(root,title,subtitle,details){const card=cell('div','','item');card.append(cell('strong',title));card.append(cell('p',subtitle,'muted'));if(details)card.append(cell('p',details));root.append(card);return card;}
 function renderItems(rootId,entries,render){const root=el(rootId);root.replaceChildren();if(!entries.length){root.append(cell('p','暂无待处理记录','muted'));return;}entries.forEach(x=>render(root,x));}
+function operatorDirectory(id,{path,permission,drawRow,drawDetail,paging}){
+ const root=el(id);
+ if(!root?.querySelector)return null;
+ const form=root.querySelector('form'),list=root.querySelector('.directory-list'),detail=root.querySelector('.directory-detail'),pages=root.querySelector('.directory-pages');
+ if(!form||!list||!detail||!pages)return null;
+ let generation=0,detailGeneration=0,filters={},position=1;
+ const initial=()=>paging==='cursor'?null:1;
+ async function load(page=initial()){
+  if(root.hidden)return;
+  const seq=++generation,params=new URLSearchParams(filters);
+  if(page)params.set(paging==='cursor'?'cursor':'page',page);
+  list.replaceChildren(cell('p','正在查找…','muted'));pages.replaceChildren();
+  try{
+   const data=await api(path+'?'+params);
+   if(seq!==generation)return;
+   position=page;
+   list.replaceChildren();
+   if(!data.items.length)list.append(cell('p','没有找到符合条件的记录','muted'));
+   for(const item of data.items)drawRow(list,item,()=>open(item.id,data.city));
+   if(paging==='cursor'){
+    if(page)pages.append(button('返回第一页',()=>load()));
+    if(data.nextCursor)pages.append(button('下一页',()=>load(data.nextCursor)));
+   }else{
+    if(page>1)pages.append(button('上一页',()=>load(page-1)));
+    if(data.hasMore)pages.append(button('下一页',()=>load(page+1)));
+   }
+  }catch(error){
+   if(seq===generation)list.replaceChildren(cell('p',error.message,'muted'),button('重新读取',()=>load(page)));
+  }
+ }
+ async function open(recordId,city){
+  if(root.hidden)return;
+  const seq=++detailGeneration;
+  detail.replaceChildren(cell('p','正在读取记录…','muted'));
+  detail.scrollIntoView?.({block:'nearest'});
+  try{
+   const data=await api(path+'/'+encodeURIComponent(recordId));
+   if(seq!==detailGeneration)return;
+   detail.replaceChildren();
+   const live=()=>seq===detailGeneration;
+   const refresh=async()=>{
+    if(!live())return;
+    const session=csrf;
+    await open(recordId,city);
+    if(session===csrf&&!root.hidden)await load(position);
+   };
+   drawDetail(detail,data,{recordId,city,refresh,live});
+  }catch(error){
+   if(seq===detailGeneration)detail.replaceChildren(cell('p',error.message,'muted'),button('重新读取',()=>open(recordId,city)));
+  }
+ }
+ form.addEventListener('submit',event=>{
+  event.preventDefault();detailGeneration++;detail.replaceChildren();
+  filters=Object.fromEntries(new FormData(form));filters.q=filters.q.trim();load();
+ });
+ root.addEventListener('toggle',()=>{if(root.open&&!root.hidden&&!list.childNodes.length)load();});
+ return {
+  open(recordId){root.open=true;return open(recordId);},
+  reset(){
+   generation++;detailGeneration++;filters={};position=initial();
+   form.reset();list.replaceChildren();pages.replaceChildren();detail.replaceChildren();root.open=false;
+   root.hidden=!permission();
+   const link=el(id+'-nav');if(link)link.hidden=root.hidden;
+  }
+ };
+}
+const merchantStates={pending:'待初审',in_review:'人工核验中',needs_documents:'待补充材料',approved:'已通过',rejected:'未通过'};
+const directoryTime=value=>value?new Date(value).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'';
+function merchantArchive(root,{item},ctx){
+ root.append(cell('h3',item.name),cell('p',item.category+' · '+item.district+' · '+merchantStates[item.status]),
+  cell('p','申请编号 '+item.id+' · 更新于 '+directoryTime(item.updatedAt),'muted'));
+ if(item.reply)root.append(cell('p','给申请人的审核答复'),cell('p',item.reply,'directory-note'));
+ if(item.timeline.length){
+  const labels={...merchantStates,merchant_offline_evidence_recorded:'已登记线下核验材料',merchant_approved:'已确认开通',
+   merchant_qualification_renewed:'续核已登记',merchant_qualification_revoked:'资质已撤销',merchant_qualification_reinstated:'资质已恢复'};
+  const history=cell('details');history.append(cell('summary','办理记录'));
+  for(const event of item.timeline)history.append(cell('p',directoryTime(event.createdAt)+' · '+labels[event.action]));
+  root.append(history);
+ }
+ const pending=['pending','in_review','needs_documents'].includes(item.status);
+ const actions=cell('div','','actions');root.append(actions);
+ if(canAdmin('operations')&&pending){
+  for(const [status,label] of [['in_review','进入人工核验'],['needs_documents','要求补材料'],['rejected','退回申请']]){
+   actions.append(button(label,async()=>{
+    const reply=await adminPrompt('填写给申请人看的审核答复');
+    if(!reply||!ctx.live())return;
+    await api('/admin/api/review','POST',{id:item.id,target:'merchant',status,reason:reply,version:item.version});
+    if(!ctx.live())return;
+    notify('审核答复已保存');await ctx.refresh();await loadTasks();
+   },status==='rejected'));
+  }
+ }
+ if(!canAdmin('qualification'))return;
+ root.append(cell('p','经营主体 '+(item.licenseHolder||'未登记')+' · 登记编号 '+(item.registrationCode||'未登记')),
+  cell('p','核验工单 '+(item.evidenceReference||'未登记'),'muted'));
+ if(item.licenseFileId&&/^[a-f0-9-]{36}$/i.test(item.licenseFileId)){
+  const link=cell('a','下载私有证照材料');link.href='/admin/api/licenses/'+item.licenseFileId;link.rel='noopener';root.append(link);
+ }
+ if(pending&&currentAdminAccount)root.append(offlineEvidenceEditor(item,ctx.refresh));
+ if(item.status==='in_review'&&item.offlineEvidenceId){
+  actions.append(button('人工核验后开通',async()=>{
+   const note=await adminPrompt('填写实际核验的依据');
+   if(!note||!ctx.live()||!await adminConfirm('确认已核实经营主体和适用资质？')||!ctx.live())return;
+   await api('/admin/api/approve-merchant','POST',{id:item.id,note,manuallyVerified:true,evidenceId:item.offlineEvidenceId});
+   if(!ctx.live())return;
+   notify('商家已开通');await ctx.refresh();await loadTasks();
+  }));
+ }
+}
+function mapLocationEditor(root,{target,point},ctx){
+ const id=ctx.recordId;
+ root.append(cell('h3',target?.title||'原内容已停止公开'),cell('p','记录编号 '+id,'muted'));
+ if(point){
+  const state=point.approved?(target?'已登记公开点位':'原内容已隐藏，点位登记仍保留'):'点位已撤下';
+  root.append(cell('p',state+' · '+directoryTime(point.updatedAt)));
+ }
+ if(point?.approved)root.append(button('撤下点位',async()=>{
+  const note=await adminPrompt('填写撤下点位的原因');
+  if(!note||!ctx.live()||!await adminConfirm('确认从小程序地图撤下此点位？')||!ctx.live())return;
+  await api('/admin/api/map-locations/'+id+'/withdraw','POST',{note,version:point.version});
+  notify('点位已撤下');await ctx.refresh();
+ },true));
+ if(!target||!ctx.city){
+  root.append(cell('p','请先恢复原商家或服务的公开状态，再登记点位。','muted'));
+  return;
+ }
+ const {city}=ctx;
+ const form=cell('form',null,'editor-form');
+ root.append(form);
+ const field=(name,control)=>accountField(form,name,control);
+ const district=field(city.name+'区县',cell('select'));
+ for(const row of city.districts){
+  const option=cell('option',row.name);option.value=row.code;district.append(option);
+ }
+ const matched=city.districts.find(row=>row.name===target.district);
+ district.value=matched?.code||point?.districtCode||'';
+ district.required=true;district.disabled=!!matched;
+ const longitude=field('腾讯地图经度（GCJ‑02）',cell('input'));
+ const latitude=field('腾讯地图纬度（GCJ‑02）',cell('input'));
+ for(const [input,value,min,max] of [[longitude,point?.longitude,-180,180],[latitude,point?.latitude,-90,90]]){
+  input.type='number';input.step='any';input.min=min;input.max=max;input.required=true;input.value=value??'';
+ }
+ const precision=field('公开精度',cell('select'));
+ for(const [value,label] of [['approximate','仅公开附近范围（保留两位小数）'],['public_business','公开经营场所的准确点位']]){
+  const option=cell('option',label);option.value=value;precision.append(option);
+ }
+ precision.value=point?.precision||'approximate';
+ const note=field('核验依据',cell('textarea'));note.required=true;note.minLength=8;note.maxLength=500;
+ const verified=field('已核对坐标对应实际公开经营场所',cell('input'));verified.type='checkbox';verified.required=true;
+ const save=cell('button','保存并公开点位');save.type='submit';form.append(save);
+ form.addEventListener('submit',async event=>{
+  event.preventDefault();if(save.disabled||!ctx.live())return;save.disabled=true;
+  try{
+   await api('/admin/api/map-locations/'+id,'PUT',{kind:target.kind,cityCode:city.code,districtCode:district.value,
+    longitude:longitude.value,latitude:latitude.value,precision:precision.value,categoryId:point?.categoryId||target.categoryId||'',
+    approved:verified.checked,verificationNote:note.value.trim(),version:point?.version||null});
+   if(ctx.live()){notify('公开点位已保存');await ctx.refresh();}
+  }catch(error){if(ctx.live())notify(error.message);}
+  finally{save.disabled=false;}
+ });
+}
+let merchantIntake,mapDirectory;
+function resetOperationsDirectories(){merchantIntake?.reset();mapDirectory?.reset();}
+function openMerchantIntake(id){return merchantIntake?.open(id);}
 async function process(url,data,description){if(!await adminConfirm('确定执行“'+description+'”？'))return;await api(url,'POST',data);notify('处理成功');await reload();}
 function offlineEvidenceEditor(merchant,onSaved,{renewal=false}={}){
  const details=cell('details'),form=cell('form',null,'editor-form');
@@ -122,7 +291,8 @@ function offlineEvidenceEditor(merchant,onSaved,{renewal=false}={}){
   event.preventDefault();if(save.disabled)return;save.disabled=true;
   try{
    const confirmation=reinstatement?'确认新的线下材料支持恢复同一经营主体的资质。恢复后，仍在上架状态的服务将重新公开并接受预约。':'确认已完成线下核验，并已核对主体、材料来源及有效期。';
-   if(!await adminConfirm(confirmation))return;
+   const session=csrf;
+   if(!await adminConfirm(confirmation)||session!==csrf||form.isConnected===false)return;
    const values=Object.fromEntries(Object.entries(controls).map(([key,control])=>[key,control.value.trim()]));
    const action=reinstatement?'qualification-reinstatement':renewal?'renewal':'offline-evidence';
    await api('/admin/api/merchant-applications/'+merchant.id+'/'+action,'POST',{...values,
@@ -207,6 +377,10 @@ async function reload(){
   r.append(actions);
  });
  renderItems('merchants',queue.merchantApplications||[],(root,x)=>{
+  if(currentAdminAccount){
+   row(root,x.name,x.category+' · '+x.district+' · '+(merchantStates[x.status]||x.status),x.id).append(button('打开商家入驻办理',()=>openMerchantIntake(x.id)));
+   return;
+  }
   const r=row(root,x.name,x.category+' · '+x.district+' · '+x.status,x.evidenceRestricted?'商家敏感材料仅供业务核验角色读取。':`主体名称：${x.licenseHolder||'未提交'} ；登记编号：${x.registrationCode||'未提交'} ；线下核验编号：${x.evidenceReference||'未提交'}`),actions=cell('div','','actions');
   if(x.licenseFileId&&/^[a-f0-9-]{36}$/i.test(x.licenseFileId)){
    const link=cell('a','下载私有证照图片（仅管理员）');link.href='/admin/api/licenses/'+x.licenseFileId;link.rel='noopener';r.append(link);
@@ -253,7 +427,7 @@ async function connected(){
  try{result=await api('/admin/api/session');}
  catch(error){
   csrf='';adminRole='';adminPermissions=[];currentAdminAccount=null;taskGeneration++;
-  resetCharityConsole();
+  resetCharityConsole();resetOperationsDirectories();
   for(const id of ['dashboard','refresh','logout','current-admin','admin-accounts'])el(id).hidden=true;
   await loadMerchantRenewals();
   el('admin-accounts-body').replaceChildren();
@@ -267,7 +441,7 @@ async function connected(){
   }catch(modeError){notify(modeError.message);}
   return;
  }
- csrf=result.csrf;adminRole=result.role;adminPermissions=result.permissions||[];currentAdminAccount=result.account;resetCharityConsole();
+ csrf=result.csrf;adminRole=result.role;adminPermissions=result.permissions||[];currentAdminAccount=result.account;resetCharityConsole();resetOperationsDirectories();
  taskPage=1;el('task-kind').value='';el('region-form').hidden=!canAdmin('operations');el('login').hidden=true;
  for(const id of ['dashboard','refresh','logout'])el(id).hidden=false;
  el('current-admin').textContent=result.account?.displayName||'';el('current-admin').hidden=!result.account;
@@ -285,6 +459,16 @@ el('login-form').addEventListener('submit',async e=>{
   await api('/admin/api/login','POST',{...credential,password});notify('登录成功');await connected();
  }catch(error){notify(error.message);}finally{submit.disabled=false;}
 });
+merchantIntake=operatorDirectory('merchant-intake',{path:'/admin/api/merchant-applications',paging:'cursor',
+ permission:()=>canAdmin('operations')||canAdmin('qualification'),
+ drawRow(root,item,open){
+  row(root,item.name,merchantStates[item.status]+' · '+item.district+' · '+directoryTime(item.updatedAt),item.id).append(button('查看办理记录',open));
+ },drawDetail:merchantArchive});
+mapDirectory=operatorDirectory('map-directory',{path:'/admin/api/map-locations',paging:'page',permission:()=>canAdmin('operations'),
+ drawRow(root,item,open){
+  const status=item.eligible?(item.approved?'已登记公开点位':item.approved===false?'点位已撤下':'待登记点位'):'原内容已停止公开';
+  row(root,item.title,(item.kind==='merchant'?'商家':'预约服务')+' · '+status+(item.district?' · '+item.district:''),item.id).append(button('查看点位',open));
+ },drawDetail:mapLocationEditor});
 el('refresh').addEventListener('click',()=>reload().catch(e=>notify(e.message)));connected();
 el('merchant-qualification-scope')?.addEventListener('change',()=>loadMerchantRenewals());
 

@@ -27,6 +27,11 @@ p,.muted,small{color:#6D6671}label{color:#76636F;font-size:14px}button,input,sel
 .review-dialog textarea { min-height:144px; resize:vertical; border-color:#9B8292; }
 .review-dialog-actions { display:flex; justify-content:flex-end; gap:12px; margin-top:24px; }
 .review-dialog-actions button { min-width:96px; }
+.directory-search { display:flex; flex-wrap:wrap; align-items:flex-end; gap:12px; margin:12px 0; }
+.directory-search input,.directory-search select { display:block; margin-top:6px; }
+.directory-detail:not(:empty) { margin-top:18px; padding:16px; border:1px solid var(--border); border-radius:14px; }
+.directory-note { white-space:pre-wrap; overflow-wrap:anywhere; }
+.intake-directory > summary { cursor:pointer; font-weight:600; }
 @media (max-width:640px) { .shell { padding:18px 14px; } .card { padding:20px; } .admin-nav { position:static; gap:8px; } .review-dialog { padding:22px; } }
 
 body { background:radial-gradient(ellipse at 90% 0,rgba(249,229,238,.7),transparent 55%),#FBF8FA; }
