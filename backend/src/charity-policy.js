@@ -112,15 +112,55 @@ function proposal(input){
  return {purposeCode:input.purposeCode,reason:safeNote(input.reason)};
 }
 function review(input){
- fields(input,['status','response','revision','relatedProjectId','matchedProjectId']);
- if(!['referred','answered','closed','accepted','rejected'].includes(input.status)||!Number.isSafeInteger(input.revision)||input.revision<1)
+ fields(input,['status','response','revision','relatedProjectId','matchedProjectId','confirmed']);
+ if(!['referred','answered','closed','accepted','rejected','supplement_required','fulfilled'].includes(input.status)||!Number.isSafeInteger(input.revision)||input.revision<1)
   fail('CHARITY_REVIEW','处理状态或版本无效');
  const relatedProjectId=input.relatedProjectId??'';
  if(relatedProjectId!==''&&(input.status!=='accepted'||typeof relatedProjectId!=='string'||!uuid(relatedProjectId)))
   fail('CHARITY_PROJECT','仅可将已采纳提议关联到有效的公益项目');
  const matchedProjectId=input.matchedProjectId||null;
  if(matchedProjectId&&(typeof matchedProjectId!=='string'||!uuid(matchedProjectId)||input.status!=='referred'))fail('CHARITY_PROJECT','请为转介选择有效的受理项目');
- return {matchedProjectId,status:input.status,response:text(input.response,400,8),revision:input.revision,relatedProjectId:relatedProjectId||null};
+ if(input.status==='fulfilled')agreement(input);
+ const response=['supplement_required','fulfilled'].includes(input.status)?safeNote(input.response,400):text(input.response,400,8);
+ return {matchedProjectId,status:input.status,response,revision:input.revision,relatedProjectId:relatedProjectId||null};
+}
+
+function aidUpdate(input){
+ fields(input,['action','revision','note','confirmed']);
+ if(!['supplemented','confirmed','delivery_issue'].includes(input.action)||!Number.isSafeInteger(input.revision)||input.revision<1)
+  fail('CHARITY_REVIEW','请选择有效的处理操作');
+ if(input.action==='confirmed'&&input.confirmed!==true)fail('CHARITY_CONFIRMATION','请确认已实际收到援助');
+ return {action:input.action,revision:input.revision,note:input.action==='confirmed'?null:safeNote(input.note,400)};
+}
+
+function participation(input){
+ fields(input,['projectId','kind','reference','note','consent']);
+ if(input.consent!==true)fail('CHARITY_CONSENT','请确认授权机构核对本条参与记录');
+ if(!uuid(input.projectId)||!['donation','volunteer'].includes(input.kind))fail('CHARITY_REQUEST','请选择项目和参与类型');
+ let reference=null;
+ if(input.kind==='donation'){
+  reference=typeof input.reference==='string'?input.reference.trim().toUpperCase():'';
+  if(!/^[A-Z0-9][A-Z0-9_-]{3,79}$/.test(reference)||/^(?:1[3-9]\d{9}|\d{17}[0-9X])$/.test(reference))
+   fail('CHARITY_RECEIPT','请输入机构提供的凭证编号，请勿填写身份证、手机号或支付账户');
+ }else if(input.reference)fail('CHARITY_RECEIPT','志愿申请无需凭证编号');
+ return {projectId:input.projectId,kind:input.kind,reference,note:safeNote(input.note,240,4)};
+}
+
+function participationReview(input){
+ fields(input,['status','revision','response','confirmed','amountCents','minutes','occurredOn']);
+ if(!['accepted','verified','rejected'].includes(input.status)||!Number.isSafeInteger(input.revision)||input.revision<1)
+  fail('CHARITY_REVIEW','请核对参与记录及处理状态');
+ if(input.status==='verified')agreement(input);
+ const occurredOn=input.occurredOn??null;
+ const today=new Date(Date.now()+8*60*60*1000).toISOString().slice(0,10);
+ if(input.status==='verified'?typeof occurredOn!=='string'||!validCalendarDate(occurredOn)||occurredOn>today:occurredOn!==null)
+  fail('CHARITY_PARTICIPATION','请填写已实际发生的捐助或服务日期');
+ const amountCents=input.amountCents??null,minutes=input.minutes??null;
+ if(input.status==='verified'?(amountCents===null)===(minutes===null):amountCents!==null||minutes!==null)
+  fail('CHARITY_PARTICIPATION','仅可在确认记录时填写一种核验结果');
+ if(amountCents!==null&&(!Number.isSafeInteger(amountCents)||amountCents<1||amountCents>100000000000)||
+    minutes!==null&&(!Number.isSafeInteger(minutes)||minutes<1||minutes>525600))fail('CHARITY_PARTICIPATION','请核对金额或服务分钟数');
+ return {status:input.status,revision:input.revision,response:safeNote(input.response,400),amountCents,minutes,occurredOn};
 }
 function ballotReview(input){
  fields(input,['status','reason','revision']);
@@ -128,4 +168,4 @@ function ballotReview(input){
   fail('CHARITY_BALLOT_REVIEW','投票复核状态或版本无效');
  return {status:input.status,reason:safeNote(input.reason,320),revision:input.revision};
 }
-module.exports={aidKinds,feedbackKinds,voteChoices,fail,fields,fundraisingOrigins,project,outcome,ledger,request,proposal,review,ballotReview};
+module.exports={aidKinds,feedbackKinds,voteChoices,fail,fields,fundraisingOrigins,project,outcome,ledger,request,proposal,review,ballotReview,aidUpdate,participation,participationReview};

@@ -14,8 +14,11 @@ async function charityRoutes({req,res,p,m,url,repo,user,admin,body,json,enabled,
   return (page-1)*20;
  };
  const checkOpen=()=>{if(!enabled||!repo.charityProjects)policy.fail('CHARITY_PREPARING','爱心传递正在筹备，合作机构核验通过后开放',409);};
- const publicProject=item=>approvedOrigins&&item.donationUrl&&!approvedOrigins.includes(new URL(item.donationUrl).origin)?
-  {...item,donationUrl:null}:item;
+ const publicProject=({donationOrigin,...item})=>{
+  const origin=donationOrigin||(item.donationUrl?new URL(item.donationUrl).origin:null);
+  const canClaimDonation=!!origin&&(!approvedOrigins||approvedOrigins.includes(origin));
+  return {...item,canClaimDonation,donationUrl:canClaimDonation?item.donationUrl:null};
+ };
  if(p===root+'/projects'&&m==='GET'){
   const ready=enabled&&!!repo.charityProjects;
   const section=url.searchParams.get('section')||'ledger';
@@ -59,6 +62,17 @@ async function charityRoutes({req,res,p,m,url,repo,user,admin,body,json,enabled,
    purposeLabel:item.kind==='proposal'?policy.aidKinds[item.purposeCode]:undefined}))));
  }
  if(p===root+'/my-summary'&&m==='GET')return send(await repo.charitySummary(await user(req)));
+ if(p===root+'/my-participation'&&m==='GET'){
+  const kind=url.searchParams.get('kind');
+  if(!['donation','volunteer'].includes(kind))policy.fail('CHARITY_FILTER','无效的参与记录类型');
+  return send(pageOf(await repo.charityParticipations(await user(req),kind,offset())));
+ }
+ if(p===root+'/my-participation'&&m==='POST'){
+  checkOpen();
+  const uid=await user(req),value=policy.participation(await body(req));
+  const item=await repo.charityParticipate(uid,value,approvedOrigins);
+  return send({item},item.replayed?200:201);
+ }
  if(p===root+'/my-follows'&&m==='GET'){
   const uid=await user(req),start=offset();
   return send(enabled?pageOf((await repo.charityFollows(uid,start)).map(publicProject)):pageOf([]));
@@ -68,6 +82,26 @@ async function charityRoutes({req,res,p,m,url,repo,user,admin,body,json,enabled,
   return send(pageOf(items.map(item=>({...item,label:policy.voteChoices[item.choice]}))));
  }
  const parts=p.split('/'),id=parts[5];
+ if(p===root+'/my-requests/'+id&&m==='GET'&&uuid(id)){
+  const item=await repo.charityOwnRequest(await user(req),id);
+  if(!item)policy.fail('CHARITY_REQUEST','记录不存在',404);
+  return send({item});
+ }
+ if(p===root+'/my-requests/'+id+'/update'&&m==='POST'&&uuid(id)){
+  const uid=await user(req);
+  return send({item:await repo.charityUpdateAid(id,uid,policy.aidUpdate(await body(req)))});
+ }
+ if(p===root+'/my-participation/'+id&&m==='GET'&&uuid(id)){
+  const item=await repo.charityOwnParticipation(await user(req),id);
+  if(!item)policy.fail('CHARITY_REQUEST','记录不存在',404);
+  return send({item});
+ }
+ if(p===root+'/my-participation/'+id+'/withdraw'&&m==='POST'&&uuid(id)){
+  const uid=await user(req),input=await body(req);
+  policy.fields(input,['revision']);
+  if(!Number.isSafeInteger(input.revision)||input.revision<1)policy.fail('CHARITY_REVIEW','记录版本无效');
+  return send({item:await repo.charityWithdrawParticipation(uid,id,input.revision)});
+ }
  if(p===root+'/my-requests/'+id+'/withdraw'&&m==='POST'&&uuid(id))
   return send({item:await repo.charityWithdraw(id,await user(req))});
  if(p.startsWith(root+'/projects/')&&uuid(id)){
@@ -105,6 +139,7 @@ async function charityRoutes({req,res,p,m,url,repo,user,admin,body,json,enabled,
    if(m==='POST')return send({item:await repo.charityCreate(policy.project(await body(req),approvedOrigins),session.accountId)},201);
   }
   if(p===adminRoot+'/requests'&&m==='GET')return send(pageOf(await repo.charityQueue(offset())));
+  if(p===adminRoot+'/participations'&&m==='GET')return send(pageOf(await repo.charityParticipationQueue(offset())));
   if(p===adminRoot+'/report'&&m==='GET'){
    const projectId=url.searchParams.get('projectId')||null;
    if(projectId&&!uuid(projectId))policy.fail('CHARITY_PROJECT','无效的公益项目编号');
@@ -119,6 +154,14 @@ async function charityRoutes({req,res,p,m,url,repo,user,admin,body,json,enabled,
    return send(pageOf(items.map(item=>({...item,label:policy.voteChoices[item.choice]}))));
   }
   if(uuid(id)&&parts.length===7&&m==='POST'){
+   if(parts[4]==='projects'&&parts[6]==='volunteer-intake'){
+    const value=await body(req);
+    policy.fields(value,['open','confirmed']);
+    if(typeof value.open!=='boolean'||value.confirmed!==true)policy.fail('CHARITY_CONFIRMATION','请确认已核对机构报名安排');
+    return send({item:await repo.charitySetVolunteerIntake(id,value.open,session.accountId)});
+   }
+   if(parts[4]==='participations'&&parts[6]==='review')
+    return send({item:await repo.charityReviewParticipation(id,policy.participationReview(await body(req)),session.accountId)});
    if(parts[4]==='projects'&&parts[6]==='ledger')
     return send({item:await repo.charityAppend(id,policy.ledger(await body(req)),session.accountId)},201);
    if(parts[4]==='projects'&&parts[6]==='close')

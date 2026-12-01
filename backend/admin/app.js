@@ -180,14 +180,19 @@ async function reload(){
  await loadMerchantRenewals();
  if(canAdmin('operations'))await loadPointsRules();else el('points-rules').replaceChildren();
  const [stats,queue,config,comments,privacy,trust,projectCatalog]=await Promise.all([api('/admin/api/stats'),api('/admin/api/queue'),api('/admin/api/catalog'),canAdmin('operations')?api('/admin/api/comments'):Promise.resolve({items:[]}),canAdmin('privacy')?api('/admin/api/privacy-requests'):Promise.resolve({items:[]}),api('/admin/api/trust?limit=20'),api('/admin/api/trust/classification')]);
- renderItems('project-catalog',projectCatalog.items||[],(root,x)=>row(root,x.id+' · '+x.name,x.categoryName+' / '+x.group,(x.workflow?'行业业务流程 · '+(x.workflow.credential?'本项目主体/专项核验':'内容及来源审核'):x.publication?.enabled?'居民发布表单':'未开放')+' · '+(x.publication?.businessCodes||[]).join('/')+' · '+x.publication?.reviewPolicy));
+ const availability=el('publishing-availability');
+ if(availability)availability.textContent=config.publishingApproved===false?'正式发布总开关未开启。请先核对微信服务类目和运营准入。':'正式发布总开关已开启。各项目仍须满足分类、资质及审核条件。';
+ renderItems('project-catalog',projectCatalog.items||[],(root,x)=>{
+  const item=row(root,x.id+' · '+x.name,x.categoryName+' / '+x.group+' · '+(x.readiness?.label||'待核对'),x.readiness?.reason||'');
+  if(x.publication?.reviewPolicy)item.append(cell('p',x.publication.reviewPolicy,'muted'));
+ });
  renderTrust(trust);
  renderItems('regions',config.regions||[],(root,x)=>{
-  const r=row(root,x.name,x.enabled?'已启用 · 接受新发布':'已停用 · 不接收新发布'),actions=cell('div','','actions');
+  const r=row(root,x.name,x.enabled?'已启用 · '+(config.publishingApproved===false?'等待总开关':'可按发布规则受理'):'已停用 · 不接收新发布'),actions=cell('div','','actions');
   if(canAdmin('operations'))actions.append(button(x.enabled?'停用':'启用',()=>process('/admin/api/regions/status',{name:x.name,enabled:!x.enabled},x.enabled?'停用地区':'启用地区'),x.enabled));r.append(actions);
  });
  renderItems('categories',config.categories||[],(root,x)=>{
-  const r=row(root,x.name,x.restricted?'受限业务 · 不可由后台解锁':(x.enabled?'允许新业务':'暂停新业务')),actions=cell('div','','actions');
+  const r=row(root,x.name,x.restricted?'受限业务 · 不可由后台解锁':(x.enabled?(config.publishingApproved===false?'分类启用 · 等待总开关':'允许按规则提交'):'暂停新业务')),actions=cell('div','','actions');
   if(canAdmin('operations')&&!x.restricted)actions.append(button(x.enabled?'暂停':'恢复',()=>process('/admin/api/categories/status',{id:x.id,enabled:!x.enabled},x.enabled?'暂停分类':'恢复分类'),x.enabled));
   r.append(actions);
  });

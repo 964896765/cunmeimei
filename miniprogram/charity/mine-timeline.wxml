@@ -23,9 +23,20 @@
      <view class="body-copy">{{item.details.description||item.label}}</view>
      <view wx:if="{{item.details.supportDetail}}" class="notice">{{item.details.supportDetail}}</view>
      <view wx:if="{{item.response}}" class="charity-response"><text class="field-label">处理答复</text><text>{{item.response}}</text></view>
+     <view wx:for="{{item.timeline}}" wx:for-item="event" wx:key="id" class="notice">{{event.date}} · {{event.label}}{{event.note?' · '+event.note:''}}</view>
+     <view wx:if="{{item.status==='supplement_required'||item.status==='fulfilled'}}" class="aid-text-block">
+      <textarea class="field-area" value="{{aidUpdateNote}}" bindinput="aidUpdateInput" maxlength="400" disabled="{{busy}}" aria-label="补充说明或交付问题" placeholder="{{item.status==='supplement_required'?'按处理要求填写说明，敏感证明由机构官方渠道收取':'如实际交付有出入，请说明情况'}}"/>
+      <view class="inline-tools">
+       <button wx:if="{{item.status==='supplement_required'}}" class="link" data-id="{{item.id}}" data-action="supplemented" bindtap="updateAid" disabled="{{busy||aidUpdateNote.length<8}}">提交补充说明</button>
+       <block wx:else>
+        <button class="link" data-id="{{item.id}}" data-action="confirmed" bindtap="updateAid" disabled="{{busy}}">确认收到援助</button>
+        <button class="link" data-id="{{item.id}}" data-action="delivery_issue" bindtap="updateAid" disabled="{{busy||aidUpdateNote.length<8}}">提交交付问题</button>
+       </block>
+      </view>
+     </view>
      <view class="inline-tools">
       <button wx:if="{{item.projectId||item.relatedProjectId}}" class="link" data-section="projects" data-project="{{item.projectId||item.relatedProjectId}}" bindtap="selectSection" disabled="{{busy}}">查看关联项目 ›</button>
-      <button wx:if="{{item.status==='submitted'}}" class="link" data-id="{{item.id}}" bindtap="withdraw" disabled="{{busy||requestsBusy}}">撤回{{item.kind==='aid'?'申请':item.kind==='proposal'?'建议':'反馈'}}</button>
+      <button wx:if="{{item.status==='submitted'||item.status==='supplement_required'}}" class="link" data-id="{{item.id}}" bindtap="withdraw" disabled="{{busy||requestsBusy}}">撤回{{item.kind==='aid'?'申请':item.kind==='proposal'?'建议':'反馈'}}</button>
      </view>
     </view>
    </view>
@@ -36,8 +47,23 @@
 </block>
 <view wx:if="{{section==='mine'&&(recordTab==='donations'||recordTab==='volunteer')}}" class="section-card">
  <view class="section-title charity-accent-title">{{recordTab==='donations'?'捐助记录与凭证':'志愿服务记录'}}</view>
- <view class="notice">{{recordTab==='donations'?'请通过接收机构官方渠道查询个人捐助记录、凭证及票据。':'请联系项目的执行机构，查询已确认的服务记录及志愿时长。'}}</view>
- <button class="btn light" data-section="{{recordTab==='donations'?'donate':'projects'}}" bindtap="selectSection">{{recordTab==='donations'?'查找官方捐助渠道':'查找项目执行机构'}}</button>
+ <feedback-state wx:if="{{ownParticipationError}}" kind="error" description="{{ownParticipationError}}" action-text="重试" bind:action="loadOwnParticipations"/>
+ <feedback-state wx:elif="{{ownParticipationBusy&&!ownParticipations.length}}" kind="loading" description="正在读取本人参与记录…"/>
+ <view wx:elif="{{!ownParticipations.length}}" class="notice">{{recordTab==='donations'?'暂无个人捐助记录。完成机构渠道捐助后，可在项目页登记机构凭证。':'暂无志愿服务记录，可到已开放报名的项目登记。'}}</view>
+ <view wx:if="{{actionError}}" class="charity-error" role="alert">{{actionError}}</view>
+ <view wx:for="{{ownParticipations}}" wx:key="id" class="charity-callout">
+  <view class="charity-row"><view class="charity-record-title">{{item.projectTitle}}</view><status-badge label="{{item.statusText}}"/></view>
+  <view class="notice">{{item.partner}} · {{item.date}}</view>
+  <view wx:if="{{item.reference}}" class="notice">机构凭证 {{item.reference}}</view>
+  <view wx:if="{{item.verifiedValue}}">{{item.occurredOn}} · {{item.verifiedValue}}</view>
+  <view wx:if="{{item.response}}" class="notice">机构核验答复：{{item.response}}</view>
+  <view class="inline-tools">
+   <button class="link" data-url="{{item.partnerUrl}}" bindtap="copyLink">复制机构查询链接</button>
+   <button wx:if="{{item.status==='submitted'||item.status==='accepted'}}" class="link" data-id="{{item.id}}" bindtap="withdrawParticipation" disabled="{{busy}}">撤回</button>
+  </view>
+ </view>
+ <button wx:if="{{ownParticipationMore}}" class="link" bindtap="moreParticipations" disabled="{{ownParticipationBusy}}">更多参与记录</button>
+ <button class="btn light" data-section="projects" bindtap="selectSection">浏览爱心项目</button>
 </view>
 <view wx:if="{{section==='mine'}}" class="mine-other">
  <button class="outline-action" data-id="follows" bindtap="chooseRecordTab" aria-pressed="{{recordTab==='follows'}}"><charity-symbol name="heart" size="{{27}}"/>关注项目</button>

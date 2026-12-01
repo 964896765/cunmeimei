@@ -484,7 +484,7 @@ function createApp({repo,areas,charityEnabled=false,charityFundraisingOrigins=nu
    res.writeHead(200,{'Content-Type':meta.contentType,'Content-Length':bytes.length,'Content-Disposition':`attachment; filename="license-${fileId}.${meta.contentType==='image/png'?'png':'jpg'}"`,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'"});return res.end(bytes);
   }
   // City operators manage region names and category switches, not release-gated job permits.
-  if(m==='GET'&&p==='/admin/api/catalog'){admin(req);return json(res,200,{regions:await allRegions(),categories:await repo.listCategories()});}
+  if(m==='GET'&&p==='/admin/api/catalog'){admin(req);return json(res,200,{regions:await allRegions(),categories:await repo.listCategories(),publishingApproved:!production||platformPublishApproved});}
   if(m==='POST'&&p==='/admin/api/regions'){
    admin(req,true);await allRegions();const v=await body(req);if(!validRegionName(v.name))fail(400,'INVALID_REGION','区域名需为 2-40 字且不能包含控制字符');
    const created=await repo.addRegion(v.name);if(!created)fail(409,'REGION_EXISTS','地区已存在');return json(res,201,{region:created});
@@ -541,6 +541,10 @@ function createApp({repo,areas,charityEnabled=false,charityFundraisingOrigins=nu
   }
   if(m==='POST'&&p==='/admin/api/review-service'){
    admin(req,true);const v=await body(req);if(!uuid(v.id)||!['published','disabled'].includes(v.status))fail(400,'INVALID_STATUS','服务审核参数无效');
+   if(v.status==='published'){
+    if(production&&!platformPublishApproved)fail(503,'PLATFORM_PUBLISH_NOT_APPROVED','当前平台发布服务资格尚未确认');
+    if(!await canSubmit('service'))fail(403,'CATEGORY_CLOSED','服务项目发布已暂停');
+   }
    if(!await repo.reviewService(v.id,v.status))fail(409,'STALE_REVIEW','服务审核状态已变化');return json(res,200,{ok:true});
   }
   if(m==='POST'&&p==='/admin/api/review-report'){
@@ -548,7 +552,13 @@ function createApp({repo,areas,charityEnabled=false,charityFundraisingOrigins=nu
    const note=text(v.note||'',500,5);if(!await repo.reportDecision(v.id,v.decision,note,repo.__publications))fail(409,'STALE_REVIEW','举报已被处理');return json(res,200,{ok:true});
   }
   if(m==='POST'&&p==='/admin/api/review'){admin(req,true);const v=await body(req);const id=text(v.id,36,36);if(!/^[0-9a-f-]{36}$/i.test(id))fail(400,'INVALID_ID','记录标识无效');const reason=text(v.reason||'',500);let ok=false;
-   if(v.target==='publication'&&['published','rejected'].includes(v.status)){if(v.status==='published')await repo.assertContentReview?.(id,v);ok=await repo.reviewPublication(id,v.status,reason,v.expectedRevision??null,v,admin(req).role);}
+   if(v.target==='publication'&&['published','rejected'].includes(v.status)){
+    if(v.status==='published'){
+     if(production&&!platformPublishApproved)fail(503,'PLATFORM_PUBLISH_NOT_APPROVED','当前平台发布服务资格尚未确认');
+     await repo.assertContentReview?.(id,v);
+    }
+    ok=await repo.reviewPublication(id,v.status,reason,v.expectedRevision??null,v,admin(req).role);
+   }
    else if(v.target==='merchant'&&['in_review','needs_documents','rejected'].includes(v.status))ok=await repo.reviewMerchant(id,v.status,reason);
    else fail(400,'INVALID_STATUS','审核动作不允许');if(!ok)fail(409,'STALE_REVIEW','审核状态已变化或记录不存在');return json(res,200,{ok:true});
   }

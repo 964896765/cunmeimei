@@ -61,8 +61,11 @@ const feedbackTypes=[
 const feedbackProcess=[{label:'提交反馈',icon:'edit'},{label:'平台核查',icon:'search'},{label:'结果回复',icon:'checklist'}];
 const aidMethods=[{id:'funds',label:'资金',icon:'coins'},{id:'supplies',label:'物资',icon:'box'},{id:'services',label:'服务',icon:'hand'}];
 const collectKinds=[{id:'self',label:'个人申请援助',short:'本人',caption:'我或家人需要帮助',icon:'user'},{id:'other',label:'代他人申请',short:'代他人',caption:'为有需要的人登记',icon:'users'},{id:'proposal',label:'公益提议',short:'公益提议',caption:'发起公共公益需求',icon:'hand'}];
+const participationTypes={donations:'donation',volunteer:'volunteer'};
+const emptyParticipation={ownParticipations:[],ownParticipationBusy:false,ownParticipationError:'',ownParticipationPage:1,ownParticipationMore:false};
+const emptyParticipationForm={claimKind:'',claimReference:'',claimNote:'',claimConsent:false,claimSent:false};
 const emptyRecords={recordOpen:'',requests:[],follows:[],requestsPage:1,followsPage:1,requestsBusy:false,followsBusy:false,
- requestsMore:false,followsMore:false,requestsError:'',followsError:'',mySummary:null,summaryBusy:false,summaryError:''};
+ requestsMore:false,followsMore:false,requestsError:'',followsError:'',mySummary:null,summaryBusy:false,summaryError:'',aidUpdateNote:'',...emptyParticipation};
 const emptyStatements={statements:[],statementTotals:null,statementMeta:null,statementsBusy:false,statementsReady:false,statementsError:'',statementsPage:1,statementsMore:false,statementOpen:''};
 const lightColors={
  background:'#fff6f1',surface:'#fffaf6',ink:'#382322',text:'#623f3a',muted:'#7f504a',
@@ -79,8 +82,9 @@ function charityPalette(preference){
   {...lightColors,background:'#ffffff',surface:'#ffffff',border:'#996158','control-border':'#87534a'}:lightColors;
  return Object.entries(colors).map(([key,value])=>'--'+key+':'+value).join(';');
 }
-const labels={submitted:'待处理',referred:'已转介',answered:'已答复',closed:'已结案',withdrawn:'已撤回',accepted:'已采纳',rejected:'未采纳'};
-const recordTones={submitted:'pending',referred:'info',answered:'success',closed:'success',withdrawn:'neutral',accepted:'success',rejected:'neutral'};
+const labels={submitted:'待处理',supplement_required:'待补充说明',supplemented:'已补充说明',referred:'已转介',fulfilled:'交付待确认',delivery_issue:'交付有异议',confirmed:'已确认收到',answered:'已答复',closed:'已结案',withdrawn:'已撤回',accepted:'已采纳',rejected:'未采纳'};
+const recordTones={submitted:'pending',supplement_required:'pending',referred:'info',fulfilled:'info',delivery_issue:'pending',confirmed:'success',answered:'success',closed:'success',withdrawn:'neutral',accepted:'success',rejected:'neutral'};
+const participationLabels={submitted:'待核验',accepted:'已接受报名',verified:'机构已核验',rejected:'未通过',withdrawn:'已撤回'};
 const ledgerLabels={receipt:'收入',expense:'支出',commitment:'承诺待拨付',release:'解除承诺',refund:'退款'};
 const ledgerIcons={receipt:'receiptGreen',expense:'expense',commitment:'clock',release:'file',refund:'refundWarm'};
 const aidSteps=[
@@ -99,6 +103,10 @@ const money=cents=>{
  return value.slice(0,-2).replace(/\B(?=(\d{3})+(?!\d))/g,',')+'.'+value.slice(-2);
 };
 const recordField=kind=>({requests:'requests',follows:'follows'}[kind]);
+function duration(total){
+ const minutes=Number(total)||0,hours=Math.floor(minutes/60),rest=minutes%60;
+ return hours?hours+' 小时'+(rest?' '+rest+' 分钟':''):rest+' 分钟';
+}
 function projectCard(item,kinds){
  const target=Number(item.goalCents),net=Math.max(Number(item.receiptCents||0)-Number(item.refundCents||0),0);
  const progress=target>0?Math.min(100,Math.round(net*100/target)):null;
@@ -136,11 +144,15 @@ Page({
   ...emptyStatements,emptyProjectHint:{donate:'暂无已核验的官方捐助渠道。',projects:'合作机构发布项目后将在这里展示。',aid:'当前没有开放援助登记的项目，可查看下方社会救助指引。',ledger:'已公示项目发布收支后，可在这里查阅。',oversight:'项目公示后可针对该项目提交监督反馈。'},section:'home',activeAction:null,listed:[],loading:false,error:'',enabled:false,ready:false,page:1,
   hasMore:false,detailId:'',detail:null,busy:false,draft:'',proposalChoice:'',proposalSent:false,
   voteChoice:'',alreadyVoted:'',voteReviewState:'',pending:false,actionError:'',
-  ...emptyRecords,aidKinds:{},aidOptions:[],aidSteps,showAidGuide:false,showAidRules:false,voteChoices:{}},
+  ...emptyRecords,...emptyParticipationForm,aidKinds:{},aidOptions:[],aidSteps,showAidGuide:false,showAidRules:false,voteChoices:{}},
+ onLoad({tab,recordId}={}){
+  if(['requests','donations','volunteer'].includes(tab)&&typeof recordId==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(recordId))this.recordTarget={tab,id:recordId};
+ },
  onShow(){
   theme.apply(this);
   this.setData({charityStyle:charityPalette(theme.current())});
   const changed=this.syncAccount();
+  if(this.recordTarget&&this.data.section==='home')return this.showSection('mine','',{recordTab:this.recordTarget.tab});
   if(isRecords(this.data.section))return this.refreshRecords();
   if(changed&&this.data.detailId&&this.data.detail)return this.loadParticipation();
   if(this.data.section==='ledger')return this.data.statementsReady?undefined:this.loadStatements();
@@ -155,7 +167,7 @@ Page({
   if(switched)for(const entry of this.history||[])delete entry.form;
   this.privateVersion=(this.privateVersion||0)+1;
   this.setData({signedIn,profile:null,avatarSrc:'',...emptyRecords,followed:false,alreadyVoted:'',voteReviewState:'',pending:false,participationBusy:false,participationError:'',
-   ...(switched?{draft:'',feedbackContact:'',...emptyAid,proposalChoice:'',proposalSent:false,voteChoice:'',actionError:''}:{})});
+   ...(switched?{draft:'',feedbackContact:'',...emptyAid,...emptyParticipationForm,proposalChoice:'',proposalSent:false,voteChoice:'',actionError:''}:{})});
   return true;
  },
  onPageScroll({scrollTop}){this.scrollTop=scrollTop;},
@@ -195,7 +207,8 @@ Page({
     (catalog&&projectCategory?'&category='+encodeURIComponent(projectCategory):''));
    if(!live())return;
    const listed=merge(page===1?[]:this.data.listed,r.items.map(item=>projectCard(item,r.aidKinds)));
-   const homeOverview=section==='home'&&r.overview?{projectCount:r.overview.projectCount,netAmount:money(r.overview.netReceiptCents)}:null;
+   const homeOverview=section==='home'&&r.overview?{projectCount:r.overview.projectCount,netAmount:money(r.overview.netReceiptCents),
+    confirmedAidCount:r.overview.confirmedAidCount,volunteerTime:r.overview.volunteerMinutes==null?'':duration(r.overview.volunteerMinutes)}:null;
    this.setData({homeOverview,listed:section==='home'?listed.slice(0,3):listed,page,hasMore:r.hasMore,enabled:r.enabled,hasAvailableDonation:section==='donate'&&listed.some(item=>item.canDonate),
     voteChoices:r.voteChoices,aidKinds:r.aidKinds,aidOptions:Object.entries(r.aidKinds).map(([id,label])=>({id,label:categoryNames[id]||label})),aidProjectOptions:isAid(section)?[matchingOption,...listed]:this.data.aidProjectOptions,ready:true});
   }catch(error){if(live())this.setData(error.code==='NOT_FOUND'?{ready:true,enabled:false,homeOverview:null,listed:[],hasMore:false}:{error:error.message});}
@@ -373,22 +386,23 @@ Page({
  },
  chooseRecordTab(e){
   const recordTab=e.currentTarget.dataset.id;
-  if(recordTab===this.data.recordTab||!recordTabs.some(item=>item.id===recordTab)&&recordTab!=='follows')return;
+  if(this.data.busy||recordTab===this.data.recordTab||!recordTabs.some(item=>item.id===recordTab)&&recordTab!=='follows')return;
   this.requestVersion=(this.requestVersion||0)+1;
-  this.setData({recordTab,recordOpen:'',requests:[],requestsBusy:false,requestsError:'',requestsMore:false});
+  this.setData({recordTab,recordOpen:'',aidUpdateNote:'',actionError:'',requests:[],requestsBusy:false,requestsError:'',requestsMore:false,...emptyParticipation});
   if(['requests','supplies','collection'].includes(recordTab))return this.loadOwn('requests');
+  if(participationTypes[recordTab])return this.loadOwnParticipations();
  },
  async showFootprints(){
   await this.chooseRecordTab({currentTarget:{dataset:{id:'requests'}}});
   if(this.data.section==='mine')wx.pageScrollTo({selector:'#charity-record-anchor',duration:180});
  },
- toggleRecord(e){const id=e.currentTarget.dataset.id;this.setData({recordOpen:this.data.recordOpen===id?'':id});},
+ toggleRecord(e){const id=e.currentTarget.dataset.id;this.setData({recordOpen:this.data.recordOpen===id?'':id,aidUpdateNote:'',actionError:''});},
  async loadSummary(){
   if(!api.hasSession()||this.data.summaryBusy)return;
   const owner=tabs.context(),version=this.privateVersion;
   const live=()=>!this.disposed&&owner===tabs.context()&&version===this.privateVersion;
   this.setData({summaryBusy:true,summaryError:''});
-  try{const mySummary=await api.request('GET',root+'/my-summary',null,true);if(live())this.setData({mySummary});}
+  try{const data=await api.request('GET',root+'/my-summary',null,true);if(live())this.setData({mySummary:{...data,donationAmount:data.donationCents==null?'':'¥'+money(data.donationCents),volunteerTime:data.volunteerMinutes==null?'':duration(data.volunteerMinutes)}});}
   catch(error){if(live())this.setData({summaryError:error.message});}
   finally{if(live())this.setData({summaryBusy:false});}
  },
@@ -430,7 +444,7 @@ Page({
    aidProjectOptions:[matchingOption],ledgerProjectsBusy:false,ledgerProjectsError:'',ledgerProjectOptions:[{id:'',title:'全部项目'}],ledgerProjectMore:false,
    ledgerProjectId:previous?.ledgerProjectId||'',ledgerProjectLabel:previous?.ledgerProjectLabel||'全部项目',ledgerPeriod:previous?.ledgerPeriod||'30',ledgerPeriodLabel:ledgerPeriods.find(item=>item.id===(previous?.ledgerPeriod||'30')).label,
    projectSearchOpen:!!previous?.projectKeyword,projectCategory:previous?.projectCategory||'',projectStatus:previous?.projectStatus||'all',projectKeyword:previous?.projectKeyword||'',searchText:previous?.projectKeyword||'',recordTab:previous?.recordTab||'requests',ledgerKind:previous?.ledgerKind||'all',...emptyStatements,homeOverview:null,listed:[],hasAvailableDonation:false,ready:false,loading:false,error:'',hasMore:false,page:1,
-   participationBusy:false,participationError:'',showAidGuide:false,showAidRules:false,...emptyRecords,...previous?.form});
+   participationBusy:false,participationError:'',showAidGuide:false,showAidRules:false,...emptyRecords,...emptyParticipationForm,...previous?.form});
   wx.pageScrollTo({scrollTop:previous?.scrollTop||0,duration:0});
   if(isRecords(section))return this.refreshRecords();
   if(section==='ledger')return Promise.all([this.loadLedgerProjects(),project?this.openProjectDetail(project):this.loadStatements()]);
@@ -455,7 +469,8 @@ Page({
  refreshRecords(){
   if(!api.hasSession())return;
   if(this.data.section==='collection-records')return this.loadOwn('requests');
-  return Promise.all([this.loadOwn('requests'),this.loadOwn('follows'),this.loadSummary(),this.loadMineProfile()]);
+  const records=participationTypes[this.data.recordTab]?this.loadOwnParticipations():this.loadOwn('requests');
+  return Promise.all([records,this.loadOwn('follows'),this.loadSummary(),this.loadMineProfile()]);
  },
  changeDonationProject(){
   const previous=this.history?.[this.history.length-1];
@@ -474,7 +489,7 @@ Page({
   this.statementVersion=(this.statementVersion||0)+1;
   this.setData({detailId,detail:null,detailLoading:false,detailError:'',actionError:'',showAidGuide:false,
    draft:this.data.section==='oversight'||isAid(this.data.section)?this.data.draft:'',aidSent:false,voteChoice:'',followed:false,alreadyVoted:'',voteReviewState:'',pending:false,
-   participationBusy:false,participationError:'',...emptyStatements});
+   participationBusy:false,participationError:'',...emptyStatements,...emptyParticipationForm});
   if(!isAid(this.data.section)&&this.data.section!=='oversight')wx.pageScrollTo({scrollTop:0,duration:0});
   return this.loadDetail();
  },
@@ -585,16 +600,100 @@ Page({
   try{
    const scope=records?(this.data.section==='collection-records'?'collection':(['supplies','collection'].includes(this.data.recordTab)?this.data.recordTab:'all')):'';
    const r=await api.request('GET',root+'/my-'+kind+'?page='+page+(scope?'&scope='+scope:''),null,true);
-   if(live())this.setData({[field]:merge(page===1?[]:this.data[field],r.items.map(item=>kind==='follows'?projectCard(item,this.data.aidKinds):({...item,date:date(item.createdAt),month:date(item.createdAt).slice(0,7),
+   if(!live())return;
+   const linked=records&&page===1?await this.loadRecordTarget('requests','my-requests'):null;
+   const items=linked?[linked,...r.items.filter(item=>item.id!==linked.id)]:r.items;
+   if(live())this.setData({...(linked?{recordOpen:linked.id}:{}),[field]:merge(page===1?[]:this.data[field],items.map(item=>kind==='follows'?projectCard(item,this.data.aidKinds):({...item,date:date(item.createdAt),month:date(item.createdAt).slice(0,7),
     coverCategory:categoryNames[item.reason]?item.reason:categoryNames[item.purposeCode]?item.purposeCode:'',
     categoryLabel:categoryNames[item.reason]||'',feedbackLabel:feedbackTypes.find(type=>type.id===item.details?.feedbackType)?.label,
     label:item.label||this.data.aidKinds[item.reason]||item.reason,
+    timeline:(item.timeline||[]).map(event=>({...event,label:labels[event.action],date:date(event.createdAt)})),
     statusText:labels[item.status],statusTone:recordTones[item.status]||'neutral'}))),[field+'Page']:page,[field+'More']:r.hasMore});
   }catch(error){if(live())this.setData({[field+'Error']:error.message});}
   finally{if(live())this.setData({[busy]:false});}
  },
  retryOwn(e){return this.loadOwn(e.currentTarget.dataset.kind);},
  moreOwn(e){const kind=e.currentTarget.dataset.kind,field=recordField(kind);return this.loadOwn(kind,(this.data[field+'Page']||1)+1);},
+ async loadRecordTarget(tab,route){
+  const target=this.recordTarget;
+  if(target?.tab!==tab||this.data.recordTab!==tab)return null;
+  try{const response=await api.request('GET',root+'/'+route+'/'+encodeURIComponent(target.id),null,true);return response.item;}
+  catch(error){if(error.code!=='CHARITY_REQUEST')throw error;return null;}
+  finally{if(this.recordTarget===target)this.recordTarget=null;}
+ },
+ async loadOwnParticipations(page=1){
+  const {recordTab,ownParticipationBusy}=this.data,kind=participationTypes[recordTab];
+  if(!kind||ownParticipationBusy||!api.hasSession())return;
+  if(!Number.isInteger(page))page=1;
+  const owner=tabs.context(),version=this.privateVersion,requestVersion=this.requestVersion;
+  const live=()=>!this.disposed&&owner===tabs.context()&&this.privateVersion===version&&this.requestVersion===requestVersion&&this.data.recordTab===recordTab;
+  this.setData({ownParticipationBusy:true,ownParticipationError:''});
+  try{
+   const r=await api.request('GET',root+'/my-participation?kind='+kind+'&page='+page,null,true);
+   if(!live())return;
+   const linked=page===1?await this.loadRecordTarget(recordTab,'my-participation'):null;
+   const items=linked?.kind===kind?[linked,...r.items.filter(item=>item.id!==linked.id)]:r.items;
+   if(live())this.setData({ownParticipations:merge(page===1?[]:this.data.ownParticipations,items.map(item=>({...item,date:date(item.createdAt),
+    statusText:participationLabels[item.status],verifiedValue:item.status==='verified'?(kind==='donation'?'¥'+money(item.amountCents):duration(item.minutes)):''}))),
+    ownParticipationPage:page,ownParticipationMore:r.hasMore});
+  }catch(error){if(live())this.setData({ownParticipationError:error.message});}
+  finally{if(live())this.setData({ownParticipationBusy:false});}
+ },
+ moreParticipations(){if(this.data.ownParticipationMore)return this.loadOwnParticipations(this.data.ownParticipationPage+1);},
+ startParticipation(e){
+  const kind=e.currentTarget.dataset.kind;
+  if(this.data.busy||kind!=='donation'&&kind!=='volunteer')return;
+  this.setData({...emptyParticipationForm,claimKind:this.data.claimKind===kind?'':kind,actionError:''});
+ },
+ claimReferenceInput(e){this.setData({claimReference:e.detail.value});},
+ claimNoteInput(e){this.setData({claimNote:e.detail.value});},
+ claimConsentInput(e){this.setData({claimConsent:e.detail.value.includes('claim')});},
+ async submitParticipation(){
+  const {busy,detail,claimKind,claimReference,claimNote,claimConsent,claimSent,enabled}=this.data;
+  if(busy||!enabled||!detail||claimSent||!claimConsent||claimNote.trim().length<4||
+   !(claimKind==='donation'?detail.canClaimDonation&&claimReference.trim():claimKind==='volunteer'&&detail.volunteerOpen))return;
+  const version=this.version;
+  this.setData({busy:true,actionError:''});
+  let owner;
+  try{
+   if(!await this.login()||this.disposed||this.version!==version)return;
+   this.syncAccount();owner=tabs.context();
+   await api.request('POST',root+'/my-participation',{projectId:detail.id,kind:claimKind,consent:true,note:claimNote.trim(),
+    ...(claimKind==='donation'?{reference:claimReference.trim()}:{})},true);
+   if(!this.disposed&&this.version===version&&tabs.context()===owner)this.setData({...emptyParticipationForm,claimKind,claimSent:true});
+  }catch(error){if(!this.disposed&&this.version===version&&tabs.context()===owner)this.setData(error.code==='CHARITY_PREPARING'?{enabled:false,actionError:error.message}:{actionError:error.message});}
+  finally{if(!this.disposed)this.setData({busy:false});}
+ },
+ async viewParticipationRecords(e){await this.showSection('mine');return this.chooseRecordTab(e);},
+ aidUpdateInput(e){this.setData({aidUpdateNote:e.detail.value});},
+ async updateAid(e){
+  const {id,action}=e.currentTarget.dataset,item=this.data.requests.find(record=>record.id===id);
+  if(!item||!api.hasSession()||this.data.busy||!['supplemented','confirmed','delivery_issue'].includes(action))return;
+  const note=this.data.aidUpdateNote.trim(),owner=tabs.context(),version=this.privateVersion,confirmed=action==='confirmed';
+  if(!confirmed&&note.length<8)return;
+  const live=()=>!this.disposed&&tabs.context()===owner&&this.privateVersion===version;
+  this.setData({busy:true,actionError:''});
+  try{
+   if(confirmed&&!await confirm('确认已收到援助？','请按实际收到的资金、物资或服务确认。如有出入，可先提交交付问题。'))return;
+   if(!live())return;
+   await api.request('POST',root+'/my-requests/'+id+'/update',{action,revision:item.revision,...(confirmed?{confirmed:true}:{note})},true);
+   if(live()){this.setData({aidUpdateNote:''});this.recordTarget={tab:'requests',id};await this.loadOwn('requests');if(this.data.recordTab!=='requests')this.recordTarget=null;}
+  }catch(error){if(live()){this.setData({actionError:error.message});if(error.status===409)await this.loadOwn('requests');}}
+  finally{if(!this.disposed)this.setData({busy:false});}
+ },
+ async withdrawParticipation(e){
+  const item=this.data.ownParticipations.find(record=>record.id===e.currentTarget.dataset.id);
+  if(!item||!api.hasSession()||this.data.busy)return;
+  const owner=tabs.context(),version=this.privateVersion;
+  const live=()=>!this.disposed&&tabs.context()===owner&&this.privateVersion===version;
+  this.setData({busy:true,actionError:''});
+  try{
+   if(!await confirm('撤回这条参与记录？','撤回后机构将停止处理本条申请。')||!live())return;
+   await api.request('POST',root+'/my-participation/'+item.id+'/withdraw',{revision:item.revision},true);
+   if(live())await this.loadOwnParticipations();
+  }catch(error){if(live())this.setData({actionError:error.message});}
+  finally{if(!this.disposed)this.setData({busy:false});}
+ },
  async withdraw(e){
   if(this.data.busy||!api.hasSession())return;
   const owner=tabs.context(),id=e.currentTarget.dataset.id;

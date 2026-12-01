@@ -1,0 +1,18 @@
+<view wx:if="{{enabled&&(section==='donate'||section==='projects')&&(detail.canClaimDonation||section==='projects'&&detail.volunteerOpen)}}" class="section-card charity-detail">
+ <view class="section-title">参与与凭证</view>
+ <view class="inline-tools">
+  <button wx:if="{{detail.canClaimDonation}}" class="outline-action" data-kind="donation" bindtap="startParticipation" aria-expanded="{{claimKind==='donation'}}" disabled="{{busy}}">登记机构捐助凭证</button>
+  <button wx:if="{{detail.volunteerOpen&&section==='projects'}}" class="outline-action" data-kind="volunteer" bindtap="startParticipation" aria-expanded="{{claimKind==='volunteer'}}" disabled="{{busy}}">报名志愿服务</button>
+ </view>
+ <view wx:if="{{claimSent}}" class="charity-callout" role="status">
+  {{claimKind==='donation'?'凭证登记已提交，等待机构核验。':'报名已提交，等待机构确认安排。'}}
+  <button class="link" data-id="{{claimKind==='donation'?'donations':'volunteer'}}" bindtap="viewParticipationRecords">查看我的记录 ›</button>
+ </view>
+ <block wx:elif="{{claimKind}}">
+  <view class="notice">{{claimKind==='donation'?'完成机构渠道的捐助后，可提交机构凭证编号。票据由接收机构出具。':'说明能提供的服务和可参与的时间。机构确认安排后，才开始计算实际服务时长。'}}</view>
+  <input wx:if="{{claimKind==='donation'}}" class="field" value="{{claimReference}}" bindinput="claimReferenceInput" maxlength="80" disabled="{{busy}}" placeholder="输入机构出具的凭证编号" aria-label="机构凭证编号"/>
+  <textarea class="field-area" value="{{claimNote}}" bindinput="claimNoteInput" maxlength="240" disabled="{{busy}}" placeholder="补充说明，请勿填写手机号、证件号或账户号" aria-label="参与说明"/>
+  <checkbox-group bindchange="claimConsentInput" class="aid-consent"><label><checkbox value="claim" checked="{{claimConsent}}" disabled="{{busy}}" color="#a33143"/><text>我同意合作机构核对本条参与记录并反馈结果。</text></label></checkbox-group>
+  <button class="btn reference-submit" bindtap="submitParticipation" disabled="{{busy||!claimConsent||claimNote.length<4||(claimKind==='donation'&&!claimReference)}}">{{busy?'正在提交…':claimKind==='donation'?'提交凭证登记':'提交志愿报名'}}</button>
+ </block>
+</view>

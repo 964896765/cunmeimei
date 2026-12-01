@@ -144,6 +144,7 @@
     </view>
     <view wx:if="{{actionError}}" class="charity-error" role="alert">{{actionError}}</view>
     <feedback-state wx:if="{{participationError}}" kind="error" description="{{participationError}}" action-text="重新读取参与状态" bind:action="loadParticipation"/>
+    <include src="./participation-form.wxml"/>
     <block wx:if="{{section==='donate'}}">
      <view class="section-card"><view class="charity-row"><view class="section-title charity-accent-title">已选捐助项目</view><button class="link" bindtap="changeDonationProject">更换项目 ›</button></view>
       <view class="picked-project"><image wx:if="{{detail.coverUrl&&!mediaFailed[detail.id]}}" src="{{detail.coverUrl}}" mode="aspectFill" data-id="{{detail.id}}" binderror="failProjectMedia"/><view><view class="charity-record-title">{{detail.title}}</view><view class="notice">{{detail.categoryLabel||detail.partner}}</view><view class="body-copy">{{detail.purpose}}</view></view></view>

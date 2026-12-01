@@ -108,6 +108,10 @@ Page({
    if(n.targetKind==='home-report'){wx.navigateTo({url:'/pages/information/index?reportId='+encodeURIComponent(n.targetId)});return;}
    if(n.targetKind==='commerce'||n.targetKind==='promotion'){wx.navigateTo({url:'/pages/commerce/index?tab='+(n.targetKind==='promotion'?'promotion':'orders')+'&focusId='+encodeURIComponent(n.targetId)});return;}
    if(n.targetKind==='businesscase'){wx.navigateTo({url:'/pages/business/index?id='+encodeURIComponent(n.targetId)});return;}
+   if(['charity','charity-donation','charity-volunteer'].includes(n.targetKind)){
+    const tab=n.targetKind==='charity-donation'?'donations':n.targetKind==='charity-volunteer'?'volunteer':'requests';
+    wx.navigateTo({url:'/charity/index?tab='+tab+'&recordId='+encodeURIComponent(n.targetId)});return;
+   }
    if(n.targetKind==='industry'){wx.navigateTo({url:'/pages/industry/index?target='+encodeURIComponent(n.targetId)});return;}
    if(n.targetKind==='publication-expiry'){wx.navigateTo({url:'/pages/my-posts/index'});return;}
    if(n.targetKind==='contact'){this.setData({tab:'contacts',contactFilter:'all',query:'',expandedId:n.targetId});this.filter();this.refresh();return;}

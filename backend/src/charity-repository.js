@@ -1,4 +1,5 @@
 'use strict';
+const {createHash}=require('node:crypto');
 const {transaction}=require('./points-repository');
 const {activeAccount}=require('./account-lifecycle');
 const {fail}=require('./charity-policy');
@@ -9,6 +10,8 @@ const available=`coalesce(sum(CASE WHEN kind IN ('receipt','release') THEN amoun
 
 const projects=`p.id,p.title,p.purpose,p.partner,p.source,p.partner_url AS "partnerUrl",
  CASE WHEN p.status='open' THEN p.donation_url END AS "donationUrl",p.aid_region AS "aidRegion",
+ CASE WHEN p.donation_url IS NOT NULL THEN 'https://'||split_part(p.donation_url,'/',3) END AS "donationOrigin",
+ (p.status='open' AND p.volunteer_open) AS "volunteerOpen",
  p.status,p.result,p.result_url AS "resultUrl",p.created_at AS "createdAt",
  p.cover_url AS "coverUrl",p.category_code AS "categoryCode",p.goal_cents::text AS "goalCents",
  (SELECT coalesce(sum(amount_cents),0)::text FROM charity_ledger WHERE project_id=p.id AND kind='refund') AS "refundCents",
@@ -24,6 +27,9 @@ const projects=`p.id,p.title,p.purpose,p.partner,p.source,p.partner_url AS "part
  (SELECT coalesce(sum(amount_cents),0)::text FROM charity_ledger WHERE project_id=p.id AND kind='expense') AS "expenseCents"`;
 const requestFields=`id,project_id AS "projectId",related_project_id AS "relatedProjectId",kind,reason,purpose_code AS "purposeCode",details,status,response,revision,
  created_at AS "createdAt",updated_at AS "updatedAt"`;
+const inProgress="status IN ('submitted','supplement_required','referred','fulfilled','delivery_issue')";
+const participationFields=`c.id,c.project_id AS "projectId",p.title AS "projectTitle",p.partner,p.partner_url AS "partnerUrl",c.kind,c.status,c.reference,c.note,c.response,
+ c.amount_cents::text AS "amountCents",c.minutes,to_char(c.occurred_on,'YYYY-MM-DD') AS "occurredOn",c.revision,c.created_at AS "createdAt",c.updated_at AS "updatedAt"`;
 const ballotFields=`id,choice,review_state AS "reviewState",review_revision AS "revision",created_at AS "createdAt"`;
 const ledgerFields=`id,kind,amount_cents::text AS "amountCents",reference,related_reference AS "relatedReference",purpose_code AS "purposeCode",description,evidence_url AS "evidenceUrl",
  to_char(occurred_on,'YYYY-MM-DD') AS "occurredOn"`;
@@ -36,6 +42,19 @@ const rows=async(db,sql,args)=> (await db.query(sql,args)).rows;
 const one=async(db,sql,args)=> (await rows(db,sql,args))[0];
 const audit=(db,operation,id,adminId=null,detail={})=>
  db.query('INSERT INTO charity_audit(operation,record_id,admin_id,detail) VALUES($1,$2,$3,$4)',[operation,id,adminId,detail]);
+const notify=(db,uid,id,title,kind='charity')=>db.query(
+ "INSERT INTO user_notifications(user_id,title,body,target_kind,target_id) VALUES($1,$3,'请在我的爱心查看本人记录及下一步。',$4,$2)",[uid,id,title,kind]);
+const requestTimeline=`(SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'action',action,'note',note,'createdAt',created_at)
+ ORDER BY revision),'[]') FROM charity_aid_updates WHERE request_id=charity_requests.id) AS timeline`;
+async function recordAidUpdate(db,item,action,note){
+ await db.query('INSERT INTO charity_aid_updates(request_id,revision,action,note) VALUES($1,$2,$3,$4)',[item.id,item.revision,action,note]);
+}
+async function lockOwner(db,table,id){
+ const owner=await one(db,`SELECT user_id FROM ${table} WHERE id=$1`,[id]);
+ if(!owner)fail('CHARITY_REQUEST','记录不存在',404);
+ await activeAccount(db,owner.user_id);
+ return owner.user_id;
+}
 async function project(db,id,lock=''){
  const value=await one(db,'SELECT * FROM charity_projects WHERE id=$1'+lock,[id]);
  if(!value)fail('CHARITY_PROJECT','公益项目不存在',404);
@@ -76,6 +95,8 @@ function attachCharity(repo,pool){
   'p.created_at DESC,p.id DESC LIMIT 21 OFFSET $1',section==='donate'?[offset,status,keyword,category,approvedOrigins]:[offset,status,keyword,category]);
  repo.charityOverview=()=>one(pool,`SELECT
   (SELECT count(*)::text FROM charity_projects) AS "projectCount",
+  (SELECT count(*)::text FROM charity_audit WHERE operation='aid_confirmed') AS "confirmedAidCount",
+  (SELECT coalesce(sum((detail->>'minutes')::integer),0)::text FROM charity_audit WHERE operation='volunteer_verified') AS "volunteerMinutes",
   greatest(coalesce(sum(CASE WHEN kind='receipt' THEN amount_cents ELSE -amount_cents END),0),0)::text AS "netReceiptCents"
   FROM charity_ledger WHERE kind IN ('receipt','refund')`,[]);
  repo.charityLedger=(offset,projectId,kind,days=null)=>transaction(pool,async db=>{
@@ -111,10 +132,13 @@ function attachCharity(repo,pool){
   (SELECT count(*)::int FROM charity_requests WHERE user_id=$1) AS requests,
   (SELECT count(*)::int FROM charity_votes WHERE user_id=$1) AS votes,
   (SELECT count(*)::int FROM charity_follows WHERE user_id=$1) AS follows,
+  (SELECT coalesce(sum(amount_cents),0)::text FROM charity_participations WHERE user_id=$1 AND status='verified') AS "donationCents",
+  (SELECT coalesce(sum(minutes),0)::text FROM charity_participations WHERE user_id=$1 AND status='verified') AS "volunteerMinutes",
   (SELECT count(*)::int FROM charity_requests WHERE user_id=$1 AND kind='aid') AS "aidRequests",
   (SELECT count(*)::int FROM (
    SELECT project_id FROM charity_votes WHERE user_id=$1
    UNION SELECT coalesce(project_id,related_project_id) FROM charity_requests WHERE user_id=$1 AND coalesce(project_id,related_project_id) IS NOT NULL
+   UNION SELECT project_id FROM charity_participations WHERE user_id=$1 AND status='verified'
   ) participated) AS projects`,[uid]);
  repo.charityDetails=async(id,offset)=>{
   const record=await one(pool,`SELECT ${projects},(
@@ -217,9 +241,11 @@ function attachCharity(repo,pool){
   await audit(db,'vote_reviewed',id,adminId,{projectId:ballot.project_id,from:ballot.review_state,to:v.status,note:v.reason});
   return item;
  });
- repo.charityRequests=(uid,offset,scope='all')=>rows(pool,'SELECT '+requestFields+`,(SELECT title FROM charity_projects WHERE id=coalesce(charity_requests.project_id,charity_requests.related_project_id)) AS "projectTitle"
+ repo.charityRequests=(uid,offset,scope='all')=>rows(pool,'SELECT '+requestFields+','+requestTimeline+`,(SELECT title FROM charity_projects WHERE id=coalesce(charity_requests.project_id,charity_requests.related_project_id)) AS "projectTitle"
   FROM charity_requests WHERE user_id=$1 AND ($3='all' OR $3='collection' AND kind IN ('aid','proposal') OR $3='supplies' AND kind='aid' AND details->>'aidMethod'='supplies')
   ORDER BY created_at DESC,id DESC LIMIT 21 OFFSET $2`,[uid,offset,scope]);
+ repo.charityOwnRequest=(uid,id)=>one(pool,'SELECT '+requestFields+','+requestTimeline+`,(SELECT title FROM charity_projects WHERE id=coalesce(charity_requests.project_id,charity_requests.related_project_id)) AS "projectTitle"
+  FROM charity_requests WHERE user_id=$1 AND id=$2`,[uid,id]);
  repo.charityOwnVotes=(uid,offset)=>rows(pool,`SELECT v.id,v.choice,v.project_id AS "projectId",p.title AS "projectTitle",
   v.review_state AS "reviewState",v.created_at AS "createdAt"
   FROM charity_votes v JOIN charity_projects p ON p.id=v.project_id
@@ -228,7 +254,7 @@ function attachCharity(repo,pool){
   const ballot=await one(pool,'SELECT choice,review_state FROM charity_votes WHERE project_id=$1 AND user_id=$2',[id,uid]);
   return {vote:ballot?.choice||'',voteReviewState:ballot?.review_state||'',
    followed:!!await one(pool,'SELECT 1 FROM charity_follows WHERE project_id=$1 AND user_id=$2',[id,uid]),
-   pending:await rows(pool,"SELECT kind FROM charity_requests WHERE project_id=$1 AND user_id=$2 AND status IN ('submitted','referred')",[id,uid])};
+   pending:await rows(pool,'SELECT kind FROM charity_requests WHERE project_id=$1 AND user_id=$2 AND '+inProgress,[id,uid])};
  };
  repo.charityRequest=(id,uid,v)=>transaction(pool,async db=>{
   await activeAccount(db,uid);
@@ -256,16 +282,20 @@ function attachCharity(repo,pool){
   await audit(db,'proposal_submitted',item.id,null,{purposeCode:v.purposeCode});
   return item;
  });
- repo.charityQueue=offset=>rows(pool,'SELECT '+requestFields+`,(SELECT title FROM charity_projects WHERE id=coalesce(charity_requests.project_id,charity_requests.related_project_id)) AS "projectTitle"
-  FROM charity_requests ORDER BY (status IN ('submitted','referred')) DESC,created_at DESC,id DESC LIMIT 21 OFFSET $1`,[offset]);
+ repo.charityQueue=offset=>rows(pool,'SELECT '+requestFields+','+requestTimeline+`,(SELECT title FROM charity_projects WHERE id=coalesce(charity_requests.project_id,charity_requests.related_project_id)) AS "projectTitle"
+  FROM charity_requests ORDER BY (status IN ('submitted','referred','delivery_issue')) DESC,updated_at DESC,id DESC LIMIT 21 OFFSET $1`,[offset]);
  repo.charityReview=(id,v,adminId)=>transaction(pool,async db=>{
+  const uid=await lockOwner(db,'charity_requests',id);
   const current=await one(db,'SELECT project_id,related_project_id,kind,status,revision FROM charity_requests WHERE id=$1 FOR UPDATE',[id]);
   if(!current)fail('CHARITY_REQUEST','记录不存在',404);
-  const submitted={aid:['referred','closed'],oversight:['answered'],proposal:['accepted','rejected']};
+  const submitted={oversight:['answered'],proposal:['accepted','rejected']};
+  const aidStates={submitted:['supplement_required','referred','closed'],supplement_required:['closed'],
+   referred:['supplement_required','fulfilled','closed'],delivery_issue:['fulfilled','closed']};
   const canLink=current.kind==='proposal'&&current.status==='accepted'&&!current.related_project_id&&v.relatedProjectId;
-  const next=current.status==='submitted'?submitted[current.kind]:current.status==='referred'?['closed']:canLink?['accepted']:[];
+  const next=current.kind==='aid'?aidStates[current.status]||[]:current.status==='submitted'?submitted[current.kind]:canLink?['accepted']:[];
   if(current.revision!==v.revision||!next.includes(v.status))fail('CHARITY_REVIEW_CHANGED','申请已更新或处理状态无效',409);
   if(v.relatedProjectId)await project(db,v.relatedProjectId,' FOR SHARE');
+  if(v.status==='fulfilled'&&!current.project_id)fail('CHARITY_PROJECT','请先关联实际执行援助的项目',409);
   if(v.matchedProjectId){
    if(current.kind!=='aid'||current.project_id)fail('CHARITY_PROJECT','此申请已有受理项目或无法匹配',409);
    const matched=await project(db,v.matchedProjectId,' FOR SHARE');
@@ -276,15 +306,95 @@ function attachCharity(repo,pool){
     if(error.code==='23505')fail('CHARITY_REQUEST_PENDING','该申请人在此项目已有待处理申请',409);throw error;
    });
   await audit(db,'request_reviewed',id,adminId,{projectId:item.projectId||v.relatedProjectId,kind:current.kind,from:current.status,to:v.status});
+  if(current.kind==='aid')await recordAidUpdate(db,item,v.status,v.response);
+  await notify(db,uid,id,({supplement_required:'援助申请需要补充说明',fulfilled:'援助已登记交付，请核对确认'})[v.status]||'公益记录有新进展');
+  return item;
+ });
+ repo.charityUpdateAid=(id,uid,v)=>transaction(pool,async db=>{
+  await activeAccount(db,uid);
+  const current=await one(db,"SELECT project_id,revision,status FROM charity_requests WHERE id=$1 AND user_id=$2 AND kind='aid' FOR UPDATE",[id,uid]);
+  if(!current)fail('CHARITY_REQUEST','援助记录不存在',404);
+  const expected=v.action==='supplemented'?'supplement_required':'fulfilled';
+  if(current.revision!==v.revision||current.status!==expected)fail('CHARITY_REVIEW_CHANGED','援助进度已变化，请刷新后再操作',409);
+  const status=v.action==='supplemented'?'submitted':v.action;
+  const item=await one(db,`UPDATE charity_requests SET status=$2,revision=revision+1,updated_at=now() WHERE id=$1 RETURNING ${requestFields}`,[id,status]);
+  await recordAidUpdate(db,item,v.action,v.note);
+  await audit(db,'aid_'+v.action,id,null,{projectId:current.project_id,from:current.status,to:status});
   return item;
  });
  repo.charityWithdraw=(id,uid)=>transaction(pool,async db=>{
   await activeAccount(db,uid);
   const item=await one(db,`UPDATE charity_requests SET status='withdrawn',revision=revision+1,updated_at=now()
-   WHERE id=$1 AND user_id=$2 AND status='submitted' RETURNING id,project_id,kind`,[id,uid]);
+   WHERE id=$1 AND user_id=$2 AND status IN ('submitted','supplement_required') RETURNING id,project_id AS "projectId",kind,revision`,[id,uid]);
   if(!item)fail('CHARITY_WITHDRAW','未找到可撤回的本人记录',404);
-  await audit(db,'request_withdrawn',id,null,{projectId:item.project_id,kind:item.kind});
+  if(item.kind==='aid')await recordAidUpdate(db,item,'withdrawn',null);
+  await audit(db,'request_withdrawn',id,null,{projectId:item.projectId,kind:item.kind});
   return {id:item.id};
+ });
+ const participationSource=' FROM charity_participations c JOIN charity_projects p ON p.id=c.project_id';
+ repo.charityParticipations=(uid,kind,offset)=>rows(pool,'SELECT '+participationFields+participationSource+
+  ' WHERE c.user_id=$1 AND c.kind=$2 ORDER BY c.created_at DESC,c.id DESC LIMIT 21 OFFSET $3',[uid,kind,offset]);
+ repo.charityOwnParticipation=(uid,id)=>one(pool,'SELECT '+participationFields+participationSource+' WHERE c.user_id=$1 AND c.id=$2',[uid,id]);
+ repo.charityParticipationQueue=offset=>rows(pool,'SELECT '+participationFields+participationSource+
+  " ORDER BY (c.status IN ('submitted','accepted')) DESC,c.updated_at DESC,c.id DESC LIMIT 21 OFFSET $1",[offset]);
+ repo.charitySetVolunteerIntake=(id,open,adminId)=>transaction(pool,async db=>{
+  const p=await project(db,id,' FOR UPDATE');
+  ensureOpen(p);
+  if(p.volunteer_open!==open){
+   await db.query('UPDATE charity_projects SET volunteer_open=$2 WHERE id=$1',[id,open]);
+   await audit(db,'volunteer_intake_changed',id,adminId,{projectId:id,open});
+  }
+  return {id,volunteerOpen:open};
+ });
+ repo.charityParticipate=(uid,v,approvedOrigins)=>transaction(pool,async db=>{
+  await activeAccount(db,uid);
+  const p=await project(db,v.projectId,' FOR SHARE');
+  if(v.kind==='volunteer'){
+   ensureOpen(p);
+   if(!p.volunteer_open)fail('CHARITY_VOLUNTEER','此项目当前未开放志愿报名',409);
+  }else if(!p.donation_url||approvedOrigins&&!approvedOrigins.includes(new URL(p.donation_url).origin)){
+   fail('CHARITY_RECEIPT','此项目暂无经核验的捐助凭证渠道',409);
+  }
+  const previous=await one(db,`SELECT id,status,note FROM charity_participations WHERE project_id=$1 AND user_id=$2 AND kind=$3
+   AND reference IS NOT DISTINCT FROM $4 AND status IN ('submitted','accepted','verified')`,[v.projectId,uid,v.kind,v.reference]);
+  if(previous?.note===v.note)return {id:previous.id,status:previous.status,replayed:true};
+  if(previous)fail('CHARITY_REQUEST_PENDING','已有本项目的参与记录，请到我的爱心查看',409);
+  const {total}=await one(db,"SELECT count(*)::int AS total FROM charity_participations WHERE user_id=$1 AND created_at>now()-interval '1 day'",[uid]);
+  if(total>=10)fail('CHARITY_REQUEST_LIMIT','今日提交次数已达上限，请稍后再试',429);
+  const issuerOrigin=v.kind==='donation'?new URL(p.partner_url).origin:null;
+  const item=await one(db,'INSERT INTO charity_participations(project_id,user_id,kind,reference,note,issuer_origin) VALUES($1,$2,$3,$4,$5,$6) RETURNING id,status',
+   [v.projectId,uid,v.kind,v.reference,v.note,issuerOrigin]);
+  await audit(db,'participation_submitted',item.id,null,{projectId:v.projectId,kind:v.kind});
+  return item;
+ });
+ repo.charityWithdrawParticipation=(uid,id,revision)=>transaction(pool,async db=>{
+  await activeAccount(db,uid);
+  const item=await one(db,`UPDATE charity_participations SET status='withdrawn',revision=revision+1,updated_at=now()
+   WHERE id=$1 AND user_id=$2 AND revision=$3 AND status IN ('submitted','accepted') RETURNING id,project_id,kind`,[id,uid,revision]);
+  if(!item)fail('CHARITY_REVIEW_CHANGED','找不到可撤回的本人记录，请刷新后再操作',409);
+  await audit(db,'participation_withdrawn',id,null,{projectId:item.project_id,kind:item.kind});
+  return {id:item.id};
+ });
+ repo.charityReviewParticipation=(id,v,adminId)=>transaction(pool,async db=>{
+  const uid=await lockOwner(db,'charity_participations',id);
+  const current=await one(db,'SELECT * FROM charity_participations WHERE id=$1 FOR UPDATE',[id]);
+  const transitions=current.kind==='donation'?{submitted:['verified','rejected']}:{submitted:['accepted','rejected'],accepted:['verified','rejected']};
+  if(current.revision!==v.revision||!transitions[current.status]?.includes(v.status))fail('CHARITY_REVIEW_CHANGED','参与记录已变化，请刷新后处理',409);
+  if(v.status==='verified'&&(current.kind==='donation'?v.amountCents===null:v.minutes===null))fail('CHARITY_PARTICIPATION','请填写对应的核验结果');
+  const item=await one(db,`UPDATE charity_participations SET status=$2,response=$3,amount_cents=$4,minutes=$5,occurred_on=$6,revision=revision+1,updated_at=now()
+   WHERE id=$1 RETURNING id,status`,[id,v.status,v.response,v.amountCents,v.minutes,v.occurredOn]).catch(error=>{
+    if(error.code==='23505')fail('CHARITY_RECEIPT','该机构凭证已核验，请复核后处理',409);
+    throw error;
+   });
+  const receiptDigest=v.status==='verified'&&current.kind==='donation'?
+   createHash('sha256').update(JSON.stringify([current.issuer_origin,current.reference])).digest('hex'):null;
+  await audit(db,v.status==='verified'?current.kind+'_verified':'participation_reviewed',id,adminId,
+   {projectId:current.project_id,kind:current.kind,from:current.status,to:v.status,...(v.minutes?{minutes:v.minutes}:{}),...(receiptDigest?{receiptDigest}:{})}).catch(error=>{
+    if(error.code==='23505')fail('CHARITY_RECEIPT','该机构凭证已核验，请复核后处理',409);
+    throw error;
+   });
+  await notify(db,uid,id,'公益参与记录有新进展',current.kind==='volunteer'?'charity-volunteer':'charity-donation');
+  return item;
  });
  repo.charityAuditReport=(projectId,offset)=>transaction(pool,async db=>{
   await db.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');

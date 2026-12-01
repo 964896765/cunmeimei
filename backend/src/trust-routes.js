@@ -35,7 +35,15 @@ async function trustRoutes({req,res,p,m,url,repo,user,admin,body,json,phoneVerif
   if(m==='POST'&&action==='end'){if(!await repo.endChat(uid,id))fail('CHAT_UNAVAILABLE','会话不可用',404);return json(res,200,{ok:true}),true;}
   if(m==='POST'&&action==='block'){if(!await repo.blockContact(uid,id,true))fail('CHAT_UNAVAILABLE','会话不可用',404);return json(res,200,{ok:true}),true;}
  }
- if(p==='/admin/api/trust/classification'&&m==='GET'){admin(req);const catalog=require('../../miniprogram/utils/classification-contract'),{modeFor}=require('./category-contracts');return json(res,200,{version:catalog.source.version,items:catalog.projects.map(x=>({id:x.id,name:x.name,categoryName:x.categoryName,group:x.group,mode:modeFor(x.publication.policy),publication:catalog.publicationFor(x.id),workflow:require('../../miniprogram/utils/industry-workflows').workflow(x.id)}))}),true;}
+ if(p==='/admin/api/trust/classification'&&m==='GET'){
+  admin(req);
+  const catalog=require('../../miniprogram/utils/classification-contract'),{modeFor}=require('./category-contracts');
+  const workflows=require('../../miniprogram/utils/industry-workflows'),{state}=require('../../miniprogram/utils/publication-readiness');
+  const categories=await repo.listCategories();
+  const features={industryWorkflows:!!repo.saveIndustryEntry,publishingApproved:!repo.trustOptions?.production||repo.trustOptions.publishApproved===true};
+  return json(res,200,{version:catalog.source.version,items:catalog.projects.map(x=>({id:x.id,name:x.name,categoryName:x.categoryName,group:x.group,
+   mode:modeFor(x.publication.policy),publication:catalog.publicationFor(x.id),workflow:workflows.workflow(x.id),readiness:state(x.id,categories,features)}))},true);
+ }
  if(m==='GET'&&/^\/admin\/api\/trust\/classification\/C\d{2}G\d{2}S\d{2}$/.test(p)){
   admin(req);const item=require('./category-contracts').contract(p.split('/').at(-1));
   if(!item)fail('PROJECT_NOT_FOUND','分类项目不存在',404);

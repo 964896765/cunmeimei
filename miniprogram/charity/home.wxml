@@ -6,17 +6,17 @@
    <view class="home-stat-heading"><charity-symbol name="layers" size="{{31}}"/><text>累计项目</text></view>
    <view class="home-stat-value">{{homeOverview?homeOverview.projectCount:'—'}}<text wx:if="{{homeOverview}}" class="home-stat-unit"> 个</text></view>
   </view>
-  <view class="home-charity-stat" aria-label="累计帮扶，暂无公示数据">
-   <view class="home-stat-heading"><charity-symbol name="users" size="{{31}}"/><text>累计帮扶</text></view>
-   <view class="home-stat-value">—</view>
+  <view class="home-charity-stat" aria-label="已确认帮扶次数">
+   <view class="home-stat-heading"><charity-symbol name="users" size="{{31}}"/><text>已确认帮扶</text></view>
+   <view class="home-stat-value">{{homeOverview.confirmedAidCount||'—'}}<text wx:if="{{homeOverview.confirmedAidCount}}" class="home-stat-unit"> 次</text></view>
   </view>
   <view class="home-charity-stat" aria-label="{{'公示资金，'+(homeOverview?'人民币 '+homeOverview.netAmount+' 元':'暂无公示数据')+'，按入账扣除退款统计'}}">
    <view class="home-stat-heading"><charity-symbol name="coins" size="{{31}}"/><text>公示资金</text></view>
    <view class="home-stat-value {{homeOverview&&homeOverview.netAmount.length>11?'home-stat-long':''}}">{{homeOverview?'¥'+homeOverview.netAmount:'—'}}</view>
   </view>
-  <view class="home-charity-stat" aria-label="志愿服务，暂无公示时长">
+  <view class="home-charity-stat" aria-label="机构核验志愿服务时长">
    <view class="home-stat-heading"><charity-symbol name="heart" size="{{31}}"/><text>志愿服务</text></view>
-   <view class="home-stat-value">—</view>
+   <view class="home-stat-value">{{homeOverview.volunteerTime||'—'}}</view>
   </view>
  </view>
 

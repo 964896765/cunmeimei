@@ -7,10 +7,10 @@
  </view>
  <view wx:if="{{signedIn}}" class="section-card mine-overview">
   <view class="mine-totals mine-four">
-   <button data-id="donations" bindtap="chooseRecordTab"><charity-symbol name="coins" size="{{32}}"/><text class="mine-label">累计捐助</text><text class="mine-value mine-lookup">机构查询</text></button>
+   <button data-id="donations" bindtap="chooseRecordTab"><charity-symbol name="coins" size="{{32}}"/><text class="mine-label">已核验捐助</text><text class="mine-value mine-lookup">{{mySummary.donationAmount||'—'}}</text></button>
    <view><charity-symbol name="layers" size="{{32}}"/><text class="mine-label">参与项目</text><text class="mine-value">{{mySummary?mySummary.projects:'—'}}<text class="mine-unit"> 个</text></text></view>
    <button data-id="collection" bindtap="chooseRecordTab"><charity-symbol name="hand" size="{{32}}"/><text class="mine-label">援助登记</text><text class="mine-value">{{mySummary?mySummary.aidRequests:'—'}}<text class="mine-unit"> 次</text></text></button>
-   <button data-id="volunteer" bindtap="chooseRecordTab"><charity-symbol name="clock" size="{{32}}"/><text class="mine-label">志愿服务</text><text class="mine-value mine-lookup">机构查询</text></button>
+   <button data-id="volunteer" bindtap="chooseRecordTab"><charity-symbol name="clock" size="{{32}}"/><text class="mine-label">志愿服务</text><text class="mine-value mine-lookup">{{mySummary.volunteerTime||'—'}}</text></button>
   </view>
   <view wx:if="{{summaryError}}" class="notice">{{summaryError}} <button class="link" bindtap="loadSummary">重试</button></view>
  </view>

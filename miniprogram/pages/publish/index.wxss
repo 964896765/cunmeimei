@@ -73,6 +73,9 @@ page { height:100%; overflow:hidden; }
  color:var(--publish-ink,var(--ink)); font-size:27rpx; font-weight:650; line-height:1.4; overflow-wrap:anywhere;
 }
 .project-summary { display:block; margin-top:5rpx; color:var(--publish-muted,var(--muted)); font-size:22rpx; line-height:1.4; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.project-availability { display:block; margin-top:5rpx; font-size:22rpx; line-height:1.4; color:var(--publish-link,var(--link)); }
+.publish-page>.publish-availability { padding:12rpx 0; color:var(--publish-muted,var(--muted)); }
+.large-text .project-availability { font-size:27rpx; }
 .project-card-arrow { position:absolute; top:16rpx; right:10rpx; color:var(--publish-link,var(--link)); font-size:24rpx; line-height:1.45; opacity:.75; }
 .project-focused { border-color:var(--publish-brand,var(--brand)); }
 .project-focused .project-name { color:var(--publish-link,var(--link)); }
