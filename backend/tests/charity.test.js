@@ -110,6 +110,10 @@ test('PostgreSQL charity isolates access, voting, requests and verified ledger e
   assert.equal(r.status,200);return {cookie:r.cookie,csrf:r.data.csrf};
  };
  const admin=await login('charity-admin'),ops='/admin/api/charity',publicBase='/api/v1/charity';
+ const availability=await request('/admin/api/trust/classification',{admin});
+ assert.equal(availability.status,200);
+ assert.equal(availability.data.items.length,418);
+ assert.equal(availability.data.items.find(item=>item.id==='C08G01S03').readiness.canStart,false);
  const create=await request(ops+'/projects',post(project,{admin}));
  assert.equal(create.status,201,JSON.stringify(create.data));
  const id=create.data.item.id,adminPath=ops+'/projects/'+id,route=publicBase+'/projects/'+id;
