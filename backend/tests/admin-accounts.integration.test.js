@@ -139,9 +139,12 @@ test('personal administration and offline merchant review use PostgreSQL, role g
   assert.ok(!Object.hasOwn(overview.data.items[0],'registrationCode'));
   const operatorItem=(await request(intakeRoot+'/'+merchant.id,{auth:operatorAuth})).data.item;
   assert.ok(!Object.hasOwn(operatorItem,'evidenceReference'));
+  assert.ok(!Object.hasOwn(operatorItem,'validUntil'));
   assert.equal(operatorItem.evidenceRecorded,true);
   const verifierItem=(await request(intakeRoot+'/'+merchant.id,{auth:verifier})).data.item;
   assert.equal(verifierItem.registrationCode,sample.registrationCode);
+  assert.equal(verifierItem.merchantActive,true);
+  assert.ok(verifierItem.validUntil);
   assert.equal(verifierItem.reply,'');
   assert.ok(verifierItem.timeline.some(event=>event.action==='merchant_approved'));
   assert.equal((await request('/admin/api/map-locations',{auth:verifier})).status,403);
@@ -231,6 +234,9 @@ test('personal administration and offline merchant review use PostgreSQL, role g
   assert.notEqual(renewedApplication.offlineEvidenceId,evidenceId);
   assert.equal((await pool.query('SELECT id FROM merchant_offline_evidence WHERE application_id=$1',[merchant.id])).rows.length,2);
   assert.equal((await request(renewalQueue,{auth:verifier})).data.items.length,0);
+  const ownerOriginal='/api/v1/me/merchant-application?id='+merchant.id;
+  const original=async()=>(await request(ownerOriginal,{auth:intakeAuth})).data.application;
+  assert.deepEqual((await original()).qualification,{status:'current',validUntil:renewed.validUntil,revokedAt:null});
   for(const route of [storefront,publicService,slots])assert.equal((await request(route)).status,200);
   await visibleInListings(true);
   const afterRenewal = await claimBooking({...claim('11'),clientKey:'renewal_test_booking_after'});
@@ -250,6 +256,9 @@ test('personal administration and offline merchant review use PostgreSQL, role g
   const revoked = await request(renewalQueue+'?scope=revoked',{auth:verifier});
   assert.equal(revoked.data.items[0].id,merchant.id);
   assert.ok(revoked.data.items[0].revokedAt);
+  assert.equal((await original()).qualification.status,'revoked');
+  assert.equal((await request(intakeRoot+'/'+merchant.id,{auth:verifier})).data.item.revokedAt,revoked.data.items[0].revokedAt);
+  assert.equal((await request(ownerOriginal,{auth:{bearer:otherToken}})).status,404);
   for(const route of [storefront,publicService,slots])assert.equal((await request(route)).status,404);
   await visibleInListings(false);
   assert.equal((await claimBooking({...claim('12'),clientKey:'revoked_test_booking_12'})).status,404);
@@ -268,6 +277,11 @@ test('personal administration and offline merchant review use PostgreSQL, role g
   assert.equal(restored.status,201);
   assert.notEqual(restored.data.application.offlineEvidenceId,revocation.previousEvidenceId);
   assert.equal((await request(renewalQueue+'?scope=revoked',{auth:verifier})).data.items.length,0);
+  assert.deepEqual((await original()).qualification,{status:'current',validUntil:restoration.validUntil,revokedAt:null});
+  const qualificationNotices=(await request('/api/v1/me/notifications',{auth:intakeAuth})).data.items
+   .filter(item=>item.targetKind==='merchant'&&item.targetId===merchant.id).map(item=>item.title);
+  for(const title of ['商家资质续核完成','商家资质已撤销','商家资质已恢复'])
+   assert.equal(qualificationNotices.filter(value=>value===title).length,1);
   assert.equal((await claimBooking({...claim('12'),clientKey:'reinstated_test_booking_12'})).status,201);
   await visibleInListings(true);
 

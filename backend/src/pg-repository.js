@@ -117,8 +117,19 @@ function createPgRepository(connectionString, options={}){
   await c.query('COMMIT');return !!r.rowCount;
  }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}},
  async createMerchant(uid,v){return createMerchantApplication(pool,uid,v,application);},
- async myMerchant(uid,id=null){return application(await one(
-  'SELECT * FROM merchant_applications WHERE user_id=$1 AND ($2::uuid IS NULL OR id=$2) ORDER BY created_at DESC,id DESC LIMIT 1',[uid,id]));},
+ async myMerchant(uid,id=null){
+  const row=await one(`SELECT a.*,m.id AS merchant_id,m.status AS merchant_status,e.valid_until AS qualification_valid_until,
+    merchant_subject_current(m.id) AS qualification_current
+   FROM merchant_applications a
+   LEFT JOIN verified_merchants m ON m.application_id=a.id
+   LEFT JOIN merchant_offline_evidence e ON e.id=a.current_offline_evidence_id AND e.application_id=a.id
+   WHERE a.user_id=$1 AND ($2::uuid IS NULL OR a.id=$2) ORDER BY a.created_at DESC,a.id DESC LIMIT 1`,[uid,id]);
+  return row?.merchant_id?{...application(row),qualification:{
+   status:row.merchant_status!=='active'?'inactive':row.qualification_revoked_at?'revoked':
+    !row.qualification_current?'expired':row.qualification_valid_until?'current':'undated',
+   validUntil:row.qualification_valid_until,revokedAt:row.qualification_revoked_at
+  }}:application(row);
+ },
  async myMerchantApplications(uid,{before,size}){
   const rows=(await pool.query(`SELECT id,name,category,district,status,created_at,updated_at,created_at::text AS "_cursorTime"
    FROM merchant_applications WHERE user_id=$1 AND ($2::timestamptz IS NULL OR (created_at,id)<($2,$3::uuid))

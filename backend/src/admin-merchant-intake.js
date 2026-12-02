@@ -38,9 +38,14 @@ function attach(repo,pool){
   const verifier=session.permissions.includes('qualification');
   const result=await c.query(`SELECT ${summary},a.reviewer_note AS "reviewerNote",
    a.current_offline_evidence_id IS NOT NULL AS "evidenceRecorded",
-   (SELECT m.id FROM verified_merchants m WHERE m.application_id=a.id) AS "merchantId"
-   ${verifier?',a.registration_code AS "registrationCode",a.license_holder AS "licenseHolder",a.evidence_reference AS "evidenceReference",a.license_file_id AS "licenseFileId",a.current_offline_evidence_id AS "offlineEvidenceId"':''}
-   FROM merchant_applications a WHERE a.id=$1 AND NOT a.is_test`,[id]);
+   m.id AS "merchantId"
+   ${verifier?`,a.registration_code AS "registrationCode",a.license_holder AS "licenseHolder",
+    a.evidence_reference AS "evidenceReference",a.license_file_id AS "licenseFileId",
+    a.current_offline_evidence_id AS "offlineEvidenceId",a.qualification_revoked_at AS "revokedAt",
+    e.valid_until AS "validUntil",coalesce(m.status='active',false) AS "merchantActive"`:''}
+   FROM merchant_applications a LEFT JOIN verified_merchants m ON m.application_id=a.id
+   LEFT JOIN merchant_offline_evidence e ON e.id=a.current_offline_evidence_id AND e.application_id=a.id
+   WHERE a.id=$1 AND NOT a.is_test`,[id]);
   if(!result.rows.length)return null;
   const {_cursorTime,reviewerNote,...record}=result.rows[0];
   const {rows:timeline}=await c.query(`SELECT action,created_at AS "createdAt" FROM admin_audit_events

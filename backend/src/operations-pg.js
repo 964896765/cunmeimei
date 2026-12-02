@@ -48,10 +48,12 @@ function pgOperations(pool){
     WHERE a.id=$1 AND a.status='approved' AND a.qualification_revoked_at IS NULL
       AND a.current_offline_evidence_id IS NOT DISTINCT FROM $2::uuid
       AND EXISTS (SELECT 1 FROM verified_merchants m WHERE m.application_id=a.id AND m.status='active')
-    RETURNING a.id`,[aid,previousEvidenceId]);
+    RETURNING a.user_id`,[aid,previousEvidenceId]);
    if(!changed.rowCount)return false;
    await c.query(`INSERT INTO admin_audit_events(action,target_type,target_id,notes,admin_account_id)
     VALUES('merchant_qualification_revoked','merchant',$1,$2,$3)`,[aid,note,reviewer.accountId]);
+   await c.query(`INSERT INTO user_notifications(user_id,title,body,target_kind,target_id)
+    VALUES($1,'商家资质已撤销','请查看原入驻申请的资质状态和复核联系方式。','merchant',$2)`,[changed.rows[0].user_id,aid]);
    return true;
   });},
   async recordMerchantOfflineEvidence(aid,v,reviewer,{renewal=false,reinstatement=false}={}){return wrap(async c=>{
@@ -81,8 +83,11 @@ function pgOperations(pool){
    const action=reinstatement?'merchant_qualification_reinstated':renewal?'merchant_qualification_renewed':'merchant_offline_evidence_recorded';
    await c.query(`INSERT INTO admin_audit_events(action,target_type,target_id,admin_account_id)
     VALUES($3,'merchant',$1,$2)`,[aid,reviewer.accountId,action]);
-   if(!renewal&&existing.status==='in_review')await c.query(`INSERT INTO user_notifications(user_id,title,body,target_kind,target_id)
-    VALUES($1,'商家核验材料已登记','请查看申请的办理进度。','merchant',$2)`,[updated.user_id,aid]);
+   if(renewal||existing.status==='in_review'){
+    const title=reinstatement?'商家资质已恢复':renewal?'商家资质续核完成':'商家核验材料已登记';
+    await c.query(`INSERT INTO user_notifications(user_id,title,body,target_kind,target_id)
+     VALUES($1,$3,'请查看原入驻申请的办理进度。','merchant',$2)`,[updated.user_id,aid,title]);
+   }
    return {...app(updated),validUntil:v.validUntil};
   });},
   async approveMerchantApplication(aid,note,verified,{requireOffline=false,evidenceId=null,reviewerId=null,reviewerRevision=null}={}){if(!verified)return null;return wrap(async c=>{

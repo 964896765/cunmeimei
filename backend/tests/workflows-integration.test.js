@@ -109,6 +109,38 @@ test('real PostgreSQL redemption, promotion and industry workspaces',{skip:!proc
    await repo.reviewIndustryCredential(merchantCredential.id,{...completedSectorChecks(),revision:2,status:'revoked',response:'隔离核验撤销后公开入口必须停止展示'},'fixture');assert.equal((await req('/api/v1/industry/public/'+merchantEntry.id)).status,404);assert.equal((await req('/api/v1/items/'+merchantEntry.id)).status,404);assert.equal((await req('/api/v1/feed?type=merchant&cityCode=441900')).data.items.some(x=>x.id===merchantEntry.id),false);assert.equal((await repo.promotionTargets(owner.userId)).some(x=>x.id===merchantEntry.id),false);
   });
   await repo.processContributionRewards({asOf:new Date(Date.now()+73*3600000)});assert.equal((await pool.query('SELECT status FROM points_reward_events WHERE publication_id=$1',[merchantEntry.id])).rows[0].status,'cancelled');
+  await t.test('original industry credential remains available to its owner and verifier after a decision',async()=>{
+   const id=merchantCredential.id,projectId=merchantCredential.project_id;
+   const lookup='/admin/api/industry/credentials/'+id,receipt='/api/v1/industry/me/target/'+id;
+   assert.equal((await req(lookup)).status,401);
+   assert.equal((await req(lookup,'GET',undefined,operator)).status,403);
+   assert.equal((await req(receipt,'GET',undefined,other)).status,404);
+   assert.equal((await req('/api/v1/industry/me/target/'+'-'.repeat(36),'GET',undefined,owner)).status,400);
+   const before=(await req(lookup,'GET',undefined,verifier)).data.item;
+   assert.equal(before.status,'revoked');
+   assert.equal(before.current,false);
+   const listed=await req('/api/v1/industry/me/credentials?projectId='+projectId,'GET',undefined,owner);
+   assert.deepEqual(listed.data.items.map(item=>item.id),[id]);
+   assert.equal((await req('/api/v1/industry/me/credentials?offset=0','GET',undefined,owner)).data.hasMore,false);
+   const retry={projectId,subject:before.subject,evidenceReference:'fixture:INDUSTRY-RENEWED',revision:before.revision};
+   const renewal=await req('/api/v1/industry/credentials','POST',retry,owner);
+   assert.equal(renewal.data.id,id);
+   assert.equal((await req('/api/v1/industry/credentials','POST',retry,owner)).data.revision,renewal.data.revision);
+   const review={...completedSectorChecks(),status:'verified',revision:renewal.data.revision,
+    response:'隔离项目复核通过，个人原单可核对材料有效期',
+    validUntil:new Date(Date.now()+86400000).toISOString(),manuallyVerified:true};
+   assert.equal((await req(lookup,'POST',review,operator)).status,403);
+   assert.equal((await req(lookup,'POST',review,verifier)).status,200);
+   assert.equal((await req(lookup,'POST',{...review,revision:review.revision+1,status:'rejected'},verifier)).status,409);
+   const original=(await req(receipt,'GET',undefined,owner)).data.target;
+   assert.equal(original.tab,'credentials');
+   assert.equal(original.record.id,id);
+   assert.equal(original.record.response,review.response);
+   assert.equal(original.record.current,true);
+   assert.equal(original.record.valid_until,review.validUntil);
+   const verifiedNotices=(await req('/api/v1/me/notifications','GET',undefined,owner)).data.items;
+   assert.ok(verifiedNotices.some(item=>item.targetKind==='industry'&&item.targetId===id&&item.title==='项目主体核验已通过'));
+  });
   let eventEntry;
   await t.test('free event registration serializes seats, supports withdrawal and keeps applications private',async()=>{
    await repo.configureContributionRule('accepted_contact',{revision:1,enabled:true,amount:1,dailyLimit:20,publicationDailyLimit:5,settlementHours:48,reason:'Isolated industry accepted-contact reward test'},'fixture');

@@ -42,11 +42,29 @@ function renderWorkflowTask(root,kind,id,d,refreshRecord){
   action('实际交付后核销','/admin/api/commerce/orders/'+id,async()=>{const fulfilment=await adminPrompt('填写本人可见的领取/核销凭据（至少8字，不填无关个人资料）');if(!fulfilment)throw Error('请填写实际交付凭据');if(!await adminConfirm('确认已实际交付权益，本次将消费原冻结积分？'))throw Error('已取消核销');return {status:'fulfilled',fulfilment,confirmed:true};});
   action('拒绝并退还积分','/admin/api/commerce/orders/'+id,()=>({status:'rejected'}));
  }else if(kind==='advertiser'||kind==='industrycredential'){
-  const qualificationChecks=publicationReviewFields(root,kind==='industrycredential'&&d.reviewRule?{...d.reviewRule,checks:d.reviewRule.checks.slice(0,1)}:null);
   if(!canRole('verifier')){root.append(cell('p','请由业务核验角色读取材料并执行核验。'));return;}
+  const industry=kind==='industrycredential';
   root.append(cell('p',(d.subject||d.name||'')+' · 项目 '+(d.project_id||'广告主体')));root.append(cell('p','实际材料引用：'+d.evidence_reference));if(d.response||d.review_response)root.append(cell('p',d.response||d.review_response));
-  for(const status of ['verified','rejected','revoked']){if(kind==='advertiser'&&status==='rejected')continue;action(status==='verified'?'记录实际核验通过':status==='rejected'?'记录未通过':'撤销原核验',kind==='advertiser'?'/admin/api/home-advertisers/'+id:'/admin/api/industry/credentials/'+id,async()=>{let validUntil=null;if(status==='verified'){validUntil=await adminPrompt('实际材料有效期（YYYY-MM-DD）');if(!validUntil||!await adminConfirm('已实际核对主体、项目范围、专项资质与授权，填写的有效期属实？'))throw Error('未确认实际核验');}if(kind==='advertiser'&&status==='revoked'&&!await adminConfirm('已核查本次撤销依据，确认更新主体核验状态？'))throw Error('未确认撤销');
-    return {status,validUntil,manuallyVerified:kind==='advertiser'||status==='verified',...qualificationChecks()};},'verifier');}
+  if(industry){
+   const states={verified:d.current===false?'已到期':'已核验',pending:'待核验',rejected:'未通过',revoked:'已撤销'};
+   root.append(cell('p','当前状态 '+states[d.status]+(d.valid_until?' · 材料有效期至 '+directoryTime(d.valid_until):'')));
+  }
+  const qualificationChecks=publicationReviewFields(root,industry&&d.status==='pending'&&d.reviewRule?{...d.reviewRule,checks:d.reviewRule.checks.slice(0,1)}:null);
+  const actions=industry?(d.status==='pending'?['verified','rejected']:d.status==='verified'?['revoked']:[]):['verified','revoked'];
+  const url=industry?'/admin/api/industry/credentials/'+id:'/admin/api/home-advertisers/'+id;
+  const labels={verified:'记录实际核验通过',rejected:'记录未通过',revoked:'撤销原核验'};
+  for(const status of actions)action(labels[status],url,async()=>{
+   let validUntil=null;
+   if(status==='verified'){
+    const date=await adminPrompt('实际材料有效期（YYYY-MM-DD）');
+    if(!date||!await adminConfirm('已实际核对主体、项目范围、专项资质与授权，填写的有效期属实？'))throw Error('未确认实际核验');
+    if(industry&&(!/^\d{4}-\d{2}-\d{2}$/.test(date)||new Date(date).toJSON()?.slice(0,10)!==date))
+     throw Error('请按 YYYY-MM-DD 填写有效日期');
+    validUntil=industry?date+'T23:59:59+08:00':date;
+   }
+   if(status==='revoked'&&!await adminConfirm('已核查本次撤销依据，确认更新主体核验状态？'))throw Error('未确认撤销');
+   return {status,validUntil,manuallyVerified:!industry||status==='verified',...qualificationChecks()};
+  },'verifier');
  }else if(kind==='promotion'){
   root.append(cell('p',d.title+' · '+d.status));
   if(d.review_response)root.append(cell('p','审核答复：'+d.review_response));
@@ -70,16 +88,18 @@ function renderWorkflowTask(root,kind,id,d,refreshRecord){
 }
 const workflowRecordPaths={
  benefit:'/admin/api/commerce/orders/',promotion:'/admin/api/commerce/campaigns/',
- advertiser:'/admin/api/commerce/advertisers/',businesscase:'/admin/api/business/cases/'
+ advertiser:'/admin/api/commerce/advertisers/',businesscase:'/admin/api/business/cases/',
+ industry:'/admin/api/industry/entries/',industrycredential:'/admin/api/industry/credentials/'
 };
-const workflowRecordNames={benefit:'积分兑换',promotion:'推广素材',advertiser:'推广主体',businesscase:'双方业务进度'};
+const workflowRecordNames={benefit:'积分兑换',promotion:'推广素材',advertiser:'推广主体',businesscase:'双方业务进度',
+ industry:'行业发布',industrycredential:'行业主体核验'};
 let workflowRecordGeneration=0;
 function resetWorkflowRecord(){
  workflowRecordGeneration++;
  el('workflow-record-search').reset();
  el('workflow-record-result').replaceChildren();
 }
-function recordAllowed(kind){return kind==='advertiser'?canAdmin('qualification'):Object.hasOwn(workflowRecordPaths,kind)&&canAdmin('operations');}
+function recordAllowed(kind){return Object.hasOwn(workflowRecordPaths,kind)&&canAdmin(['advertiser','industrycredential'].includes(kind)?'qualification':'operations');}
 function syncWorkflowRecordOptions(){
  const selector=el('workflow-record-search').elements.kind;
  for(const option of selector.options)option.hidden=option.disabled=!recordAllowed(option.value);
@@ -95,7 +115,7 @@ async function openWorkflowRecord(kind,id){
  }
  root.append(cell('p','正在查找原单…','muted'));
  try{
-  const {item}=await api(workflowRecordPaths[kind]+encodeURIComponent(id));
+  const data=await api(workflowRecordPaths[kind]+encodeURIComponent(id)),item=kind==='industry'?data.entry:data.item;
   if(!live())return;
   root.replaceChildren(cell('h3',workflowRecordNames[kind]),cell('p','办理编号 '+item.id,'muted'));
   renderWorkflowTask(root,kind,item.id,item,()=>{if(live())return openWorkflowRecord(kind,id);});

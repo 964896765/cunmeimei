@@ -57,7 +57,13 @@ async function removeReportedIndustry(c,entry){
  await notify(c,entry.user_id,entry.id,'行业信息已下架，请查看办理记录');
 }
 function attachIndustry(repo,pool){
- repo.industryCredentials=async uid=>(await pool.query('SELECT * FROM industry_credentials WHERE user_id=$1 ORDER BY created_at DESC LIMIT 100',[uid])).rows;
+ const credentialColumns="*, (status='verified' AND coalesce(valid_until>now(),false)) AS current";
+ const reviewRule=row=>({...row,reviewRule:workflows.workflow(row.project_id)?.reviewRule});
+ repo.industryCredentials=async(uid,{offset=null,projectId=null}={})=>(await pool.query(
+  `SELECT ${credentialColumns} FROM industry_credentials
+   WHERE user_id=$1 AND ($2::text IS NULL OR project_id=$2)
+   ORDER BY created_at DESC,id DESC LIMIT $3 OFFSET $4`,
+  [uid,projectId,projectId?1:offset===null?100:21,offset||0])).rows;
  repo.applyIndustryCredential=(uid,v)=>transaction(pool,async c=>{await active(c,uid);const w=workflows.workflow(v.projectId);if(!w?.credential)fail('INVALID_SCOPE','该项目无需机构资质申请',400);const subject=text(v.subject,120,2),reference=require('./trust-policy').reference(v.evidenceReference);const old=(await c.query('SELECT * FROM industry_credentials WHERE user_id=$1 AND project_id=$2 FOR UPDATE',[uid,v.projectId])).rows[0];if(old?.status==='pending'){if(old.subject!==subject||old.evidence_reference!==reference)fail('CREDENTIAL_PENDING','原申请处理中，请等候答复后再提交');return old;}if(old&&old.revision!==v.revision)fail('CREDENTIAL_CHANGED','核验记录已变化');
   const row=old?(await c.query("UPDATE industry_credentials SET subject=$3,evidence_reference=$4,status='pending',revision=revision+1,response='',valid_until=NULL WHERE user_id=$1 AND project_id=$2 RETURNING *",[uid,v.projectId,subject,reference])).rows[0]:(await c.query('INSERT INTO industry_credentials(user_id,project_id,subject,evidence_reference) VALUES($1,$2,$3,$4) RETURNING *',[uid,v.projectId,subject,reference])).rows[0];await notify(c,uid,row.id,'项目主体核验申请已提交');return row;
  });
@@ -65,7 +71,11 @@ function attachIndustry(repo,pool){
   if(!['verified','rejected','revoked'].includes(v.status)||!Number.isSafeInteger(v.revision))fail('INVALID_REVIEW','核验状态无效',400);const response=text(v.response,800,8),until=v.status==='verified'?new Date(require('./trust-policy').future(v.validUntil)):null;if(v.status==='verified'&&(v.manuallyVerified!==true||!Number.isFinite(+until)||until<=new Date()))fail('CREDENTIAL_PROOF_REQUIRED','须实际核验本项目主体与专项材料，填写真实有效期',400);
   if(v.status==='verified'){const record=(await c.query('SELECT project_id FROM industry_credentials WHERE id=$1',[id])).rows[0];if(record){const rule=workflows.workflow(record.project_id).reviewRule;require('./publication-records').assertReview({...rule,checks:rule.checks.slice(0,1)},v);}}
   const identity=(await c.query('SELECT user_id FROM industry_credentials WHERE id=$1',[id])).rows[0];if(identity)await c.query('SELECT id FROM app_users WHERE id=$1 FOR NO KEY UPDATE',[identity.user_id]);const row=(await c.query('SELECT * FROM industry_credentials WHERE id=$1 FOR UPDATE',[id])).rows[0];if(!row||row.revision!==v.revision)fail('CREDENTIAL_CHANGED','核验版本已变化');
-  await c.query('UPDATE industry_credentials SET status=$2,valid_until=$3,response=$4,revision=revision+1 WHERE id=$1',[id,v.status,until,response]);await notify(c,row.user_id,id,'项目主体核验已有答复');await audit(c,id,'industry_credential_'+v.status,JSON.stringify({actor,response,revision:row.revision,checks:v,reviewRule:workflows.workflow(row.project_id)?.reviewRule}));return {ok:true};
+  if(v.status==='revoked'?row.status!=='verified':row.status!=='pending')
+   fail('CREDENTIAL_CHANGED','当前核验状态已变化，请读取原单后重新办理');
+  await c.query('UPDATE industry_credentials SET status=$2,valid_until=$3,response=$4,revision=revision+1 WHERE id=$1',[id,v.status,until,response]);
+  const title={verified:'项目主体核验已通过',rejected:'项目主体核验未通过',revoked:'项目主体核验已撤销'}[v.status];
+  await notify(c,row.user_id,id,title);await audit(c,id,'industry_credential_'+v.status,JSON.stringify({actor,response,revision:row.revision,checks:v,reviewRule:workflows.workflow(row.project_id)?.reviewRule}));return {ok:true};
  });
  repo.saveIndustryEntry=(uid,id,v)=>transaction(pool,async c=>{
   await active(c,uid);const submit=v.action==='submit';if(!['draft','submit'].includes(v.action))fail('INVALID_ACTION','请选择保存草稿或提交审核',400);const p=normalize(v,!submit),w=workflows.workflow(p.projectId);key(v.clientKey);if(submit)require('./publication-notice').validate(v.publicationConsent);
@@ -142,12 +152,18 @@ function attachIndustry(repo,pool){
  repo.expireIndustry=async()=>{const rows=(await pool.query("SELECT e.id,e.user_id,e.revision FROM industry_entries e JOIN publications p ON p.id=e.id JOIN app_users u ON u.id=e.user_id AND u.status='active' WHERE e.status='published' AND (e.ends_at<=now() OR p.expires_at<=now()) ORDER BY e.id LIMIT 100")).rows;let processed=0;for(const row of rows){try{await repo.closeIndustryEntry(row.user_id,row.id,{revision:row.revision,response:'系统按业务截止时间结束展示，并同步结束尚未完成申请'});processed++;}catch(e){if(!['INDUSTRY_CHANGED','ACCOUNT_INACTIVE'].includes(e.code))throw e;}}return {processed};};
  repo.industryTarget=async(uid,id)=>{
   const entry=await repo.ownIndustryEntry(uid,id);if(entry)return {own:entry.id};
-  const credential=(await pool.query('SELECT * FROM industry_credentials WHERE id=$1 AND user_id=$2',[id,uid])).rows[0];if(credential)return {tab:'credentials',record:{...credential,title:workflows.workflow(credential.project_id)?.projectName}};
+  const credential=(await pool.query(`SELECT ${credentialColumns} FROM industry_credentials WHERE id=$1 AND user_id=$2`,[id,uid])).rows[0];if(credential)return {tab:'credentials',record:{...credential,title:workflows.workflow(credential.project_id)?.projectName}};
   const report=(await pool.query('SELECT id,entry_id,reason,status,response,created_at FROM industry_reports WHERE (id=$1 OR entry_id=$1) AND user_id=$2 ORDER BY created_at DESC LIMIT 1',[id,uid])).rows[0];if(report)return {tab:'reports',record:report};
   const response=(await pool.query("SELECT r.id,r.entry_id,r.kind,r.body,r.status,r.response,r.revision,r.created_at,(SELECT c.id FROM contact_requests c WHERE c.id=r.id AND c.publication_id=r.entry_id AND c.requester_id=r.user_id AND c.ended_at IS NULL) contact_id,r.user_id=$2 mine,e.payload->>'title' title,(SELECT b.id FROM business_cases b WHERE b.source_kind='contact' AND b.source_id=r.id AND $2 IN (b.owner_id,b.applicant_id)) AS \"businessCaseId\" FROM industry_responses r JOIN industry_entries e ON e.id=r.entry_id WHERE (r.id=$1 OR r.entry_id=$1) AND (r.user_id=$2 OR e.user_id=$2) ORDER BY (r.id=$1) DESC,r.created_at DESC,r.id DESC LIMIT 1",[id,uid])).rows[0];if(response)return {tab:response.mine?'sent':'received',record:response};return null;
  };
  repo.industryAdminEntry=async id=>{const row=(await pool.query('SELECT * FROM industry_entries WHERE id=$1',[id])).rows[0];return row?{...row,workflow:workflows.workflow(row.project_id)}:null;};
- repo.industryAdmin=async(kind,offset=0)=>{const table={entries:'industry_entries',credentials:'industry_credentials',reports:'industry_reports'}[kind];if(!table)fail('INVALID_QUEUE','队列类型无效',400);const rows=(await pool.query('SELECT * FROM '+table+' ORDER BY created_at DESC,id DESC LIMIT 21 OFFSET $1',[offset])).rows;return kind==='entries'?rows.map(row=>({...row,workflow:workflows.workflow(row.project_id)})):kind==='credentials'?rows.map(row=>({...row,reviewRule:workflows.workflow(row.project_id)?.reviewRule})):rows;};
+ repo.industryAdminCredential=(id,session)=>transaction(pool,async c=>{
+  const row=(await c.query(`SELECT ${credentialColumns} FROM industry_credentials WHERE id=$1`,[id])).rows[0];
+  if(!row)return null;
+  await c.query("INSERT INTO admin_audit_events(action,target_type,target_id,notes,admin_account_id) VALUES('industry_credential_read','industry',$1,$2,$3)",[id,session.role,session.accountId||null]);
+  return reviewRule(row);
+ });
+ repo.industryAdmin=async(kind,offset=0)=>{const table={entries:'industry_entries',credentials:'industry_credentials',reports:'industry_reports'}[kind];if(!table)fail('INVALID_QUEUE','队列类型无效',400);const rows=(await pool.query('SELECT '+(kind==='credentials'?credentialColumns:'*')+' FROM '+table+' ORDER BY created_at DESC,id DESC LIMIT 21 OFFSET $1',[offset])).rows;return kind==='entries'?rows.map(row=>({...row,workflow:workflows.workflow(row.project_id)})):kind==='credentials'?rows.map(reviewRule):rows;};
  // All industry writes require their own checks; the legacy publication endpoints cannot approve or edit them.
  const originalItem=repo.getItem;repo.getItem=async(...args)=>{const row=await originalItem(...args);if(!row)return row;const entry=(await pool.query('SELECT channel FROM industry_entries WHERE id=$1',[args[0]])).rows[0];if(!entry)return row;if(!await visibility(pool,args[0]))return null;return {...row,type:entry.channel,kind:'listing'};};
  const originalChat=repo.chat;repo.chat=async(uid,id,...args)=>{const chat=await originalChat(uid,id,...args);if((await pool.query('SELECT 1 FROM industry_entries WHERE id=$1',[chat.publicationId])).rows.length&&!await visibility(pool,chat.publicationId))return {...chat,canSend:false,sendRestriction:'INDUSTRY_ENTRY_UNAVAILABLE'};return chat;};

@@ -46,6 +46,11 @@
    </view>
    <view wx:if="{{online}}" class="section card">
     <view class="section-title">当前办理说明</view>
+    <view wx:if="{{request.qualificationText}}" id="merchant-qualification-status" class="review-reply">
+     <text class="field-label">经营主体资质</text><text>{{request.qualificationText}}</text>
+     <view wx:if="{{request.validUntilText}}" class="notice">材料有效期至 {{request.validUntilText}}</view>
+     <view wx:if="{{request.revokedAtText}}" class="notice">撤销时间 {{request.revokedAtText}}</view>
+    </view>
     <view class="list-desc">{{request.nextStep}}</view>
     <view wx:if="{{request.received&&request.status==='in_review'}}" class="notice">核验材料已登记，等待审核结果。</view>
     <view wx:if="{{request.note}}" class="review-reply"><text class="field-label">审核答复</text><text selectable="true">{{request.note}}</text></view>

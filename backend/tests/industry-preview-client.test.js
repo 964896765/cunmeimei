@@ -2,7 +2,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const workflows=require('../../miniprogram/utils/industry-workflows'),preview=require('../../miniprogram/utils/industry-preview');
 function client(){let definition;const writes=[],store=new Map(),wx={getStorageSync:k=>k==='city_life_user_id'?'owner-a':store.get(k),setStorageSync:(k,v)=>store.set(k,v),removeStorageSync:k=>store.delete(k),enableAlertBeforeUnload(){},disableAlertBeforeUnload(){},pageScrollTo(){},showToast(){}};
- const flow={owner:()=> 'owner-a',write:async(page,method,url,body)=>{writes.push({method,url,body});return {live:true,result:{}};},pending:()=>null,confirm:async()=>true};
+ const flow={owner:()=> 'owner-a',alive:()=>true,write:async(page,method,url,body)=>{writes.push({method,url,body});return {live:true,result:{}};},pending:()=>null,confirm:async()=>true};
  const api={hasSession:()=>true,privateImage:async id=>'private:'+id,showError:e=>{throw e;}};
  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../../miniprogram/pages/industry/index.js'),'utf8'),{Page:v=>definition=v,wx,require:name=>name.endsWith('/api')?api:name.endsWith('/workflow-client')?flow:name.endsWith('/theme')?{apply(){}}:require('../../miniprogram/utils/'+name.split('/').pop())});
  const page={data:structuredClone(definition.data),version:1,setData(v){for(const[k,value]of Object.entries(v)){let target=this.data;const keys=k.split('.');while(keys.length>1)target=target[keys.shift()];target[keys[0]]=structuredClone(value);}}};for(const[k,v]of Object.entries(definition))if(typeof v==='function')page[k]=v.bind(page);

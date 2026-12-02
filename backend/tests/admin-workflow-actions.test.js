@@ -9,9 +9,13 @@ function render(role,kind,record){
  return {buttons,calls};
 }
 for(const role of ['operator','verifier','superadmin'])test('workflow actions follow effective role permissions: '+role,async()=>{
- for(const [kind,data,required,count]of [['benefit',{status:'pending',snapshot:{},revision:3},'operator',2],['businesscase',{status:'disputed',events:[],snapshot:{},revision:3},'operator',2],['industry',{status:'pending',payload:{},workflow:{fields:[]},revision:3},'operator',3],['industrycredential',{revision:3},'verifier',3]]){
+ for(const [kind,data,required,count]of [['benefit',{status:'pending',snapshot:{},revision:3},'operator',2],['businesscase',{status:'disputed',events:[],snapshot:{},revision:3},'operator',2],['industry',{status:'pending',payload:{},workflow:{fields:[]},revision:3},'operator',3],['industrycredential',{status:'pending',revision:3},'verifier',2]]){
   const ui=render(role,kind,data),allowed=policy.hasRole(role,required);assert.equal(ui.buttons.length,allowed?count:0,kind);
   if(allowed){await ui.buttons.at(-1).run();assert.equal(ui.calls.length,1);assert.equal(ui.calls[0][2].revision,3);assert.ok(ui.calls[0][2].response);}
  }
 });
 test('completed benefits expose no duplicate fulfilment action even to superadmin',()=>assert.equal(render('superadmin','benefit',{status:'fulfilled',snapshot:{}}).buttons.length,0));
+test('reviewed industry credentials allow only the actions for their current status',()=>{
+ assert.deepEqual(render('verifier','industrycredential',{status:'verified'}).buttons.map(item=>item.label),['撤销原核验']);
+ for(const status of ['rejected','revoked'])assert.equal(render('verifier','industrycredential',{status}).buttons.length,0);
+});

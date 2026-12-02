@@ -21,9 +21,16 @@ function dateText(value){
 }
 function present(application){
  if(!application)return null;
- const {status}=application;
+ const {status,qualification}=application;
+ const qualifications={
+  current:'当前有效',revoked:'已撤销',expired:'已到期',undated:'待补录有效期',inactive:'门店已停用'
+ };
+ const paused=['revoked','expired','inactive'].includes(qualification?.status);
  return {...application,statusText:labels[status]||'待确认',nextStep:nextSteps[status]||'请刷新进度或联系平台核对。',
   createdText:dateText(application.createdAt),updatedText:dateText(application.updatedAt),
+  qualificationText:qualifications[qualification?.status]||'',
+  validUntilText:dateText(qualification?.validUntil),revokedAtText:dateText(qualification?.revokedAt),
+  ...(paused?{nextStep:'门店和可预约服务已暂停对外展示。可凭原申请编号联系平台复核，已有业务记录仍可查询。'}:{}),
   received:!!application.offlineEvidenceId||!!application.evidenceReference,
   note:status==='approved'?'':application.reviewerNote||''};
 }

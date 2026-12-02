@@ -62,7 +62,7 @@ const routes = [
     /^\/admin\/api\/trust\/users\/[0-9a-f-]{36}\/(?:identity|phone|qualification)$/i,
     'qualification'
   ],
-  ['GET', /^\/admin\/api\/industry\/credentials$/, 'qualification'],
+  ['GET', /^\/admin\/api\/industry\/credentials(?:\/[0-9a-f-]{36})?$/i, 'qualification'],
   ['POST', /^\/admin\/api\/industry\/credentials\/[0-9a-f-]{36}$/i, 'qualification'],
   ['GET', /^\/admin\/api\/home-advertisers$/, 'qualification-or-operations'],
   ['POST', /^\/admin\/api\/home-advertisers\/[0-9a-f-]{36}$/i, 'qualification'],

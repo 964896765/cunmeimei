@@ -21,7 +21,13 @@ async function workflowRoutes({req,res,p,m,url,repo,user,admin,body,json}){
  }
  if((match=/^\/api\/v1\/me\/(benefit-orders|promotions|advertisers)\/([^/]+)$/.exec(p))&&m==='GET')
   return originalRecord(match[1],match[2],await auth());
- if((match=/^\/api\/v1\/industry\/me\/target\/([0-9a-f-]{36})$/i.exec(p))&&m==='GET'){const target=await repo.industryTarget(await auth(),match[1]);if(!target)fail('NOT_FOUND','本人业务记录不存在',404);return send(200,{target});}
+ if((match=/^\/api\/v1\/industry\/me\/target\/([^/]+)$/.exec(p))&&m==='GET'){
+  const uid=await auth();
+  if(!uuid(match[1]))fail('INVALID_ID','请输入完整的记录编号');
+  const target=await repo.industryTarget(uid,match[1]);
+  if(!target)fail('NOT_FOUND','本人业务记录不存在',404);
+  return send(200,{target});
+ }
  if((match=/^\/api\/v1\/benefit-orders\/([0-9a-f-]{36})\/cancel$/i.exec(p))&&m==='POST')return send(200,{order:await repo.resolveBenefit(await auth(),match[1],{...await body(req),status:'cancelled'},'owner')});
  if(p==='/api/v1/promotions/context'&&m==='GET'){const uid=await auth();const [advertisers,targets,slots]=await Promise.all([repo.ownAdvertisers(uid),repo.promotionTargets(uid),repo.promotionSlots()]);return send(200,{advertisers,targets,slots});}
  if(p==='/api/v1/me/promotions'&&m==='GET')return send(200,page(await repo.promotionCampaigns(await auth(),offset(url))));
@@ -33,7 +39,13 @@ async function workflowRoutes({req,res,p,m,url,repo,user,admin,body,json}){
  if((match=/^\/api\/v1\/industry\/public\/([0-9a-f-]{36})$/i.exec(p))&&m==='GET'){const item=await repo.publicIndustryEntry?.(match[1]);if(!item)fail('NOT_FOUND','业务内容不可用或资质已失效',404);return send(200,{item});}
  if(p==='/api/v1/industry/me/entries'&&m==='GET')return send(200,page(await repo.ownIndustryEntries(await auth(),offset(url))));
  if((match=/^\/api\/v1\/industry\/me\/entries\/([0-9a-f-]{36})$/i.exec(p))&&m==='GET'){const entry=await repo.ownIndustryEntry(await auth(),match[1]);if(!entry)fail('NOT_FOUND','本人记录不存在',404);return send(200,{entry});}
- if(p==='/api/v1/industry/me/credentials'&&m==='GET')return send(200,{items:await repo.industryCredentials(await auth())});
+ if(p==='/api/v1/industry/me/credentials'&&m==='GET'){
+  const uid=await auth(),projectId=url.searchParams.get('projectId'),paged=projectId===null&&url.searchParams.has('offset');
+  if(projectId!==null&&!require('../../miniprogram/utils/industry-workflows').workflow(projectId)?.credential)
+   fail('INVALID_SCOPE','该项目无需机构资质申请');
+  const items=await repo.industryCredentials(uid,{projectId,offset:paged?offset(url):null});
+  return send(200,paged?page(items):{items});
+ }
  if(p==='/api/v1/industry/me/reports'&&m==='GET')return send(200,{items:await repo.industryReports(await auth())});
  if(p==='/api/v1/industry/me/responses'&&m==='GET')return send(200,page(await repo.industryResponses(await auth(),url.searchParams.get('received')==='1',offset(url))));
  if(p==='/api/v1/industry/credentials'&&m==='POST')return send(201,await repo.applyIndustryCredential(await auth(),await body(req)));
@@ -61,6 +73,13 @@ async function workflowRoutes({req,res,p,m,url,repo,user,admin,body,json}){
  if((match=/^\/admin\/api\/commerce\/campaigns\/([0-9a-f-]{36})\/(review|status)$/.exec(p))&&m==='POST'){operator();return send(200,await (match[2]==='review'?repo.reviewAd(match[1],await body(req),session.role):repo.setAdStatus(match[1],await body(req),session.role)));}
  if((match=/^\/admin\/api\/industry\/(entries|credentials|reports)$/.exec(p))&&m==='GET'){if(match[1]==='credentials'&&!hasRole(session.role,'verifier'))fail('VERIFIER_REQUIRED','主体资料仅业务核验角色可读',403);if(match[1]!=='credentials')operator();return send(200,page(await repo.industryAdmin(match[1],offset(url))));}
  if((match=/^\/admin\/api\/industry\/entries\/([0-9a-f-]{36})$/.exec(p))&&m==='GET'){operator();const entry=await repo.industryAdminEntry(match[1]);if(!entry)fail('NOT_FOUND','业务不存在',404);return send(200,{entry});}
+ if((match=/^\/admin\/api\/industry\/credentials\/([0-9a-f-]{36})$/i.exec(p))&&m==='GET'){
+  if(!hasRole(session.role,'verifier'))fail('VERIFIER_REQUIRED','主体资料仅业务核验角色可读',403);
+  if(!uuid(match[1]))fail('INVALID_ID','请输入完整的记录编号');
+  const item=await repo.industryAdminCredential(match[1],session);
+  if(!item)fail('NOT_FOUND','没有找到该主体核验记录',404);
+  return send(200,{item});
+ }
  if((match=/^\/admin\/api\/industry\/(entries|credentials|reports)\/([0-9a-f-]{36})$/.exec(p))&&m==='POST'){
   if(match[1]==='credentials'){if(!hasRole(session.role,'verifier'))fail('VERIFIER_REQUIRED','主体材料需要业务核验角色',403);}else operator();
   return send(200,await ({entries:repo.reviewIndustryEntry,credentials:repo.reviewIndustryCredential,reports:repo.resolveIndustryReport}[match[1]])(match[2],await body(req),session.role));
