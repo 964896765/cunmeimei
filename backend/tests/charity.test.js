@@ -492,4 +492,53 @@ test('PostgreSQL charity isolates access, voting, requests and verified ledger e
   assert.equal((await submit('publish',{records:late,previewDigest:latePreview.data.digest,confirmed:true})).status,200);
   assert.equal((await ledger()).totals.refundCents,'2000');
  });
+ await t.test('pausing project publication closes public entry points and preserves existing cases and funds',async()=>{
+  const adminProject=ops+'/projects/'+statementId;
+  const verify=await publicProduction(adminProject+'/verification',post({verificationReference:'REVIEW:STATEMENT-001',confirmed:true},{admin:prodAdmin}));
+  assert.equal(verify.status,200);
+  assert.equal((await publicProduction(statementRoute)).status,200);
+  assert.equal((await request(statementRoute+'/follow',post({followed:true},{token:first}))).status,200);
+  const publication=adminProject+'/publication';
+  const pause={paused:true,revision:'0',note:'机构正在复核本项目授权和公开资料',confirmed:true};
+  assert.equal((await request(publication,post(pause,{admin:ordinary}))).status,403);
+  assert.equal((await request(publication,post(pause,{admin:{...admin,csrf:''}}))).status,403);
+  const outcomes=await Promise.all([1,2].map(()=>request(publication,post(pause,{admin}))));
+  assert.deepEqual(outcomes.map(x=>x.status).sort(),[200,409]);
+  const {publicationRevision:revision}=outcomes.find(x=>x.status===200).data.item;
+  assert.notEqual(revision,'0');
+  const directory=ops+'/projects?q='+statementId;
+  assert.equal((await request(directory,{admin:ordinary})).status,403);
+  assert.equal((await request(ops+'/projects?q=invalid',{admin})).status,400);
+  const adminList=(await request(directory,{admin})).data;
+  assert.deepEqual(adminList.items.map(item=>item.id),[statementId]);
+  assert.equal(adminList.items[0].publicationPaused,true);
+  for(const publicRequest of [request,publicProduction]){
+   assert.equal((await publicRequest(statementRoute)).status,404);
+   assert.equal((await publicRequest(publicBase+'/ledger?projectId='+statementId)).status,404);
+   assert.equal((await publicRequest(publicBase+'/ledger')).data.items.some(x=>x.projectId===statementId),false);
+   const overview=(await publicRequest(publicBase+'/projects?section=projects&overview=1')).data;
+   assert.equal(overview.items.some(x=>x.id===statementId),false);
+   assert.equal(overview.overview.volunteerMinutes,'0');
+   assert.equal(overview.overview.confirmedAidCount,'0');
+  }
+  assert.equal((await request(statementRoute+'/participation',{token:first})).status,404);
+  assert.equal((await request(statementRoute+'/follow',post({followed:true},{token:second}))).status,404);
+  assert.equal((await request(statementRoute+'/vote',post({choice:'elder'},{token:second}))).status,404);
+  assert.equal((await request(statementRoute+'/request',post({kind:'aid',reason:'living',consent:true},{token:second}))).status,404);
+  assert.equal((await request(publicBase+'/my-follows',{token:first})).data.items.length,0);
+  const oversightRoute=ops+'/requests/'+note.data.item.id+'/review';
+  assert.equal((await request(oversightRoute,post({status:'answered',revision:1,response:'机构已回覆原监督反馈并留存审计记录'},{admin}))).status,200);
+  assert.equal((await request(publicBase+'/my-requests/'+note.data.item.id,{token:first})).data.item.status,'answered');
+  assert.equal((await request(publicBase+'/my-requests/'+note.data.item.id,{token:second})).status,404);
+  assert.equal((await request(ops+'/report?projectId='+statementId,{admin})).data.ledger.balanceCents,'68000');
+  const resume={paused:false,revision,note:'机构已重新核验合作授权和公开资料',confirmed:true,verificationReference:'REVIEW:RESTORE-001'};
+  assert.equal((await request(publication,post({...resume,verificationReference:''},{admin}))).status,400);
+  assert.equal((await request(publication,post({...resume,revision:'0'},{admin}))).status,409);
+  assert.equal((await request(publication,post(resume,{admin}))).status,200);
+  assert.equal((await publicProduction(statementRoute)).status,200);
+  assert.equal((await publicProduction(publicBase+'/ledger?projectId='+statementId)).data.totals.balanceCents,'68000');
+  const events=(await request(ops+'/report?projectId='+statementId,{admin})).data.events.items;
+  assert.deepEqual(events.filter(x=>x.operation.startsWith('project_publication')).map(x=>x.operation),
+   ['project_publication_resumed','project_publication_paused']);
+ });
 });

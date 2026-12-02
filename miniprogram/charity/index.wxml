@@ -125,6 +125,7 @@
   <block wx:elif="{{detailId}}">
    <feedback-state wx:if="{{detailError}}" kind="error" description="{{detailError}}" large-text="{{displayPreferences.largeText}}" action-text="重新读取" bind:action="retryDetail"/>
    <feedback-state wx:elif="{{detailLoading&&!detail}}" kind="loading" description="正在读取项目详情…" large-text="{{displayPreferences.largeText}}"/>
+   <button wx:if="{{detailError&&!detail}}" class="btn light" bindtap="goBack">返回</button>
    <block wx:if="{{detail}}">
     <view wx:if="{{section==='projects'}}" class="section-card charity-detail">
      <image wx:if="{{detail.coverUrl&&!mediaFailed[detail.id]}}" class="charity-detail-cover" src="{{detail.coverUrl}}" mode="aspectFill" data-id="{{detail.id}}" binderror="failProjectMedia"/>

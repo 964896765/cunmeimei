@@ -152,10 +152,10 @@ Page({
  onShow(){
   theme.apply(this);
   this.setData({charityStyle:charityPalette(theme.current())});
-  const changed=this.syncAccount();
+  this.syncAccount();
   if(this.recordTarget&&this.data.section==='home')return this.showSection('mine','',{recordTab:this.recordTarget.tab});
   if(isRecords(this.data.section))return this.refreshRecords();
-  if(changed&&this.data.detailId&&this.data.detail)return this.loadParticipation();
+  if(this.data.detailId&&!this.data.busy)return this.loadDetail();
   if(this.data.section==='ledger')return this.data.statementsReady?undefined:this.loadStatements();
   if(!this.data.ready)return this.loadProjects();
  },
@@ -316,7 +316,12 @@ Page({
    const metadata=r.metadata?{...r.metadata,currentBalance:money(r.metadata.currentBalanceCents)}:null;
    this.setData({enabled:r.enabled,statementTotals:totals,statementMeta:metadata,statements:merge(page===1?[]:this.data.statements,statements),
     statementsPage:page,statementsMore:r.hasMore,statementsReady:true});
-  }catch(error){if(live())this.setData({statementsError:error.message});}
+  }catch(error){if(live()){
+   if(projectId&&error.code==='CHARITY_PROJECT'){
+    this.setData({...emptyStatements,statementsError:error.message,ledgerProjectId:'',ledgerProjectLabel:'全部项目',
+     ledgerProjectOptions:this.data.ledgerProjectOptions.filter(item=>item.id!==projectId)});
+   }else this.setData({statementsError:error.message});
+  }}
   finally{if(live())this.setData({statementsBusy:false});}
  },
  chooseLedgerKind(e){
@@ -421,7 +426,10 @@ Page({
    this.syncAccount();owner=tabs.context();
    const result=await api.request('POST',path(id)+'/follow',{followed:!this.data.followed},true);
    if(!this.disposed&&version===this.version&&owner===tabs.context())this.setData({followed:result.followed});
-  }catch(error){if(!this.disposed&&version===this.version&&owner===tabs.context())this.setData({actionError:error.message});}
+  }catch(error){if(!this.disposed&&version===this.version&&owner===tabs.context()){
+   if(error.code==='CHARITY_PROJECT')this.clearUnavailableProject(error);
+   else this.setData({actionError:error.message});
+  }}
   finally{if(!this.disposed)this.setData({busy:false});}
  },
  moreProjects(){if(this.data.hasMore)return this.loadProjects(this.data.page+1);},
@@ -514,8 +522,18 @@ Page({
     ...expenseUsage(r.item.expensePurposes||[],r.item.expenseCents,this.data.aidKinds)});
    if(this.data.section==='ledger')await this.loadStatements();
    else if(page===1)await this.loadParticipation();
-  }catch(error){if(!this.disposed&&version===this.version)this.setData({detailError:error.message});}
+  }catch(error){if(!this.disposed&&version===this.version){
+   if(error.code==='CHARITY_PROJECT'||error.code==='CHARITY_PREPARING')this.clearUnavailableProject(error);
+   else this.setData({detailError:error.message});
+  }}
   finally{if(!this.disposed&&version===this.version)this.setData({detailLoading:false});}
+ },
+ clearUnavailableProject(error){
+  const id=this.data.detailId;
+  this.statementVersion=(this.statementVersion||0)+1;
+  this.setData({detail:null,detailError:error.message,participationError:'',pending:false,followed:false,
+   listed:this.data.listed.filter(item=>item.id!==id),
+   aidProjectOptions:this.data.aidProjectOptions.filter(item=>item.id!==id),...emptyStatements});
  },
  async loadParticipation(){
   const {detailId:id,section}=this.data;
@@ -526,7 +544,10 @@ Page({
   try{
    const state=await api.request('GET',path(id)+'/participation',null,true);
    if(live())this.setData({followed:!!state.followed,alreadyVoted:state.vote,voteReviewState:state.voteReviewState,pending:state.pending.some(item=>item.kind===(isAid(section)?'aid':section))});
-  }catch(error){if(live())this.setData({participationError:error.message});}
+  }catch(error){if(live()){
+   if(error.code==='CHARITY_PROJECT'||error.code==='CHARITY_PREPARING')this.clearUnavailableProject(error);
+   else this.setData({participationError:error.message});
+  }}
   finally{if(live())this.setData({participationBusy:false});}
  },
  retryDetail(){return this.loadDetail();},
@@ -593,6 +614,7 @@ Page({
    return this.loadDetail();
   }catch(error){if(!this.disposed&&version===this.version){
    if(aid&&error.code==='CHARITY_PREPARING'){this.setData({ready:true,enabled:false});return;}
+   if(id&&error.code==='CHARITY_PROJECT'){this.clearUnavailableProject(error);return;}
    this.setData({actionError:error.message});
    if(['CHARITY_ALREADY_VOTED','CHARITY_VOTE_ENDED','CHARITY_REQUEST_PENDING','CHARITY_CLOSED','CHARITY_AID_UNAVAILABLE'].includes(error.code))return this.loadDetail();
   }}
@@ -683,7 +705,10 @@ Page({
     ...(claimKind==='donation'?{reference:claimReference.trim()}:{})},true,owner.split(':')[0]);
    if(!this.disposed&&this.version===version&&tabs.context()===owner)
     this.setData({...emptyParticipationForm,claimKind,claimSent:true,latestReceipt:{tab:claimKind==='donation'?'donations':'volunteer',id:item.id}});
-  }catch(error){if(!this.disposed&&this.version===version&&tabs.context()===owner)this.setData(error.code==='CHARITY_PREPARING'?{enabled:false,actionError:error.message}:{actionError:error.message});}
+  }catch(error){if(!this.disposed&&this.version===version&&tabs.context()===owner){
+   if(error.code==='CHARITY_PROJECT')this.clearUnavailableProject(error);
+   else this.setData(error.code==='CHARITY_PREPARING'?{enabled:false,actionError:error.message}:{actionError:error.message});
+  }}
   finally{if(!this.disposed)this.setData({busy:false});}
  },
  aidUpdateInput(e){this.setData({aidUpdateNote:e.detail.value});},
