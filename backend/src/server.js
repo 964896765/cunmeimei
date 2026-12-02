@@ -253,13 +253,27 @@ function createApp({repo,areas,charityEnabled=false,charityFundraisingOrigins=nu
    if(v.kind==='closure'&&(v.closureAcknowledged!==true||v.consentVersion!==require('./account-lifecycle').CLOSURE_CONSENT))fail(400,'CLOSURE_CONSENT_REQUIRED','请单独确认账号注销范围和保留事项');
    return json(res,201,{request:await repo.createPrivacyRequest(uid,v.kind,text(v.reason,500,8),v.kind==='closure'?v.consentVersion:null)});
   }
+  if(m==='GET'&&/^\/api\/v1\/me\/privacy-requests\/[0-9a-f-]{36}$/i.test(p)){
+   const uid=await user(req),id=p.split('/').at(-1);
+   if(!uuid(id))fail(400,'INVALID_ID','请求标识无效');
+   if(!repo.ownPrivacyRequest)fail(503,'NOT_AVAILABLE','隐私请求暂不可用');
+   const item=await repo.ownPrivacyRequest(uid,id);
+   if(!item)fail(404,'PRIVACY_REQUEST_NOT_FOUND','请求不存在或无权查看');
+   return json(res,200,{item});
+  }
   if(/^\/api\/v1\/me\/privacy-requests\/[0-9a-f-]{36}\/cancel$/i.test(p)&&m==='POST'){
    if(!await repo.cancelPrivacyRequest(await user(req),p.split('/')[5]))fail(409,'REQUEST_UNAVAILABLE','请求不属于你或状态已改变');return json(res,200,{ok:true});
   }
-  if(p==='/admin/api/privacy-requests'&&m==='GET'){admin(req);return json(res,200,{items:await repo.privacyQueue()});}
+  if(p==='/admin/api/privacy-requests'&&m==='GET'){
+   admin(req);
+   if(!url.search&&repo.privacyQueue)return json(res,200,{items:await repo.privacyQueue()});
+   if(!repo.privacyRecords)fail(503,'DATABASE_REQUIRED','个人数据办理需要持久化数据库');
+   const cursor=require('./cursor-page'),options=cursor.options(url);
+   return json(res,200,cursor.pack(await repo.privacyRecords(url.searchParams,options),options));
+  }
   if(/^\/admin\/api\/privacy-requests\/[0-9a-f-]{36}$/i.test(p)){
    const id=p.split('/').at(-1);if(!uuid(id))fail(400,'INVALID_ID','请求标识无效');
-   if(m==='GET'){admin(req);const item=await repo.privacyRequestForAdmin(id);if(!item)fail(404,'NOT_FOUND','请求不存在');return json(res,200,{item});}
+   if(m==='GET'){const session=admin(req);if(!repo.privacyRequestForAdmin)fail(503,'DATABASE_REQUIRED','个人数据办理需要持久化数据库');const item=await repo.privacyRequestForAdmin(id,session.accountId||null);if(!item)fail(404,'NOT_FOUND','请求不存在');return json(res,200,{item});}
    if(m==='POST'){admin(req,true);const v=await body(req);if(!['reviewing','responded','rejected'].includes(v.status)||!Number.isSafeInteger(v.revision)||v.revision<1)fail(400,'INVALID_STATUS','处理参数无效');
     if(!await repo.reviewPrivacyRequest(id,v.status,text(v.response,800,8),v.revision))fail(409,'STALE_REQUEST','请求状态已变化，请重新读取');return json(res,200,{ok:true});}
   }
@@ -342,6 +356,13 @@ function createApp({repo,areas,charityEnabled=false,charityFundraisingOrigins=nu
   if(m==='POST'&&p==='/api/v1/auth/logout-others'){const uid=await user(req);limitLogin(req,'logout-others');return json(res,200,{count:await repo.revokeOtherSessions(uid,sha256(req.headers.authorization.slice(7)))});}
   if(m==='POST'&&p==='/api/v1/auth/logout'){await user(req);await repo.revokeSession(sha256(req.headers.authorization.slice(7)));return json(res,200,{ok:true});}
   if(m==='POST'&&p==='/api/v1/publications'){const uid=await user(req);const input=await body(req);const v={...publication(input,await activeAreas()),...require('./product-repository').validatePublicationSubmission(input),publicationConsent:require('./publication-notice').validate(input.publicationConsent),isTest:testData(req)};if(!await canSubmit(v.type))fail(403,'CATEGORY_CLOSED','该分类暂未开放发布');return json(res,201,{publication:await repo.createPublication(uid,v)});}
+  if(m==='GET'&&/^\/api\/v1\/me\/publications\/[0-9a-f-]{36}$/i.test(p)){
+   const uid=await user(req),id=p.split('/').at(-1);
+   if(!uuid(id))fail(400,'INVALID_ID','发布编号无效');
+   const item=await repo.ownPublication(uid,id);
+   if(!item)fail(404,'PUBLICATION_NOT_FOUND','发布记录不存在或无权查看');
+   return json(res,200,{item});
+  }
   if(m==='GET'&&p==='/api/v1/me/publications'){const uid=await user(req),paged=url.searchParams.has('limit')||url.searchParams.has('cursor'),opts=paged?require('./cursor-page').options(url):null,rows=await repo.myPublications(uid,opts);return json(res,200,paged?require('./cursor-page').pack(rows,opts):{items:rows});}
   if(m==='PUT'&&/^\/api\/v1\/me\/publications\/[0-9a-f-]{36}$/i.test(p)){
    const uid=await user(req),id=p.split('/')[5],input=await body(req);

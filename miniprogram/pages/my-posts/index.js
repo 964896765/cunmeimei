@@ -5,7 +5,10 @@ const owner=()=>wx.getStorageSync('city_life_user_id')||'';
 const context=()=>owner()+':'+(wx.getStorageSync('city_life_v2_auth_token')||'');
 const live=(page,uid)=>!page._disposed&&owner()===uid;
 Page({
- onLoad(options){if(options?.from==='publish')this.setData({fromPublish:true});},
+ onLoad(options={}){this.setData({fromPublish:options.from==='publish',focusId:options.id||''});},
+ showAll(){this.setData({focusId:'',items:[],nextCursor:'',hasMore:false});return this.refresh();},
+ copyNumber(e){const id=e.currentTarget.dataset.id;if(this.data.items.some(item=>item.id===id))wx.setClipboardData({data:id});},
+ openIndustry(e){const item=this.data.items.find(item=>item.id===e.currentTarget.dataset.id);if(item?.attributes?.industryProjectId)wx.navigateTo({url:'/pages/industry/index?own='+encodeURIComponent(item.id)});},
  back(){
   wx.navigateBack({delta:1,fail:()=>{
    if(this.data.fromPublish)wx.switchTab({url:'/pages/publish/index'});
@@ -17,7 +20,7 @@ Page({
   catch(error){if(!this._disposed&&error.code!=='AUTH_CANCELLED')api.showError(error);}
  },
  contactSettings(e){const id=e.currentTarget.dataset.id,owner=wx.getStorageSync('city_life_user_id');wx.showActionSheet({itemList:['撤回本条公开电话','切换陌生人联系权限'],success:async r=>{try{const settings=await api.request('GET','/api/v1/me/publications/'+id+'/contact-settings',null,true,owner);const next=r.tapIndex===0?{...settings,publicPhone:false}:{...settings,allowMessages:!settings.allowMessages};if(next.publicPhone){wx.showToast({title:'请先撤回公开电话再修改其他联系设置',icon:'none'});return;}await api.request('PUT','/api/v1/me/publications/'+id+'/contact-settings',next,true,owner);wx.showToast({title:'联系设置已更新'});}catch(e){api.showError(e);}}});},
- data:{hasMore:false,nextCursor:'',items:[],online:api.online(),busy:false,editing:false,editForm:null,editDistricts:[],loading:false,loadError:'',fromPublish:false,requiresLogin:false},
+ data:{focusId:'',hasMore:false,nextCursor:'',items:[],online:api.online(),busy:false,editing:false,editForm:null,editDistricts:[],loading:false,loadError:'',fromPublish:false,requiresLogin:false},
  onShow(){require('../../utils/theme').apply(this);if(this._ownerUid!==undefined&&this._ownerUid!==owner()){this._editorVersion=(this._editorVersion||0)+1;this.setData({hasMore:false,nextCursor:'',items:[],editing:false,editForm:null,busy:false,loadError:''});}this._ownerUid=owner();this.refresh();},
  onUnload(){this._disposed=true;},
  more(){return this.refresh(true);},
@@ -26,18 +29,21 @@ Page({
    this.setData({items:db.getStore().publications.map(x=>({...x,canWithdraw:x.status==='待审核（演示）',canEdit:x.status==='待审核（演示）'}))});return;
   }
   const version=this._listVersion=(this._listVersion||0)+1;
-  if(this.data.fromPublish&&!api.hasSession()){
+  if((this.data.fromPublish||this.data.focusId)&&!api.hasSession()){
    this.setData({requiresLogin:true,hasMore:false,nextCursor:'',items:[],loading:false,loadError:'',busy:false,editing:false,editForm:null});
    return;
   }
   let uid=owner();this.setData({loading:true,loadError:'',requiresLogin:false});
   try{
    if(!api.hasSession())await api.login();if(this._disposed||version!==this._listVersion)return;if(more&&uid!==owner()){this.setData({items:[],hasMore:false,nextCursor:''});more=false;}uid=owner();this._ownerUid=uid;
-   const r=await api.request('GET','/api/v1/me/publications?limit=20'+(more?'&cursor='+encodeURIComponent(this.data.nextCursor):''),null,true,uid);
+   const id=this.data.focusId,path='/api/v1/me/publications';
+   const r=await api.request('GET',id?path+'/'+encodeURIComponent(id):path+'?limit=20'+(more?'&cursor='+encodeURIComponent(this.data.nextCursor):''),null,true,uid);
    if(!live(this,uid)||version!==this._listVersion)return;
-   const unique=new Map((more?this.data.items:[]).map(x=>[x.id,x]));for(const item of r.items||[])unique.set(item.id,item);
-   this.setData({hasMore:!!r.hasMore,nextCursor:r.nextCursor||'',loading:false,items:[...unique.values()].map(x=>({...x,statusLabel:x.status==='published'&&x.expiresAt&&new Date(x.expiresAt)<new Date()?'已过期':labels[x.status]||x.status,expiryText:x.status==='published'&&x.expiresAt?(new Date(x.expiresAt)<=new Date()?'已到期，编辑后可重新提交审核':'展示至 '+new Date(x.expiresAt).toLocaleDateString()):'',dateText:x.createdAt?new Date(x.createdAt).toLocaleDateString():'',detail:x.detail||x.description,canWithdraw:['pending','published'].includes(x.status),canEdit:['pending','published','rejected'].includes(x.status)}))});
-  }catch(e){if(live(this,uid)&&version===this._listVersion)this.setData({loadError:e.message||'发布记录暂不可用，请重试'});}
+   const records=id?(r.item?.id===id?[r.item]:[]):r.items||[];
+   const unique=new Map((more?this.data.items:[]).map(x=>[x.id,x]));
+   for(const item of records)unique.set(item.id,item);
+   this.setData({hasMore:!!r.hasMore,nextCursor:r.nextCursor||'',loading:false,items:[...unique.values()].map(x=>({...x,statusLabel:x.status==='published'&&x.expiresAt&&new Date(x.expiresAt)<new Date()?'已过期':labels[x.status]||x.status,expiryText:x.status==='published'&&x.expiresAt?(new Date(x.expiresAt)<=new Date()?'已到期，编辑后可重新提交审核':'展示至 '+new Date(x.expiresAt).toLocaleDateString()):'',dateText:x.createdAt?new Date(x.createdAt).toLocaleDateString():'',detail:x.detail||x.description,canWithdraw:!x.attributes?.industryProjectId&&['pending','published'].includes(x.status),canEdit:['pending','published','rejected'].includes(x.status)}))});
+  }catch(e){if(live(this,uid)&&version===this._listVersion)this.setData({loadError:e.message||'发布记录暂不可用，请重试',...(e.code==='PUBLICATION_NOT_FOUND'?{items:[],nextCursor:'',hasMore:false}:{})});}
   finally{if(live(this,uid)&&version===this._listVersion&&this.data.loading)this.setData({loading:false});}
  },
  async startEdit(e){require('../../utils/publication-consent').reset(this);

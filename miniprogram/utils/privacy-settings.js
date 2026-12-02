@@ -10,20 +10,25 @@ async function loadBlocks(page,owner,version){
  finally{if(live(page,owner,version))page.setData({blocksBusy:false});}
 }
 module.exports={
- async openPrivacy(section){
+ async openPrivacy(section,requestId=''){
   section=typeof section==='string'?section:(this.data.settingsSection||'privacy');
   if(!['privacy','notifications','data'].includes(section))section='privacy';
+  const focusId=section==='data'&&typeof requestId==='string'&&/^[0-9a-f-]{36}$/i.test(requestId)?requestId:'';
   const signedIn=api.hasSession();
   const owner=tabs.context(),version=this.settingsVersion=(this.settingsVersion||0)+1;
   this.privacyOwner=owner;
-  this.setData({mode:'privacy',hasSession:signedIn,settingsSection:section,settingsTitle:{privacy:'隐私与显示',notifications:'消息与通知',data:'个人数据信息'}[section],settingsBusy:signedIn,settingsError:'',preferencesReady:!signedIn,privacyItems:[],blockedItems:[],blocksBusy:false,blocksError:'',requestText:''});
+  this.setData({mode:'privacy',hasSession:signedIn,settingsSection:section,settingsTitle:{privacy:'隐私与显示',notifications:'消息与通知',data:'个人数据信息'}[section],privacyFocusId:focusId,settingsBusy:signedIn,settingsError:'',preferencesReady:!signedIn,privacyItems:[],blockedItems:[],blocksBusy:false,blocksError:'',requestText:''});
   if(!signedIn){this.setData({preferences:theme.current()});return;}
   if(section==='privacy')loadBlocks(this,owner,version);
   try{
-   const prefs=await api.request('GET','/api/v1/me/preferences',null,true);
-   const r=section==='data'?await api.request('GET','/api/v1/me/privacy-requests',null,true):{items:[]};
+   const uid=owner.split(':')[0];
+   const [prefs,r]=await Promise.all([
+    api.request('GET','/api/v1/me/preferences',null,true,uid),
+    section==='data'?api.request('GET','/api/v1/me/privacy-requests'+(focusId?'/'+encodeURIComponent(focusId):''),null,true,uid):{items:[]}
+   ]);
    if(!live(this,owner,version))return;
-   theme.store(prefs);theme.apply(this);this.setData({preferences:prefs,preferencesReady:true,privacyItems:r.items.map(x=>({...x,kindLabel:labels[x.kind],statusLabel:status[x.status]}))});
+   const records=focusId?(r.item?.id===focusId?[r.item]:[]):r.items||[];
+   theme.store(prefs);theme.apply(this);this.setData({preferences:prefs,preferencesReady:true,privacyItems:records.map(x=>({...x,kindLabel:labels[x.kind],statusLabel:status[x.status]}))});
   }catch(e){if(live(this,owner,version))this.setData({settingsError:e.message});}
   finally{if(live(this,owner,version))this.setData({settingsBusy:false});}
  },
@@ -55,7 +60,7 @@ module.exports={
     if(!result.confirm||!live(this,owner,version))return;
     payload.closureAcknowledged=true;payload.consentVersion=readiness.consentVersion;
    }
-   await api.request('POST','/api/v1/me/privacy-requests',payload,true);if(live(this,owner,version))await module.exports.openPrivacy.call(this,'data');
+   const result=await api.request('POST','/api/v1/me/privacy-requests',payload,true,owner.split(':')[0]);if(live(this,owner,version))await module.exports.openPrivacy.call(this,'data',result?.request?.id);
   }
   catch(e){if(live(this,owner,version))this.setData({settingsError:e.message});}finally{if(live(this,owner,version))this.setData({settingsBusy:false});}
  },
@@ -90,7 +95,7 @@ module.exports={
  },
  cancelPrivacyRequest(e){
   const owner=tabs.context(),version=this.settingsVersion,id=e.currentTarget.dataset.id;
-  wx.showModal({title:'撤回这条隐私请求？',content:'已受理的其他事项不会自动撤销。',success:async r=>{if(!r.confirm||!live(this,owner,version))return;try{await api.request('POST','/api/v1/me/privacy-requests/'+id+'/cancel',{},true);if(live(this,owner,version))await module.exports.openPrivacy.call(this,'data');}catch(e){if(live(this,owner,version))this.setData({settingsError:e.message});}}});
+  wx.showModal({title:'撤回这条隐私请求？',content:'已受理的其他事项不会自动撤销。',success:async r=>{if(!r.confirm||!live(this,owner,version))return;try{await api.request('POST','/api/v1/me/privacy-requests/'+id+'/cancel',{},true);if(live(this,owner,version))await module.exports.openPrivacy.call(this,'data',this.data.privacyFocusId);}catch(e){if(live(this,owner,version))this.setData({settingsError:e.message});}}});
  },
  unblockUser(e){const owner=tabs.context(),version=this.settingsVersion,id=e.currentTarget.dataset.id;
   wx.showModal({title:'解除屏蔽？',content:'对方可以重新发起联系申请，已经拒绝的申请不会恢复。',success:async r=>{if(!r.confirm||!live(this,owner,version))return;try{await api.request('DELETE','/api/v1/me/blocks/'+id,{},true);if(live(this,owner,version))await loadBlocks(this,owner,version);}catch(e){if(live(this,owner,version))this.setData({blocksError:e.message});}}});

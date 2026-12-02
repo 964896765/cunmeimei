@@ -53,6 +53,7 @@ function createMemoryRepository(){
   const s=services.find(x=>x.id===itemId);return visible(s)?clone(toPublicItem({...s,type:'service'},'catalog')):null;
  },
  async createPublication(uid,v){const x={id:id(),userId:uid,...v,detail:v.description,createdAt:when(),updatedAt:when(),revision:1,status:'pending',moderationReason:''};pubs.unshift(x);return clone(x);},
+ async ownPublication(uid,id){const row=pubs.find(item=>item.userId===uid&&item.id===id);return row?clone(row):null;},
  async myPublications(uid,opts){return require('./cursor-page').memory(clone(pubs.filter(x=>x.userId===uid)),opts);},
  async updatePublication(uid,pid,v,expectedRevision){
   const x=pubs.find(x=>x.id===pid&&x.userId===uid&&['pending','published','rejected'].includes(x.status)&&x.type===v.type);

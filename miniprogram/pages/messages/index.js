@@ -104,7 +104,7 @@ Page({
    if(this.disposed||owner!==tabs.context())return;
    this.setData({items:this.data.items.map(x=>x.id===n.id?{...x,readAt:x.readAt||new Date().toISOString()}:x),unread:Math.max(0,this.data.unread-(n.readAt?0:1))});this.filter();tabs.setUnread(this.data.unread,this,owner);
    if(['points-appeal','points-ledger','points-reward'].includes(n.targetKind)){getApp().globalData.openPoints=true;getApp().globalData.pointsTarget={view:n.targetKind==='points-appeal'?'appeals':n.targetKind==='points-ledger'?'ledger':'rewards',id:n.targetId};wx.switchTab({url:'/pages/me/index'});return;}
-   if(n.targetKind==='privacy'){getApp().globalData.openPrivacy=true;wx.switchTab({url:'/pages/me/index'});return;}
+   if(n.targetKind==='privacy'){getApp().globalData.openPrivacy={id:n.targetId,owner};wx.switchTab({url:'/pages/me/index'});return;}
    if(n.targetKind==='report-record'||n.targetKind==='report-history'){
     require('../../utils/report-navigation').open(n.targetKind==='report-record'?n.targetId:undefined);return;
    }
@@ -116,7 +116,7 @@ Page({
     wx.navigateTo({url:'/charity/index?tab='+tab+'&recordId='+encodeURIComponent(n.targetId)});return;
    }
    if(n.targetKind==='industry'){wx.navigateTo({url:'/pages/industry/index?target='+encodeURIComponent(n.targetId)});return;}
-   if(n.targetKind==='publication-expiry'){wx.navigateTo({url:'/pages/my-posts/index'});return;}
+   if(['publication-expiry','publication-record'].includes(n.targetKind)){wx.navigateTo({url:'/pages/my-posts/index?id='+encodeURIComponent(n.targetId)});return;}
    if(n.targetKind==='contact'){this.setData({tab:'contacts',contactFilter:'all',query:'',expandedId:n.targetId});this.filter();this.refresh();return;}
    if(n.targetKind==='merchant'){wx.navigateTo({url:'/pages/merchant/index?applicationId='+encodeURIComponent(n.targetId)});return;}
    if(n.targetKind==='booking'){wx.navigateTo({url:'/pages/my-bookings/index?id='+encodeURIComponent(n.targetId)});return;}

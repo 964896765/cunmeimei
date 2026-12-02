@@ -1,5 +1,8 @@
 'use strict';
 const {ApiError}=require('./rules');
+const {uuid}=require('./rules');
+const requestKinds=['access','correction','deletion','closure'];
+const requestStates=['pending','reviewing','responded','rejected','cancelled'];
 const defaults={theme:'prism',largeText:false,reduceMotion:false,notificationPreview:true,allowContacts:true,revision:0};
 const themes=['prism','dark','clear','quiet','warm','gentle'];
 function preferences(input){
@@ -24,6 +27,8 @@ function attachPrivacyRepository(repo,pool){
   if(!p.notificationPreview)r.items=r.items.map(x=>({...x,title:'你有一条新的站内通知',body:'内容摘要已隐藏，请进入对应业务查看。'}));
   return r;
  };
+ repo.ownPrivacyRequest=async(uid,id)=>(await pool.query(
+  'SELECT id,kind,reason,status,response,revision,created_at AS "createdAt",updated_at AS "updatedAt" FROM privacy_requests WHERE id=$1 AND user_id=$2',[id,uid])).rows[0]||null;
  repo.privacyRequests=async uid=>(await pool.query('SELECT id,kind,reason,status,response,revision,created_at AS "createdAt",updated_at AS "updatedAt" FROM privacy_requests WHERE user_id=$1 ORDER BY created_at DESC LIMIT 50',[uid])).rows;
  repo.createPrivacyRequest=async(uid,kind,reason,consentVersion=null)=>tx(async c=>{
   await require('./account-lifecycle').activeAccount(c,uid);
@@ -38,9 +43,18 @@ function attachPrivacyRepository(repo,pool){
  repo.cancelPrivacyRequest=async(uid,id)=>!!(await pool.query("UPDATE privacy_requests SET status='cancelled',revision=revision+1,updated_at=now() WHERE id=$1 AND user_id=$2 AND status IN ('pending','reviewing') RETURNING id",[id,uid])).rowCount;
  // Queue metadata excludes free text; opening details creates an audit record.
  repo.privacyQueue=async()=>(await pool.query("SELECT id,kind,status,revision,created_at AS \"createdAt\" FROM privacy_requests WHERE status IN ('pending','reviewing') ORDER BY created_at LIMIT 100")).rows;
- repo.privacyRequestForAdmin=async id=>tx(async c=>{
-  const row=(await c.query('SELECT id,kind,reason,status,response,revision FROM privacy_requests WHERE id=$1',[id])).rows[0];
-  if(row)await c.query("INSERT INTO admin_audit_events(action,target_type,target_id,notes) VALUES('privacy_request_read','privacy_request',$1,'管理员读取用户请求详情')",[id]);
+ repo.privacyRecords=async(query,{before,size})=>{
+  const kind=query.get('kind')||'',status=query.get('status')||'',id=(query.get('q')||'').trim();
+  if((kind&&!requestKinds.includes(kind))||(status&&!requestStates.includes(status))||(id&&!uuid(id)))
+   throw new ApiError(400,'INVALID_PRIVACY_FILTER','请核对请求编号、类型和状态');
+  return (await pool.query(`SELECT id,kind,status,revision,created_at AS "createdAt",created_at::text AS "_cursorTime",
+   updated_at AS "updatedAt" FROM privacy_requests WHERE ($1::uuid IS NULL OR id=$1)
+   AND ($2='' OR kind=$2) AND ($3='' OR status=$3) AND ($4::timestamptz IS NULL OR (created_at,id)<($4,$5::uuid))
+   ORDER BY created_at DESC,id DESC LIMIT $6`,[id||null,kind,status,before?.t||null,before?.id||null,size+1])).rows;
+ };
+ repo.privacyRequestForAdmin=async(id,accountId=null)=>tx(async c=>{
+  const row=(await c.query('SELECT id,kind,reason,status,response,revision,created_at AS "createdAt",updated_at AS "updatedAt" FROM privacy_requests WHERE id=$1',[id])).rows[0];
+  if(row)await c.query("INSERT INTO admin_audit_events(action,target_type,target_id,notes,admin_account_id) VALUES('privacy_request_read','privacy_request',$1,'管理员读取用户请求详情',$2)",[id,accountId]);
   return row;
  });
  repo.reviewPrivacyRequest=async(id,status,response,revision)=>tx(async c=>{
@@ -50,7 +64,7 @@ function attachPrivacyRepository(repo,pool){
    WHERE id=$1 AND revision=$4 AND (status='pending' OR (status='reviewing' AND $2<>'reviewing')) RETURNING user_id`,[id,status,response,revision])).rows[0];
   if(!row)return false;
   await c.query("INSERT INTO admin_audit_events(action,target_type,target_id,notes) VALUES('privacy_request_'||$2::text,'privacy_request',$1,'后台处理请求；答复不代表已执行数据删除')",[id,status]);
-  await c.query("INSERT INTO user_notifications(user_id,title,body,target_kind,target_id) VALUES($1,'隐私请求有新进展','请在隐私与显示中查看处理状态及答复。','privacy',$2)",[row.user_id,id]);return true;
+  await c.query("INSERT INTO user_notifications(user_id,title,body,target_kind,target_id) VALUES($1,'隐私请求有新进展','请查看本条个人数据请求的状态及答复。','privacy',$2)",[row.user_id,id]);return true;
  });
  return repo;
 }

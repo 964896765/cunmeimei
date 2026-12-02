@@ -237,6 +237,10 @@ test('real PostgreSQL product capabilities: media, saved items, notifications, c
    assert.equal(await repo.sendExpiryReminders(),1);assert.equal(await repo.sendExpiryReminders(),0);
    const notices=(await req('/api/v1/me/notifications','GET',undefined,owner)).data.items;
    assert.ok(notices.some(x=>x.targetId===publication.id&&x.title==='发布的信息已到期'&&x.targetKind==='publication-expiry'));
+   const path='/api/v1/me/publications/'+publication.id;
+   const own=await req(path,'GET',undefined,owner);
+   assert.equal(own.status,200);assert.equal(own.data.item.id,publication.id);assert.ok(own.data.item.expiresAt);
+   assert.equal((await req(path,'GET',undefined,buyer)).status,404);
    assert.equal((await req('/api/v1/items/'+publication.id)).status,404);
    await pool.query("UPDATE publications SET expires_at=now()+interval '60 days' WHERE id=$1",[publication.id]);
    assert.equal(await repo.sendExpiryReminders(),0);
@@ -281,7 +285,15 @@ test('real PostgreSQL product capabilities: media, saved items, notifications, c
    assert.equal((await req('/admin/api/privacy-requests/'+id,'POST',{status:'responded',revision:1,response:'旧版本不可以覆盖当前处理结果'},admin)).status,409);
    const response='已记录并答复请求，当前尚未删除数据或注销账号，需要核对适用保留范围。';
    assert.equal((await req('/admin/api/privacy-requests/'+id,'POST',{status:'responded',revision:2,response},admin)).status,200);
-   const own=(await req('/api/v1/me/privacy-requests','GET',undefined,owner)).data.items[0];assert.equal(own.status,'responded');assert.equal(own.response,response);
+   const detailPath='/api/v1/me/privacy-requests/'+id;
+   const own=(await req(detailPath,'GET',undefined,owner)).data.item;
+   assert.equal(own.id,id);assert.equal(own.status,'responded');assert.equal(own.response,response);
+   assert.equal((await req(detailPath,'GET',undefined,buyer)).status,404);
+   assert.equal((await req(detailPath)).status,401);
+   const archived=await req('/admin/api/privacy-requests?kind=deletion&status=responded&q='+id,'GET',undefined,admin);
+   assert.deepEqual(archived.data.items.map(item=>item.id),[id]);
+   assert.equal(archived.data.items[0].response,undefined);
+   assert.equal(archived.data.items[0].reason,undefined);
    assert.equal((await pool.query('SELECT status FROM app_users WHERE id=$1',[owner.userId])).rows[0].status,'active');
    const request=(await req('/api/v1/me/privacy-requests','POST',{kind:'access',reason:'申请访问本人开发验收账号数据范围。'},owner)).data.request;
    assert.equal((await req('/api/v1/me/privacy-requests/'+request.id+'/cancel','POST',{},owner)).status,200);

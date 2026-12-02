@@ -103,8 +103,12 @@ test('real PostgreSQL redemption, promotion and industry workspaces',{skip:!proc
    const applied=await req('/api/v1/industry/entries/'+entry.id+'/responses','POST',{body:'隔离活动报名申请，已阅读安全说明',clientKey:'report_removal_application_01'},third);
    assert.equal(applied.status,201);
    const applicationId=applied.data.id;
+   const received=(await req('/api/v1/industry/me/target/'+applicationId,'GET',undefined,owner)).data.target;
+   assert.equal(received.tab,'received');assert.equal(received.record.id,applicationId);
+   assert.ok((await repo.notifications(owner.userId,0)).items.some(n=>n.title==='收到新的业务申请'&&n.targetId===applicationId));
    assert.equal((await req('/api/v1/industry/responses/'+applicationId,'POST',{revision:1,status:'accepted',response:'隔离组织者同意站内联系与报名'},owner)).status,200);
    assert.equal((await repo.chat(third.userId,applicationId)).canSend,true);
+   assert.ok((await repo.notifications(third.userId,0)).items.some(n=>n.title==='业务申请状态有更新'&&n.targetId===applicationId));
    const report=await req('/api/v1/industry/entries/'+entry.id+'/reports','POST',{reason:'核查隔离活动信息的准确性'},other);
    assert.equal(report.status,201);
    const id=report.data.id;

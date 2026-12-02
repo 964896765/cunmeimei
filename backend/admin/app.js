@@ -72,7 +72,7 @@ async function openTask(kind,id){
   },decision==='removed'));
  }
  if(kind==='appeal')for(const status of ['accepted','rejected'])actions.append(button(status==='accepted'?'申诉成立':'维持处置',async()=>{const response=await adminPrompt('填写复核依据及用户答复');if(response)await finish('/admin/api/trust/appeals/'+id,{status,revision:d.revision,response},'复核申诉');}));
- if(kind==='privacy')actions.append(button('读取请求并答复（审计）',async()=>{const x=(await api('/admin/api/privacy-requests/'+id)).item;root.append(cell('p',x.reason));if(x.kind==='closure')root.append(closureButton(id,x));const answer=cell('textarea');answer.maxLength=800;answer.placeholder='写明已实际处理的范围及答复';root.append(answer);for(const status of (x.kind==='closure'?['reviewing','rejected']:['reviewing','responded','rejected']))root.append(button({reviewing:'开始处理',responded:'记录答复',rejected:'不予受理'}[status],()=>finish('/admin/api/privacy-requests/'+id,{status,response:answer.value,revision:x.revision},'处理数据请求')));}));
+ if(kind==='privacy')actions.append(button('打开个人数据办理',()=>privacyDirectory?.open(id)));
  if(kind==='service'&&d.industryLink){renderLinkedService(root,id,d);return;}
  if(kind==='service')for(const status of ['published','disabled'])actions.append(button(status==='published'?'上架服务':'驳回服务',()=>finish('/admin/api/review-service',{id,status},'审核服务')));
  if(kind==='qualification'||kind==='merchant'){
@@ -119,6 +119,7 @@ function operatorDirectory(id,{path,permission,drawRow,drawDetail,paging}){
  async function load(page=initial()){
   if(root.hidden)return;
   const seq=++generation,params=new URLSearchParams(filters);
+  if(paging==='cursor')params.set('limit','20');
   if(page)params.set(paging==='cursor'?'cursor':'page',page);
   list.replaceChildren(cell('p','正在查找…','muted'));pages.replaceChildren();
   try{
@@ -311,8 +312,35 @@ function reportArchive(root,{item},ctx){
   actions.append(button('进入待办处理',async()=>{await openTask(task,id);if(ctx.live())el('task-detail').scrollIntoView({behavior:'smooth',block:'start'});}));
  }
 }
-let merchantIntake,mapDirectory,reportDirectory;
-function resetOperationsDirectories(){merchantIntake?.reset();mapDirectory?.reset();reportDirectory?.reset();}
+const privacyKinds={access:'数据访问',correction:'数据更正',deletion:'数据删除',closure:'账号注销'};
+const privacyStates={pending:'待受理',reviewing:'处理中',responded:'已答复',rejected:'未受理',cancelled:'已撤回'};
+function privacyArchive(root,{item},ctx){
+ const {id,kind,status,reason,response,revision,updatedAt}=item;
+ const card=row(root,privacyKinds[kind]+' · '+privacyStates[status],id);
+ if(updatedAt)card.append(cell('p','更新于 '+directoryTime(updatedAt),'muted'));
+ if(reason)card.append(cell('p',reason));
+ if(response)card.append(cell('p','给用户的答复 '+response));
+ if(!['pending','reviewing'].includes(status))return;
+ const actions=cell('div','','actions');
+ for(const next of [...(status==='pending'?['reviewing']:[]),...(kind==='closure'?[]:['responded']),'rejected']){
+  const label={reviewing:'标记处理中',responded:'记录答复',rejected:'说明不予受理'}[next];
+  actions.append(button(label,async()=>{
+   const answer=await adminPrompt('填写实际处理范围及答复，用户可见，至少8字');
+   if(!answer||!ctx.live())return;
+   await api('/admin/api/privacy-requests/'+id,'POST',{status:next,response:answer,revision});
+   if(ctx.live()){notify('已保存办理答复');await ctx.refresh();await loadTasks();}
+  },next==='rejected'));
+ }
+ if(kind==='closure'&&canRole('operator'))actions.append(closureButton(id,item));
+ card.append(actions);
+}
+let merchantIntake,mapDirectory,reportDirectory,privacyDirectory;
+function resetOperationsDirectories(){
+ merchantIntake?.reset();mapDirectory?.reset();reportDirectory?.reset();privacyDirectory?.reset();
+ el('task-detail')?.replaceChildren();
+ el('publication-record-search')?.reset();
+ el('publication-record-result')?.replaceChildren();
+}
 function openMerchantIntake(id){return merchantIntake?.open(id);}
 async function process(url,data,description){if(!await adminConfirm('确定执行“'+description+'”？'))return;await api(url,'POST',data);notify('处理成功');await reload();}
 function offlineEvidenceEditor(merchant,onSaved,{renewal=false}={}){
@@ -394,14 +422,14 @@ async function loadMerchantRenewals(cursor=''){
  }
 }
 async function reload(){
- await reportDirectory?.sync();
+ await Promise.all([reportDirectory?.sync(),privacyDirectory?.sync()]);
  if(canAdmin('operations')&&typeof loadHomeConsole==='function')await loadHomeConsole();
  if(typeof loadWorkflowConsole==='function')await loadWorkflowConsole();
  if(typeof loadMemorialConsole==='function')await loadMemorialConsole();
  await loadTasks();
  await loadMerchantRenewals();
  if(canAdmin('operations'))await loadPointsRules();else el('points-rules').replaceChildren();
- const [stats,queue,config,comments,privacy,trust,projectCatalog]=await Promise.all([api('/admin/api/stats'),api('/admin/api/queue'),api('/admin/api/catalog'),canAdmin('operations')?api('/admin/api/comments'):Promise.resolve({items:[]}),canAdmin('privacy')?api('/admin/api/privacy-requests'):Promise.resolve({items:[]}),api('/admin/api/trust?limit=20'),api('/admin/api/trust/classification')]);
+ const [stats,queue,config,comments,trust,projectCatalog]=await Promise.all([api('/admin/api/stats'),api('/admin/api/queue'),api('/admin/api/catalog'),canAdmin('operations')?api('/admin/api/comments'):Promise.resolve({items:[]}),api('/admin/api/trust?limit=20'),api('/admin/api/trust/classification')]);
  const availability=el('publishing-availability');
  if(availability)availability.textContent=config.publishingApproved===false?'正式发布总开关未开启。请先核对微信服务类目和运营准入。':'正式发布总开关已开启。各项目仍须满足分类、资质及审核条件。';
  renderItems('project-catalog',projectCatalog.items||[],(root,x)=>{
@@ -457,15 +485,6 @@ async function reload(){
  renderItems('comments',comments.items||[],(root,x)=>{
   const r=row(root,x.title,'历史留言待处理',x.body),actions=cell('div','','actions');
   for(const [status,label] of [['rejected','拒绝历史留言']])actions.append(button(label,async()=>{const reason=await adminPrompt('审核说明')||'';await process('/admin/api/comments/review',{id:x.id,status,reason},label);},status==='rejected'));r.append(actions);
- });
- renderItems('privacy-requests',privacy.items||[],(root,x)=>{
-  const r=row(root,({access:'数据访问',correction:'数据更正',deletion:'数据删除',closure:'账号注销'}[x.kind]||x.kind),x.status),actions=cell('div','','actions');
-  actions.append(button('读取详情（审计）',async()=>{
-   const detail=(await api('/admin/api/privacy-requests/'+x.id)).item;
-   const prior=r.querySelector('.privacy-detail');if(prior)prior.remove();const panel=cell('div','','privacy-detail');panel.append(cell('p',detail.reason));if(detail.kind==='closure')panel.append(closureButton(x.id,detail));
-   const answer=cell('textarea');answer.maxLength=800;answer.placeholder='写明实际处理范围和答复，不填写额外敏感资料';panel.append(answer);
-   const replies=cell('div','','actions');for(const [state,label] of [['reviewing','标记处理中'],['responded','记录答复'],['rejected','不予受理']].filter(([state])=>detail.kind!=='closure'||state!=='responded'))replies.append(button(label,async()=>{await process('/admin/api/privacy-requests/'+x.id,{status:state,response:answer.value,revision:detail.revision},label);},state==='rejected'));panel.append(replies);r.append(panel);
-  }));r.append(actions);
  });
  renderItems('reports',queue.reports||[],(root,x)=>{
   const r=row(root,`举报：${x.reason}`,x.targetType+' · '+x.targetId,x.description),actions=cell('div','','actions');
@@ -525,6 +544,9 @@ reportDirectory=operatorDirectory('report-directory',{path:'/admin/api/report-re
  drawRow(root,item,open){
   row(root,reportSources[item.source]+' · '+reportStates[item.status],directoryTime(item.createdAt),item.id).append(button('查看举报记录',open));
  },drawDetail:reportArchive});
+privacyDirectory=operatorDirectory('privacy-directory',{path:'/admin/api/privacy-requests',paging:'cursor',permission:()=>canAdmin('privacy'),
+ drawRow(root,item,open){row(root,privacyKinds[item.kind]+' · '+privacyStates[item.status],directoryTime(item.createdAt),item.id).append(button('读取办理记录',open));},
+ drawDetail:privacyArchive});
 el('refresh').addEventListener('click',()=>reload().catch(e=>notify(e.message)));connected();
 el('merchant-qualification-scope')?.addEventListener('change',()=>loadMerchantRenewals());
 

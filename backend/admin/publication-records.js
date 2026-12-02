@@ -13,8 +13,9 @@ function publicationReviewFields(root,rule) {
 
 function publicationRecordsButton(root,id) {
  root.append(button('查看发布确认与处理记录',async()=>{
+  const session=csrf;
   const records = await api('/admin/api/publication-records/'+encodeURIComponent(id));
-  renderPublicationRecords(root,records);
+  if(session===csrf&&root.isConnected)renderPublicationRecords(root,records);
  }));
 }
 
@@ -42,11 +43,14 @@ function renderPublicationRecords(root,records) {
  root.append(panel);
 }
 
+let publicationSearchVersion=0;
 document.getElementById('publication-record-search').addEventListener('submit',async event=>{
  event.preventDefault();const root=document.getElementById('publication-record-result');
+ const session=csrf,version=++publicationSearchVersion;
+ const live=()=>session===csrf&&version===publicationSearchVersion;
  const id=document.getElementById('publication-record-id').value.trim();
  if(!/^[0-9a-f-]{36}$/i.test(id)){root.replaceChildren(cell('p','请输入完整的信息 ID'));return;}
  root.replaceChildren(cell('p','正在读取发布档案…'));
- try{const records=await api('/admin/api/publication-records/'+encodeURIComponent(id));root.replaceChildren();renderPublicationRecords(root,records);}
- catch(error){root.replaceChildren(cell('p',error.message));}
+ try{const records=await api('/admin/api/publication-records/'+encodeURIComponent(id));if(live()){root.replaceChildren();renderPublicationRecords(root,records);}}
+ catch(error){if(live())root.replaceChildren(cell('p',error.message));}
 });
