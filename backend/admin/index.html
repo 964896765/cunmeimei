@@ -1,39 +1,85 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>青方睐村美美 · 运营后台</title><link rel="stylesheet" href="/admin/app.css"></head>
-<body><main class="shell">
- <div class="top"><div><h1>青方睐村美美 · 运营后台</h1><p>内容审核、业务核验、风险管理与举报申诉</p></div><div class="actions"><span id="current-admin" hidden></span><button id="refresh" class="secondary" hidden>刷新</button><button id="logout" class="secondary" hidden>退出后台</button></div></div>
- <div id="message" role="status"></div>
- <section id="login" class="card"><h2>管理员登录</h2><form id="login-form">
+<body>
+<main id="login" class="login-shell"><div class="login-brand"><div class="brand"><span class="brand-mark" aria-hidden="true">村</span><div><strong>青方睐村美美</strong><span>运营后台</span></div></div><div class="login-brand-copy"><h1>襄阳运营工作台</h1><p>内容审核、业务核验与用户服务</p></div></div><section class="login-panel" aria-labelledby="login-heading"><h2 id="login-heading">管理员登录</h2><form id="login-form">
   <div id="personal-login"><label for="admin-username">管理员账号</label><input id="admin-username" autocomplete="username" maxlength="48" required></div>
   <div id="legacy-login" hidden><label for="admin-role">本地开发角色</label><select id="admin-role"><option value="operator">运营审核</option><option value="superadmin">平台超级管理员</option><option value="verifier">业务资质核验</option></select></div>
   <label for="password">密码</label><input id="password" type="password" autocomplete="current-password" maxlength="128" required><button id="login-submit" type="submit">登录后台</button>
- </form></section>
- <div id="dashboard" hidden>
-
-  <nav class="admin-nav"><a href="#review-workbench">统一待办</a><a id="merchant-intake-nav" href="#merchant-intake" hidden>商家入驻办理</a><a id="map-directory-nav" href="#map-directory" hidden>公开地图点位</a><a href="#workflow-console">权益、推广与行业业务</a><a href="#home-console">首页轮播与资讯</a><a href="#trust-users">用户管理</a><a href="#publications">内容审核</a><a href="#trust-qualifications">业务资质</a><a href="#trust-risks">风险管理</a><a id="report-directory-nav" href="#report-directory" hidden>举报办理</a><a id="privacy-directory-nav" href="#privacy-directory" hidden>个人数据办理</a><a id="charity-nav" href="#charity-console" hidden>爱心传递</a><a href="#categories">分类管理</a><a href="#trust-audit">操作日志</a></nav><div id="stats" class="grid"></div>
-<details class="card" id="admin-accounts" hidden><summary>管理员账号</summary><div id="admin-accounts-body"></div></details>
-<details class="card intake-directory" id="merchant-intake" hidden>
- <summary>商家入驻办理</summary>
+ </form></section></main>
+<div id="dashboard" class="admin-layout" hidden>
+ <aside id="workspace-sidebar" class="sidebar"><div class="brand"><span class="brand-mark" aria-hidden="true">村</span><div><strong>青方睐村美美</strong><span>运营后台</span></div></div><nav class="admin-nav" aria-label="后台功能">
+<div class="nav-group"><p>工作区</p><a id="review-workbench-nav" href="#review-workbench" data-workspace-link="review-workbench"><span class="nav-icon" data-icon="dashboard" aria-hidden="true"></span>工作台</a></div>
+  <div class="nav-group"><p>运营业务</p><a id="publications-nav" href="#publications" data-workspace-link="publications" data-permissions="operations qualification" hidden><span class="nav-icon" data-icon="records" aria-hidden="true"></span>内容审核</a><a id="home-console-nav" href="#home-console" data-workspace-link="home-console" data-permissions="operations" hidden><span class="nav-icon" data-icon="image" aria-hidden="true"></span>首页与资讯</a><a id="merchant-intake-nav" href="#merchant-intake" data-workspace-link="merchant-intake" data-permissions="operations qualification" hidden><span class="nav-icon" data-icon="store" aria-hidden="true"></span>商家入驻</a><a id="trust-qualifications-nav" href="#trust-qualifications" data-workspace-link="trust-qualifications" data-permissions="qualification" hidden><span class="nav-icon" data-icon="check" aria-hidden="true"></span>资质核验</a><a id="workflow-console-nav" href="#workflow-console" data-workspace-link="workflow-console" data-permissions="operations qualification" hidden><span class="nav-icon" data-icon="layers" aria-hidden="true"></span>权益与行业业务</a><a id="map-directory-nav" href="#map-directory" data-workspace-link="map-directory" data-permissions="operations" hidden><span class="nav-icon" data-icon="pin" aria-hidden="true"></span>公开地图点位</a></div>
+  <div class="nav-group"><p>治理与服务</p><a id="report-directory-nav" href="#report-directory" data-workspace-link="report-directory" data-permissions="operations" hidden><span class="nav-icon" data-icon="flag" aria-hidden="true"></span>举报与申诉</a><a id="trust-users-nav" href="#trust-users" data-workspace-link="trust-users" data-permissions="operations qualification privacy" hidden><span class="nav-icon" data-icon="person" aria-hidden="true"></span>用户管理</a><a id="privacy-directory-nav" href="#privacy-directory" data-workspace-link="privacy-directory" data-permissions="privacy" hidden><span class="nav-icon" data-icon="lock" aria-hidden="true"></span>个人数据办理</a><a id="trust-risks-nav" href="#trust-risks" data-workspace-link="trust-risks" data-permissions="operations" hidden><span class="nav-icon" data-icon="shield" aria-hidden="true"></span>风险管理</a><a id="charity-nav" href="#charity-console" data-workspace-link="charity-console" data-permissions="charity" hidden><span class="nav-icon" data-icon="heart" aria-hidden="true"></span>爱心传递</a><a id="memorial-console-nav" href="#memorial-console" data-workspace-link="memorial-console" data-permissions="operations qualification" hidden><span class="nav-icon" data-icon="records" aria-hidden="true"></span>悼念专区审核</a></div>
+  <div class="nav-group"><p>系统管理</p><a id="categories-nav" href="#categories" data-workspace-link="categories" data-permissions="operations" hidden><span class="nav-icon" data-icon="layers" aria-hidden="true"></span>地区与分类</a><a id="trust-audit-nav" href="#trust-audit" data-workspace-link="trust-audit" data-permissions="operations qualification privacy" hidden><span class="nav-icon" data-icon="records" aria-hidden="true"></span>操作日志</a><a id="admin-accounts-nav" href="#admin-accounts" data-workspace-link="admin-accounts" data-permissions="accounts" hidden><span class="nav-icon" data-icon="lock" aria-hidden="true"></span>管理员账号</a></div>
+ </nav></aside>
+ <button id="nav-scrim" class="nav-scrim" type="button" aria-label="关闭导航" hidden></button>
+ <main class="workspace-main"><header class="workspace-bar"><div class="workspace-location"><button class="menu-button secondary" id="nav-toggle" type="button" aria-label="打开导航" aria-controls="workspace-sidebar" aria-expanded="false"><span aria-hidden="true"></span></button><span class="workspace-root">运营后台</span><span class="breadcrumb-divider" aria-hidden="true">/</span><strong id="workspace-name">工作台</strong></div><div class="header-actions"><span id="current-admin" class="account-name" hidden></span><button id="refresh" type="button" class="secondary" hidden>刷新</button><button id="logout" type="button" class="logout-button" hidden>退出</button></div></header>
+ <div class="workspace-content">
+<section class="workspace-panel" data-workspace="review-workbench">
+<header class="overview-hero"><div><h1 tabindex="-1">运营工作台</h1><p>集中查看运营数据与待处理事项。</p></div><div class="overview-date"><span>襄阳</span><time id="workbench-date"></time></div></header>
+<div id="stats" class="grid metric-grid" aria-label="运营数据"><p class="muted">正在读取运营数据…</p></div>
+<div class="workbench-grid" id="review-workbench">
+ <section class="card queue-card"><header class="queue-header"><div><h2>统一待办</h2><p>按风险优先级和提交时间排序</p></div><div class="queue-filter"><label class="sr-only" for="task-kind">任务类型</label><select id="task-kind"><option value="">全部待办</option><option value="businesscase">业务争议</option><option value="benefit">权益核销</option><option value="promotion">推广素材</option><option value="advertiser">广告主体</option><option value="industry">行业业务</option><option value="industrycredential">行业主体资质</option><option value="industryreport">行业举报</option><option value="homecontent">首页内容审核</option><option value="homereport">首页内容纠错</option><option value="publication">内容审核</option><option value="risk">风险及重复信息</option><option value="qualification">特殊资质</option><option value="merchant">商家核验</option><option value="report">举报</option><option value="appeal">申诉</option><option value="privacy">数据权利</option><option value="contact">联系超时</option><option value="service">服务审核</option><option value="operations">系统异常</option><option value="points">贡献积分复核</option><option value="rewardappeal">积分申诉</option></select></div></header><div id="task-list" aria-live="polite"></div><div id="task-paging" class="actions"></div><div id="task-detail" tabindex="-1"></div></section>
+ <aside class="card queue-breakdown"><h2>待办分布</h2><div id="task-counts"></div></aside>
+</div></section>
+<section class="workspace-panel" data-workspace="publications" hidden>
+ <header class="page-intro"><h1 tabindex="-1">内容审核</h1><p>核对发布内容、预约服务和历史留言。</p></header>
+ <section class="card"><h2>信息审核</h2><div id="publications"></div></section><section class="card"><h2>待审核服务</h2><div id="services"></div></section><section class="card" data-section-permissions="operations"><h2>发布确认与处理档案</h2><form id="publication-record-search" class="actions"><label for="publication-record-id">信息 ID</label><input id="publication-record-id" required maxlength="36" placeholder="输入完整的信息 ID"><button type="submit">查询档案</button></form><div id="publication-record-result" aria-live="polite"></div></section><section class="card" data-section-permissions="operations"><h2>历史留言处理</h2><div id="comments"></div></section>
+</section>
+<section class="workspace-panel" data-workspace="home-console" hidden>
+ <header class="page-intro"><h1 tabindex="-1">首页与资讯</h1><p>审核小程序轮播、同城资讯与推广素材。</p></header>
+ <details class="card" id="home-console"><summary>首页轮播与同城资讯</summary><p class="muted">先保存草稿，再核查来源、图片和广告资料后发布。广告展示使用人工排期，不开放自助付费、积分兑换或计费。编辑已发布内容会立即撤回，须重新审核。</p><div id="home-editor"></div><div id="home-content-list"></div><div id="home-content-pages" class="actions"></div><h3>内容纠错与举报</h3><div id="home-report-list"></div><div id="home-report-pages" class="actions"></div><details><summary>广告主主体核验</summary><div id="home-advertiser-editor"></div><div id="home-advertiser-list"></div><div id="home-advertiser-pages" class="actions"></div></details></details>
+</section>
+<section class="workspace-panel" data-workspace="merchant-intake" hidden>
+ <header class="page-intro"><h1 tabindex="-1">商家入驻</h1><p>按申请编号或门店名称查找，查看原单及办理进度。</p></header>
+ <details class="card intake-directory" id="merchant-intake" hidden>
+ <summary>入驻申请</summary>
  <form class="directory-search"><label>申请编号或门店名称<input name="q" maxlength="80" placeholder="可粘贴申请人提供的编号"></label>
  <label>申请状态<select name="status"><option value="">全部状态</option><option value="pending">待初审</option><option value="in_review">人工核验中</option><option value="needs_documents">待补充材料</option><option value="approved">已通过</option><option value="rejected">未通过</option></select></label><button type="submit">查询</button></form>
- <div class="directory-list" aria-live="polite"></div><div class="directory-pages actions"></div><div class="directory-detail" aria-live="polite"></div>
-</details>
-<details class="card intake-directory" id="map-directory" hidden>
+ <div class="directory-content"><div class="directory-results"><div class="directory-list" aria-live="polite"></div><div class="directory-pages actions"></div></div><div class="directory-detail" aria-live="polite"></div></div>
+</details><section class="card"><h2>商家资料与人工核验</h2><p class="muted">编号与材料引用不代表官方证照验证。必须人工核验主体资质后才能确认开通；严禁仅凭用户填写的信息点击通过。</p><div id="merchants"></div></section>
+</section>
+<section class="workspace-panel" data-workspace="trust-qualifications" hidden>
+ <header class="page-intro"><h1 tabindex="-1">资质核验</h1><p>管理授权材料、资质有效期与续核记录。</p></header>
+ <section class="card"><h2>业务资质与授权材料</h2><p class="muted">仅记录实际核验完成的材料引用、适用分类与有效期，不收集身份证照片。材料通过不会解锁原本关闭的行业。</p><div id="trust-qualifications"></div></section><details class="card" id="merchant-renewals" hidden><summary>商家资质续核与撤销</summary><div class="actions"><label for="merchant-qualification-scope">资质范围</label><select id="merchant-qualification-scope"><option value="due">到期或待补录</option><option value="all">全部已核验商家</option><option value="revoked">已撤销</option></select></div><div id="merchant-renewal-list" aria-live="polite"></div><div id="merchant-renewal-paging" class="actions"></div></details>
+</section>
+<section class="workspace-panel" data-workspace="workflow-console" hidden>
+ <header class="page-intro"><h1 tabindex="-1">权益与行业业务</h1><p>管理权益配置、推广排期、行业审核与贡献积分。</p></header>
+ <details class="card" id="workflow-console"><summary>业务办理与配置</summary>
+ <details data-section-permissions="operations"><summary>权益配置</summary><p class="muted">只配置实际可交付权益与库存。用户兑换先冻结、核销后消费，取消、拒绝或72小时到期退还。</p><div id="benefit-offer-editor"></div><div id="benefit-offer-list"></div></details>
+ <details data-section-permissions="operations"><summary>推广排期</summary><p class="muted">推广素材审核后，由用户确认排期积分价格。</p><div id="promotion-slot-editor"></div><div id="promotion-slot-list"></div></details>
+ <div id="workflow-lists"></div>
+</details><section class="card" data-section-permissions="operations"><h2>贡献积分规则</h2><p class="muted">规则初始关闭。开启后只采集新事件，按贡献发生日（北京时间）总计最多20分；已排队事件保留原规则快照。观察期24–72小时，风险事件须人工复核。浏览和广告点击不计积分。</p><div id="points-rules"></div></section>
+</section>
+<section class="workspace-panel" data-workspace="map-directory" hidden>
+ <header class="page-intro"><h1 tabindex="-1">公开地图点位</h1><p>核验可展示的商家与预约服务点位。</p></header>
+ <details class="card intake-directory" id="map-directory" hidden>
  <summary>公开地图点位</summary>
  <div class="actions"><button id="geocoder-check" type="button">测试襄阳定位解析</button><span id="geocoder-result" role="status"></span></div>
  <form class="directory-search"><label>商家、服务名称或记录编号<input name="q" maxlength="80"></label>
  <label>业务类型<select name="kind"><option value="">全部</option><option value="merchant">商家</option><option value="service">预约服务</option></select></label><button type="submit">查询</button></form>
- <div class="directory-list" aria-live="polite"></div><div class="directory-pages actions"></div><div class="directory-detail" aria-live="polite"></div>
+ <div class="directory-content"><div class="directory-results"><div class="directory-list" aria-live="polite"></div><div class="directory-pages actions"></div></div><div class="directory-detail" aria-live="polite"></div></div>
 </details>
-<details class="card intake-directory" id="report-directory" hidden>
+</section>
+<section class="workspace-panel" data-workspace="report-directory" hidden>
+ <header class="page-intro"><h1 tabindex="-1">举报与申诉</h1><p>查找举报原单、处理答复和用户申诉。</p></header>
+ <details class="card intake-directory" id="report-directory" hidden>
  <summary>举报办理与答复记录</summary>
  <form class="directory-search"><label>举报编号<input name="q" maxlength="36" placeholder="可粘贴用户提供的完整编号"></label>
  <label>来源<select name="source"><option value="">全部来源</option><option value="content">信息、服务与会话</option><option value="industry">行业项目</option><option value="home">同城资讯</option><option value="memorial">纪念馆</option></select></label>
  <label>状态<select name="status"><option value="">全部状态</option><option value="pending">待核查</option><option value="handled">已处理</option><option value="dismissed">未采纳</option></select></label>
  <button type="submit">查询</button></form>
- <div class="directory-list" aria-live="polite"></div><div class="directory-pages actions"></div><div class="directory-detail" aria-live="polite"></div>
-</details>
-<details class="card intake-directory" id="privacy-directory" hidden>
+ <div class="directory-content"><div class="directory-results"><div class="directory-list" aria-live="polite"></div><div class="directory-pages actions"></div></div><div class="directory-detail" aria-live="polite"></div></div>
+</details><section class="card"><h2>违规处置申诉</h2><div id="trust-appeals"></div></section><section class="card"><h2>举报与下架</h2><div id="reports"></div></section>
+</section>
+<section class="workspace-panel" data-workspace="trust-users" hidden>
+ <header class="page-intro"><h1 tabindex="-1">用户管理</h1><p>查看账号及微信、手机、身份与业务资质状态。</p></header>
+ <section class="card"><h2>用户与四项独立状态</h2><p class="muted">微信关联不等于手机号验证；手机号不等于身份核验。身份服务尚未开通，没有人工实名通过按钮。运营人员仅见号码掩码，业务材料仅供独立核验角色处理。</p><div id="trust-users"></div></section>
+</section>
+<section class="workspace-panel" data-workspace="privacy-directory" hidden>
+ <header class="page-intro"><h1 tabindex="-1">个人数据办理</h1><p>处理访问、更正、删除或注销请求。</p></header>
+ <details class="card intake-directory" id="privacy-directory" hidden>
  <summary>个人数据办理与答复</summary>
  <form class="directory-search">
   <label>请求编号<input name="q" maxlength="36" placeholder="完整请求编号"></label>
@@ -41,33 +87,39 @@
   <label>办理状态<select name="status"><option value="">全部状态</option><option value="pending">待受理</option><option value="reviewing">处理中</option><option value="responded">已答复</option><option value="rejected">未受理</option><option value="cancelled">已撤回</option></select></label>
   <button type="submit">查询</button>
  </form>
- <div class="directory-list" aria-live="polite"></div><div class="directory-pages actions"></div><div class="directory-detail" aria-live="polite"></div>
+ <div class="directory-content"><div class="directory-results"><div class="directory-list" aria-live="polite"></div><div class="directory-pages actions"></div></div><div class="directory-detail" aria-live="polite"></div></div>
 </details>
-<details class="card" id="merchant-renewals" hidden><summary>商家资质续核与撤销</summary><div class="actions"><label for="merchant-qualification-scope">资质范围</label><select id="merchant-qualification-scope"><option value="due">到期或待补录</option><option value="all">全部已核验商家</option><option value="revoked">已撤销</option></select></div><div id="merchant-renewal-list" aria-live="polite"></div><div id="merchant-renewal-paging" class="actions"></div></details>
-<section class="card"><h2>发布确认与处理档案</h2><form id="publication-record-search" class="actions"><label for="publication-record-id">信息 ID</label><input id="publication-record-id" required maxlength="36" placeholder="输入完整的信息 ID"><button type="submit">查询档案</button></form><div id="publication-record-result" aria-live="polite"></div></section>
-<section class="card" id="review-workbench"><h2>我的统一待办</h2><p class="muted">风险优先，同级按提交时间处理。规则提示须人工复核，不能代替最终审核。联系超时只提醒，不代替用户接受。</p><div id="task-counts" class="actions"></div><div class="actions"><label for="task-kind">任务类型</label><select id="task-kind"><option value="">全部待办</option><option value="businesscase">业务争议</option><option value="benefit">权益核销</option><option value="promotion">推广素材</option><option value="advertiser">广告主体</option><option value="industry">行业业务</option><option value="industrycredential">行业主体资质</option><option value="industryreport">行业举报</option><option value="homecontent">首页内容审核</option><option value="homereport">首页内容纠错</option><option value="publication">内容审核</option><option value="risk">风险及重复信息</option><option value="qualification">特殊资质</option><option value="merchant">商家核验</option><option value="report">举报</option><option value="appeal">申诉</option><option value="privacy">数据权利</option><option value="contact">联系超时</option><option value="service">服务审核</option><option value="operations">系统异常</option><option value="points">贡献积分复核</option><option value="rewardappeal">积分申诉</option></select></div><div id="task-list" aria-live="polite"></div><div id="task-paging" class="actions"></div><div id="task-detail"></div></section>
-  <details class="card" id="home-console"><summary>首页轮播与同城资讯</summary><p class="muted">先保存草稿，再核查来源、图片和广告资料后发布。广告展示使用人工排期，不开放自助付费、积分兑换或计费。编辑已发布内容会立即撤回，须重新审核。</p><div id="home-editor"></div><div id="home-content-list"></div><div id="home-content-pages" class="actions"></div><h3>内容纠错与举报</h3><div id="home-report-list"></div><div id="home-report-pages" class="actions"></div><details><summary>广告主主体核验</summary><div id="home-advertiser-editor"></div><div id="home-advertiser-list"></div><div id="home-advertiser-pages" class="actions"></div></details></details>
-  <details class="card" id="charity-console" hidden><summary>爱心传递</summary><div id="charity-console-body"></div></details>
-  <details class="card memorial-admin" id="memorial-console"><summary>悼念专区内部审核</summary><p class="muted">公开入口默认关闭。家属授权材料由核验角色读取，生平与纪念照片由运营角色独立审核。完成开放条件核查后再配置公开入口。</p><div id="memorial-console-body"></div></details>
-<details class="card" id="workflow-console"><summary>积分权益、自助推广与行业业务</summary><p class="muted">只配置实际可交付权益与库存。用户兑换先冻结、核销后消费；取消、拒绝或72小时到期退还。推广素材审核后由用户确认排期积分价格。行业主体和专项材料由独立核验角色处理。</p><h3>权益配置</h3><div id="benefit-offer-editor"></div><div id="benefit-offer-list"></div><h3>推广排期配置</h3><div id="promotion-slot-editor"></div><div id="promotion-slot-list"></div><div id="workflow-lists"></div></details>
-  <details id="supporting-tools"><summary>用户、分类设置与辅助工作区</summary>
-  <section class="card"><h2>贡献积分规则</h2><p class="muted">规则初始关闭。开启后只采集新事件，按贡献发生日（北京时间）总计最多20分；已排队事件保留原规则快照。观察期24–72小时，风险事件须人工复核。浏览和广告点击不计积分。</p><div id="points-rules"></div></section>
-  <section class="card"><h2>用户与四项独立状态</h2><p class="muted">微信关联不等于手机号验证；手机号不等于身份核验。身份服务尚未开通，没有人工实名通过按钮。运营人员仅见号码掩码，业务材料仅供独立核验角色处理。</p><div id="trust-users"></div></section>
-  <section class="card"><h2>业务资质与授权材料</h2><p class="muted">仅记录实际核验完成的材料引用、适用分类与有效期，不收集身份证照片。材料通过不会解锁原本关闭的行业。</p><div id="trust-qualifications"></div></section>
-  <section class="card"><h2>风险管理</h2><p class="muted">内部正常/可疑/严重，规则信号仅供复核；图片内容检测外部服务未接通，必须人工检查。严重限制须核实依据、有效期并允许申诉，不按关键词永久封号。</p><div id="trust-risks"></div></section>
-  <section class="card"><h2>违规处置申诉</h2><div id="trust-appeals"></div></section>
-  <section class="card"><h2>核验与处置日志</h2><div id="trust-audit"></div></section>
-  <section class="card"><h2>地区与业务开放管理</h2>
+</section>
+<section class="workspace-panel" data-workspace="trust-risks" hidden>
+ <header class="page-intro"><h1 tabindex="-1">风险管理</h1><p>复核异常信号和当前行为限制。</p></header>
+ <section class="card"><h2>风险管理</h2><p class="muted">内部正常/可疑/严重，规则信号仅供复核；图片内容检测外部服务未接通，必须人工检查。严重限制须核实依据、有效期并允许申诉，不按关键词永久封号。</p><div id="trust-risks"></div></section>
+</section>
+<section class="workspace-panel" data-workspace="charity-console" hidden>
+ <header class="page-intro"><h1 tabindex="-1">爱心传递</h1><p>管理公益项目、公示账本和参与记录。</p></header>
+ <details class="card" id="charity-console" hidden><summary>爱心传递</summary><div id="charity-console-body"></div></details>
+</section>
+<section class="workspace-panel" data-workspace="memorial-console" hidden>
+ <header class="page-intro"><h1 tabindex="-1">悼念专区审核</h1><p>复核家属授权、公开资料和举报。</p></header>
+ <details class="card memorial-admin" id="memorial-console"><summary>悼念专区内部审核</summary><p class="muted">公开入口默认关闭。家属授权材料由核验角色读取，生平与纪念照片由运营角色独立审核。完成开放条件核查后再配置公开入口。</p><div id="memorial-console-body"></div></details>
+</section>
+<section class="workspace-panel" data-workspace="categories" hidden>
+ <header class="page-intro"><h1 tabindex="-1">地区与分类</h1><p>管理运营地区与业务开放范围。</p></header>
+ <section class="card"><h2>地区与业务开放管理</h2>
    <p class="muted">地区变更将影响新发布与入驻申请。禁用分类只关闭新的业务入口及提交，不会自动删除历史内容。居民招聘表单保持关闭；核验后的企业岗位通过行业业务流程审核。</p>
    <form id="region-form" class="actions"><label for="region-name">新增镇街或区域</label><input id="region-name" maxlength="40" required placeholder="例如：东城街道"><button type="submit">新增地区</button></form>
    <h3>运营地区</h3><div id="regions"></div>
    <h3>业务分类</h3><p id="publishing-availability" class="muted"></p><div id="categories"></div><details><summary>查看418项分类的实际准入与审核规则</summary><div id="project-catalog"></div></details>
   </section>
-  <section class="card"><h2>信息审核</h2><div id="publications"></div></section>
-  <section class="card"><h2>商家资料与人工核验</h2><p class="muted">编号与材料引用不代表官方证照验证。必须人工核验主体资质后才能确认开通；严禁仅凭用户填写的信息点击通过。</p><div id="merchants"></div></section>
-  <section class="card"><h2>待审核服务</h2><div id="services"></div></section>
-  <section class="card"><h2>历史留言处理</h2><div id="comments"></div></section>
-  <section class="card"><h2>举报与下架</h2><div id="reports"></div></section>
- </details>
- </div>
- </main><script src="/admin/review-dialog.js"></script><script src="/admin/accounts.js"></script><script src="/admin/charity.js"></script><script src="/admin/app.js"></script><script src="/admin/home-content.js"></script><script src="/admin/publication-records.js"></script><script src="/admin/workflows.js"></script><script src="/admin/memorial.js"></script></body></html>
+</section>
+<section class="workspace-panel" data-workspace="trust-audit" hidden>
+ <header class="page-intro"><h1 tabindex="-1">操作日志</h1><p>查看核验与处置记录。</p></header>
+ <section class="card"><h2>核验与处置日志</h2><div id="trust-audit"></div></section>
+</section>
+<section class="workspace-panel" data-workspace="admin-accounts" hidden>
+ <header class="page-intro"><h1 tabindex="-1">管理员账号</h1><p>维护个人管理员账号与权限。</p></header>
+ <details class="card" id="admin-accounts" hidden><summary>管理员账号</summary><div id="admin-accounts-body"></div></details>
+</section>
+ </div></main>
+</div>
+<div id="message" role="status"></div>
+<script src="/admin/review-dialog.js"></script><script src="/admin/accounts.js"></script><script src="/admin/charity.js"></script><script src="/admin/app.js"></script><script src="/admin/home-content.js"></script><script src="/admin/publication-records.js"></script><script src="/admin/workflows.js"></script><script src="/admin/memorial.js"></script></body></html>

@@ -9,13 +9,32 @@ async function loadTasks(){
   for(const option of el('task-kind').querySelectorAll?.('option')||[])option.hidden=!!option.value&&!canAdmin(permissionFor(option.value));
   const data=await api('/admin/api/workbench?kind='+encodeURIComponent(el('task-kind').value)+'&page='+taskPage);
   if(generation!==taskGeneration)return;
-  el('task-counts').replaceChildren();for(const [kind,label] of Object.entries(taskNames))el('task-counts').append(cell('span',label+' '+(data.counts[kind]||0),'badge'));
+  const counts=el('task-counts'),filter=el('task-kind');
+  counts.replaceChildren();
+  for(const [kind,label] of Object.entries(taskNames)){
+   const count=data.counts[kind];
+   if(!count||!canAdmin(permissionFor(kind)))continue;
+   const badge=button(label+' ',async()=>{filter.value=filter.value===kind?'':kind;taskPage=1;el('task-detail').replaceChildren();await loadTasks();});
+   badge.className='badge';
+   badge.setAttribute?.('aria-pressed',String(filter.value===kind));
+   badge.append(cell('span',count,'task-count'));counts.append(badge);
+  }
+  if(!Object.values(data.counts).some(Boolean))counts.append(cell('p','当前没有待办','muted'));
   renderItems('task-list',data.items,(root,x)=>{
    const signals=(x.metadata.signals||[]).map(k=>signalNames[k]||k).join('、');
-   const r=row(root,taskNames[x.kind]+' · '+x.title,new Date(x.createdAt).toLocaleString('zh-CN')+' · '+(x.userId||'商家服务'),signals);
-   r.append(button('查看并处理',()=>openTask(x.kind,x.id)));
+   const r=row(root,x.title,taskNames[x.kind]+' · '+new Date(x.createdAt).toLocaleString('zh-CN')+(signals?' · '+signals:''));
+   r.className='item task-row';
+   const action=button('查看并处理',()=>openTask(x.kind,x.id));action.className='secondary task-action';
+   r.append(action);
   });
-  const paging=el('task-paging');paging.replaceChildren();paging.append(cell('span','共 '+data.total+' 项 · 第 '+data.page+' 页'));
+  if(!data.items.length){
+   const empty=cell('div','','queue-empty');
+   empty.append(cell('strong',filter.value?'此类事项已处理完毕':'当前没有待处理事项'),
+    cell('p',filter.value?'切换任务类型可查看其他记录。':'新的待处理记录会显示在这里。'));
+   el('task-list').replaceChildren(empty);
+  }
+  const paging=el('task-paging');paging.replaceChildren();
+  if(data.total)paging.append(cell('span','共 '+data.total+' 项 · 第 '+data.page+' 页'));
   if(taskPage>1)paging.append(button('上一页',async()=>{taskPage--;await loadTasks();}));
   if(taskPage*data.size<data.total)paging.append(button('下一页',async()=>{taskPage++;await loadTasks();}));
  }catch(e){if(generation!==taskGeneration)return;el('task-counts').replaceChildren();el('task-list').replaceChildren(cell('p','待办读取失败：'+e.message));el('task-paging').replaceChildren(button('重试',loadTasks));}
@@ -24,8 +43,14 @@ async function openTask(kind,id){
  const session=csrf;
  const task=await api('/admin/api/workbench/'+kind+'/'+id),root=el('task-detail');
  if(session!==csrf)return;
+ activateWorkspace('review-workbench',true);
  root.replaceChildren();
- root.append(cell('h3',taskNames[kind]+' · '+task.title));const d=task.detail||{};
+ const heading=cell('div','','task-detail-heading');
+ heading.append(cell('h3',taskNames[kind]+' · '+task.title),button('关闭',()=>root.replaceChildren()));
+ root.append(heading);
+ root.focus?.({preventScroll:true});
+ root.scrollIntoView({block:'start'});
+ const d=task.detail||{};
  if(['businesscase','benefit','promotion','advertiser','industry','industrycredential','industryreport'].includes(kind)){renderWorkflowTask(root,kind,id,d);return;}
  if(d.description||d.reason)root.append(cell('p',d.description||d.reason));
  const actions=cell('div','','actions');root.append(actions);
@@ -101,12 +126,86 @@ let csrf='',adminRole='operator',adminPermissions=[];
 function canRole(role){return adminRole===role||adminRole==='superadmin';}
 function canAdmin(permission){return adminPermissions.includes(permission);}
 const el=id=>document.getElementById(id);
-function notify(s){el('message').textContent=s;}
+let noticeTimer;
+function notify(message){
+ const status=el('message');
+ status.textContent=message;
+ globalThis.clearTimeout?.(noticeTimer);
+ noticeTimer=globalThis.setTimeout?.(()=>{status.textContent='';},6500);
+}
 async function api(url,method='GET',payload){const r=await fetch(url,{method,headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},credentials:'same-origin',body:payload?JSON.stringify(payload):undefined});const data=await r.json();if(!r.ok)throw Object.assign(Error(data.message||'请求失败'),{status:r.status});return data;}
 function cell(tag,t,cls){const e=document.createElement(tag);e.textContent=t==null?'':String(t);if(cls)e.className=cls;return e;}
 function button(label,callback,danger=false){const b=cell('button',label,danger?'danger':'secondary');b.type='button';b.addEventListener('click',async()=>{b.disabled=true;try{await callback();}catch(e){notify(e.message);}finally{b.disabled=false;}});return b;}
 function row(root,title,subtitle,details){const card=cell('div','','item');card.append(cell('strong',title));card.append(cell('p',subtitle,'muted'));if(details)card.append(cell('p',details));root.append(card);return card;}
 function renderItems(rootId,entries,render){const root=el(rootId);root.replaceChildren();if(!entries.length){root.append(cell('p','暂无待处理记录','muted'));return;}entries.forEach(x=>render(root,x));}
+const defaultWorkspace='review-workbench';
+let activeWorkspace='';
+const workspaceAliases={
+ 'charity':'charity-console','publication-record-search':'publications','services':'publications',
+ 'merchant-renewals':'trust-qualifications','trust-appeals':'report-directory','points-rules':'workflow-console'
+};
+function toggleWorkspaceMenu(open){
+ if(!document.querySelectorAll)return;
+ el('dashboard').classList.toggle('nav-open',open);
+ el('nav-scrim').hidden=!open;
+ el('nav-toggle').setAttribute('aria-expanded',String(open));
+ el('nav-toggle').setAttribute('aria-label',open?'关闭导航':'打开导航');
+}
+function activateWorkspace(requested,navigate=false){
+ if(!document.querySelectorAll||el('dashboard').hidden)return;
+ const key=workspaceAliases[requested]||requested;
+ const links=[...document.querySelectorAll('[data-workspace-link]')];
+ const selected=links.find(link=>link.dataset.workspaceLink===key&&!link.hidden)||
+  links.find(link=>link.dataset.workspaceLink===defaultWorkspace);
+ if(!selected)return;
+ const target=selected.dataset.workspaceLink,changed=activeWorkspace!==target;
+ activeWorkspace=target;
+ for(const link of links){
+  if(link===selected)link.setAttribute('aria-current','page');
+  else link.removeAttribute('aria-current');
+ }
+ const panels=[...document.querySelectorAll('[data-workspace]')];
+ for(const panel of panels)panel.hidden=panel.dataset.workspace!==target;
+ el('workspace-name').textContent=selected.textContent.trim();
+ const primary=el(target);
+ if(primary?.tagName==='DETAILS'&&!primary.hidden)primary.open=true;
+ if(navigate&&changed&&window.location.hash!=='#'+target)window.history.pushState(null,'','#'+target);
+ toggleWorkspaceMenu(false);
+ if(changed){
+  window.scrollTo(0,0);
+  if(navigate)panels.find(panel=>!panel.hidden)?.querySelector('h1')?.focus({preventScroll:true});
+ }
+}
+function syncWorkspacePermissions(){
+ if(!document.querySelectorAll)return;
+ for(const link of document.querySelectorAll('[data-workspace-link]')){
+  const required=link.dataset.permissions;
+  link.hidden=!!required&&!required.split(' ').some(permission=>permission==='accounts'?!!currentAdminAccount&&canRole('superadmin'):canAdmin(permission));
+ }
+ for(const panel of document.querySelectorAll('[data-section-permissions]')){
+  panel.hidden=!panel.dataset.sectionPermissions.split(' ').some(canAdmin);
+ }
+ for(const group of document.querySelectorAll('.nav-group'))group.hidden=!group.querySelector('a:not([hidden])');
+}
+function setupWorkspaceNavigation(){
+ if(!document.querySelectorAll)return;
+ const fromLocation=()=>activateWorkspace(window.location.hash.slice(1));
+ for(const link of document.querySelectorAll('[data-workspace-link]')){
+  link.addEventListener('click',event=>{
+   if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
+   event.preventDefault();activateWorkspace(link.dataset.workspaceLink,true);
+  });
+ }
+ const navToggle=el('nav-toggle');
+ navToggle.addEventListener('click',()=>toggleWorkspaceMenu(el('nav-scrim').hidden));
+ el('nav-scrim').addEventListener('click',()=>{toggleWorkspaceMenu(false);navToggle.focus();});
+ document.addEventListener('keydown',event=>{
+  if(event.key==='Escape'&&!el('nav-scrim').hidden){toggleWorkspaceMenu(false);navToggle.focus();}
+ });
+ window.addEventListener('hashchange',fromLocation);
+ window.addEventListener('popstate',fromLocation);
+ el('workbench-date').textContent=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'long',day:'numeric',weekday:'short'}).format();
+}
 function operatorDirectory(id,{path,permission,drawRow,drawDetail,paging}){
  const root=el(id);
  if(!root?.querySelector)return null;
@@ -168,7 +267,7 @@ function operatorDirectory(id,{path,permission,drawRow,drawDetail,paging}){
  });
  root.addEventListener('toggle',()=>{if(root.open&&!root.hidden&&!list.childNodes.length)load();});
  return {
-  open(recordId){root.open=true;return open(recordId);},
+  open(recordId){activateWorkspace(id,true);root.open=true;return open(recordId);},
   async sync(){
    if(root.hidden||!root.open)return;
    const active=selection;
@@ -448,7 +547,14 @@ async function reload(){
   if(canAdmin('operations')&&!x.restricted)actions.append(button(x.enabled?'暂停':'恢复',()=>process('/admin/api/categories/status',{id:x.id,enabled:!x.enabled},x.enabled?'暂停分类':'恢复分类'),x.enabled));
   r.append(actions);
  });
- el('stats').replaceChildren();for(const [title,num] of [['待审内容',stats.pendingPublications],['已公开内容',stats.published],['商家申请',stats.merchantApplications],['注册用户',stats.users]]){const c=cell('div','','card');c.append(cell('div',title,'muted'));c.append(cell('div',num,'value'));el('stats').append(c);}
+ const metrics=[['待审内容',stats.pendingPublications,'records','rose'],['已公开内容',stats.published,'check','green'],
+  ['商家申请',stats.merchantApplications,'store','gold'],['注册用户',stats.users,'person','blue']];
+ el('stats').replaceChildren(...metrics.map(([title,value,icon,tone])=>{
+  const card=cell('div','','card metric-card'),mark=cell('span','','metric-icon'),symbol=cell('span','','nav-icon');
+  card.setAttribute?.('data-tone',tone);symbol.setAttribute?.('data-icon',icon);mark.setAttribute?.('aria-hidden','true');
+  mark.append(symbol);card.append(cell('div',title,'muted'),cell('div',value??'—','value'),mark);
+  return card;
+ }));
  renderItems('publications',queue.publications||[],(root,x)=>{
   const r=row(root,x.title,({used:'二手闲置',housing:'房屋信息',community:'邻里社区',service:'服务需求'}[x.type]||x.type)+' · '+x.district,x.description||x.detail),actions=cell('div','','actions');
   if(canRole('verifier')&&x.type==='housing')actions.append(button('核验本条房源材料',async()=>{const reference=await adminPrompt('已实际核验的外部材料工单编号'),reason=await adminPrompt('房源产权或授权核验过程'),validUntil=await adminPrompt('材料真实有效期 YYYY-MM-DD');if(!reference||!reason||!validUntil)return;const scope='publication:'+x.id,prior=(await api('/admin/api/trust/users/'+x.userId+'/qualification?scope='+encodeURIComponent(scope))).qualification;await process('/admin/api/trust/users/'+x.userId+'/qualification',{scope,reference,reason,validUntil,status:'verified',revision:prior?.revision||0,manuallyVerified:true},'核验此条房源材料');}));
@@ -499,8 +605,8 @@ async function connected(){
  let result;
  try{result=await api('/admin/api/session');}
  catch(error){
-  csrf='';adminRole='';adminPermissions=[];currentAdminAccount=null;taskGeneration++;
-  resetCharityConsole();resetOperationsDirectories();
+  csrf='';adminRole='';adminPermissions=[];currentAdminAccount=null;taskGeneration++;activeWorkspace='';
+  toggleWorkspaceMenu(false);resetCharityConsole();resetOperationsDirectories();
   for(const id of ['dashboard','refresh','logout','current-admin','admin-accounts'])el(id).hidden=true;
   await loadMerchantRenewals();
   el('admin-accounts-body').replaceChildren();
@@ -519,6 +625,8 @@ async function connected(){
  for(const id of ['dashboard','refresh','logout'])el(id).hidden=false;
  el('current-admin').textContent=result.account?.displayName||'';el('current-admin').hidden=!result.account;
  el('admin-accounts').hidden=!(result.account&&result.role==='superadmin');
+ syncWorkspacePermissions();
+ activateWorkspace(globalThis.location?.hash.slice(1)||defaultWorkspace);
  if(!el('admin-accounts').hidden){try{await loadAdminAccounts(result.account.id);}catch(error){notify(error.message);}}
  try{await reload();}catch(error){notify(error.message);}
 }
@@ -565,12 +673,30 @@ reportDirectory=operatorDirectory('report-directory',{path:'/admin/api/report-re
 privacyDirectory=operatorDirectory('privacy-directory',{path:'/admin/api/privacy-requests',paging:'cursor',permission:()=>canAdmin('privacy'),
  drawRow(root,item,open){row(root,privacyKinds[item.kind]+' · '+privacyStates[item.status],directoryTime(item.createdAt),item.id).append(button('读取办理记录',open));},
  drawDetail:privacyArchive});
-el('refresh').addEventListener('click',()=>reload().catch(e=>notify(e.message)));connected();
+el('refresh').addEventListener('click',async()=>{
+ const control=el('refresh');
+ control.disabled=true;
+ try{await reload();notify('已刷新');}
+ catch(error){notify(error.message);}
+ finally{control.disabled=false;}
+});
+setupWorkspaceNavigation();
+connected();
 el('merchant-qualification-scope')?.addEventListener('change',()=>loadMerchantRenewals());
 
 el('region-form').addEventListener('submit',async e=>{e.preventDefault();const name=el('region-name').value.trim();try{await api('/admin/api/regions','POST',{name});el('region-name').value='';notify('地区已创建');await reload();}catch(err){notify(err.message);}});
 
-el('logout').addEventListener('click',async()=>{try{await api('/admin/api/logout','POST',{});csrf='';notify('已退出');await connected();}catch(err){notify(err.message);}});
+el('logout').addEventListener('click',async()=>{
+ const control=el('logout');
+ control.disabled=true;
+ try{
+  await api('/admin/api/logout','POST',{});
+  if(globalThis.location?.replace){globalThis.location.replace(globalThis.location.pathname);return;}
+  csrf='';
+  await connected();
+ }catch(error){notify(error.message);}
+ finally{control.disabled=false;}
+});
 
 function until(days){return new Date(Date.now()+days*86400e3).toISOString();}
 let trustView={},trustCursors={},trustGenerations={};
