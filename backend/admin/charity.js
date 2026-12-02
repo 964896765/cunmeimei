@@ -12,9 +12,10 @@ const charityOperations={project_opened:'登记项目',statement_published:'发�
 let charityVersion=0;
 let charityOpenBallots=null;
 const charityPages={projects:1,requests:1,participations:1};
+const charityQueries={requests:'',participations:''};
 
 function charityForm(fields,label,submit){
- const form=cell('form','','card'),inputs={};
+ const form=cell('form','','card'),inputs={},session=csrf;
  for(const [name,title,type='text',options] of fields){
   const row=cell('label',title),input=document.createElement(type==='select'?'select':type==='textarea'?'textarea':'input');
   if(input.tagName==='INPUT')input.type=type;
@@ -31,13 +32,12 @@ function charityForm(fields,label,submit){
  form.append(save);
  form.addEventListener('submit',async event=>{
   event.preventDefault();
-  if(save.disabled)return;
+  if(save.disabled||session!==csrf||charityConsole.hidden)return;
   save.disabled=true;
   try{
    const data=Object.fromEntries(Object.entries(inputs).map(([name,input])=>[name,input.type==='checkbox'?input.checked:input.value.trim()]));
    await submit(data);
-   notify('已保存');
-   await loadCharityConsole();
+   if(session===csrf){notify('已保存');await loadCharityConsole();}
   }catch(error){notify(error.message);}finally{save.disabled=false;}
  });
  return form;
@@ -223,7 +223,8 @@ function charityRequestCard(item){
  const subject=item.kind==='proposal'?charityAid[item.purposeCode]:item.projectTitle||'待匹配受理项目';
  card.append(cell('h3',charityRequestKinds[item.kind]+' · '+subject),
   cell('p',(aid?charityAid[item.reason]:item.reason)+' · '+charityStatus[item.status]),
-  cell('p',item.response||''));
+  cell('p','办理编号 '+item.id,'muted'));
+ if(item.response)card.append(cell('p',item.response));
  if(item.relatedProjectId)card.append(cell('p','关联项目：'+item.projectTitle));
  const details=item.details;
  if(details?.feedbackType)card.append(cell('p',({finance:'资金问题反馈',execution:'项目执行反馈',violation:'违规举报',suggestion:'意见建议'})[details.feedbackType]));
@@ -253,7 +254,7 @@ function charityRequestCard(item){
 function charityParticipationCard(item){
  const donation=item.kind==='donation',card=cell('article','','card');
  card.append(cell('h3',(donation?'捐助凭证':'志愿服务')+' · '+item.projectTitle),
-  cell('p',item.partner+' · '+participationStatus[item.status]),cell('p',item.note));
+  cell('p',item.partner+' · '+participationStatus[item.status]),cell('p','办理编号 '+item.id,'muted'),cell('p',item.note));
  if(item.reference)card.append(cell('p','机构凭证编号 '+item.reference));
  if(item.status==='verified')card.append(cell('p',item.occurredOn+' · '+(donation?charityMoney(item.amountCents):item.minutes+' 分钟')));
  if(item.response)card.append(cell('p',item.response));
@@ -273,7 +274,22 @@ function charityParticipationCard(item){
 }
 function charityList(root,key,label,items,hasMore,render){
  root.append(cell('h3',label));
- if(!items.length)root.append(cell('p','暂无记录','muted'));
+ if(Object.hasOwn(charityQueries,key)){
+  const form=cell('form','','directory-search'),field=cell('label','办理编号'),input=cell('input');
+  input.maxLength=36;input.value=charityQueries[key];input.placeholder='输入用户提供的完整编号';
+  field.append(input);
+  const search=cell('button','查询');search.type='submit';
+  form.append(field,search,button('查看全部',()=>{charityQueries[key]='';charityPages[key]=1;return loadCharityConsole();}));
+  form.addEventListener('submit',async event=>{
+   event.preventDefault();
+   const value=input.value.trim();
+   if(value&&!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)){notify('请输入完整的公益办理编号');return;}
+   charityQueries[key]=value;charityPages[key]=1;
+   try{await loadCharityConsole();}catch(error){notify(error.message);}
+  });
+  root.append(form);
+ }
+ if(!items.length)root.append(cell('p',charityQueries[key]?'未找到该编号的记录':'暂无记录','muted'));
  for(const item of items)root.append(render(item));
  const paging=cell('div','','actions');
  if(charityPages[key]>1)paging.append(button('上一页',()=>{charityPages[key]--;return loadCharityConsole();}));
@@ -284,6 +300,7 @@ function resetCharityConsole(){
  charityVersion++;
  charityOpenBallots=null;
  charityPages.projects=charityPages.requests=charityPages.participations=1;
+ charityQueries.requests=charityQueries.participations='';
  charityConsole.hidden=!(currentAdminAccount&&canAdmin('charity'));
  document.getElementById('charity-nav').hidden=charityConsole.hidden;
  charityConsole.open=false;
@@ -293,8 +310,9 @@ async function loadCharityConsole(){
  if(charityConsole.hidden||!charityConsole.open)return;
  const version=++charityVersion,root=document.getElementById('charity-console-body');
  const [projects,requests,participations]=await Promise.all([
-  api(charityRoot+'/projects?page='+charityPages.projects),api(charityRoot+'/requests?page='+charityPages.requests),
-  api(charityRoot+'/participations?page='+charityPages.participations)
+  api(charityRoot+'/projects?page='+charityPages.projects),
+  ...['requests','participations'].map(key=>api(charityRoot+'/'+key+'?page='+charityPages[key]+
+   (charityQueries[key]?'&q='+encodeURIComponent(charityQueries[key]):'')))
  ]);
  if(version!==charityVersion||charityConsole.hidden)return;
  root.replaceChildren(cell('p',projects.enabled?'小程序公益项目已开放公示。':'小程序当前为筹备状态，合作机构确认并验收后开放。','muted'));
@@ -316,4 +334,5 @@ async function loadCharityConsole(){
  charityList(root,'requests','援助、建议与监督',requests.items,requests.hasMore,charityRequestCard);
  charityList(root,'participations','捐助凭证与志愿服务',participations.items,participations.hasMore,charityParticipationCard);
 }
+document.getElementById('charity-nav').addEventListener('click',()=>{if(!charityConsole.hidden)charityConsole.open=true;});
 charityConsole.addEventListener('toggle',()=>loadCharityConsole().catch(error=>notify(error.message)));

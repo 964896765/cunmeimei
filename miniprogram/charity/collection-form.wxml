@@ -1,7 +1,7 @@
 <view class="section-card collection-form">
  <view class="section-title panel-title"><charity-symbol name="checklist"/>筹集信息</view>
  <feedback-state wx:if="{{detailError||participationError}}" kind="error" compact="{{true}}" description="{{detailError||participationError}}" action-text="重试" bind:action="retryOversight"/>
- <view wx:if="{{aidSent||pending}}" class="charity-callout" role="status">{{aidSent?'援助需求已提交，可查询处理进度。':'此项目已有援助记录正在处理。'}}<button class="link" bindtap="resetAidProject" disabled="{{busy}}">{{aidSent?'登记其他援助需求':'改为由机构协助匹配'}}</button></view>
+ <view wx:if="{{aidSent||pending}}" class="charity-callout" role="status">{{aidSent?'援助需求已提交，可查询处理进度。':'此项目已有援助记录正在处理。'}}<button wx:if="{{aidSent&&latestReceipt}}" class="link" bindtap="openLatestReceipt">查看本次申请</button><button class="link" bindtap="resetAidProject" disabled="{{busy}}">{{aidSent?'登记其他援助需求':'改为由机构协助匹配'}}</button></view>
  <block wx:else>
   <view class="feedback-form-row"><text>筹集类型 <text class="required">*</text></text><view class="choice-row">
    <button wx:for="{{collectKinds}}" wx:key="id" data-id="{{item.id}}" bindtap="chooseCollectKind" disabled="{{busy}}" aria-pressed="{{aidFor===item.id}}"><view class="choice-dot {{aidFor===item.id?'chosen':''}}"/>{{item.short}}</button>

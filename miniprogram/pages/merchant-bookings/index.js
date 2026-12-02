@@ -50,7 +50,7 @@ Page({
     if(result?.booking?.id!==id||result.booking.status!==transition[1])throw Error('预约处理结果暂未确认');
     this.setData({items:this.data.items.map(x=>x.id===id?row({...x,...result.booking}):x),actionNotice:{confirm:'已确认预约。',decline:'已拒绝预约。',complete:'已标记服务完成。'}[action]});
     await this.load();
-   }catch(error){if(active()){const denied=error.code==='MERCHANT_FORBIDDEN';this.setData({...(denied?{items:[],nextCursor:'',canAct:false}:{}),actionError:error.code==='STALE_BOOKING'?'预约状态已变化，请先刷新后查看。':'处理结果暂未确认，请先刷新预约状态，避免重复操作。'});}}
+   }catch(error){if(active()){const denied=error.code==='MERCHANT_FORBIDDEN';this.setData({...(denied?{items:[],nextCursor:'',canAct:false}:{}),actionError:error.code==='STALE_BOOKING'?'预约状态已变化，请先刷新后查看。':['MERCHANT_RENEWAL_REQUIRED','SERVICE_NOT_AVAILABLE'].includes(error.code)?error.message:'处理结果暂未确认，请先刷新预约状态，避免重复操作。'});}}
    finally{release();}
   },fail:release});
  }

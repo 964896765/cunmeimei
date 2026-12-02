@@ -27,6 +27,10 @@ const projects=`p.id,p.title,p.purpose,p.partner,p.source,p.partner_url AS "part
  (SELECT coalesce(sum(amount_cents),0)::text FROM charity_ledger WHERE project_id=p.id AND kind='expense') AS "expenseCents"`;
 const requestFields=`id,project_id AS "projectId",related_project_id AS "relatedProjectId",kind,reason,purpose_code AS "purposeCode",details,status,response,revision,
  created_at AS "createdAt",updated_at AS "updatedAt"`;
+const requestProjection=requestFields+`,
+ (SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'action',action,'note',note,'createdAt',created_at)
+  ORDER BY revision),'[]') FROM charity_aid_updates WHERE request_id=charity_requests.id) AS timeline,
+  (SELECT title FROM charity_projects WHERE id=coalesce(charity_requests.project_id,charity_requests.related_project_id)) AS "projectTitle"`;
 const inProgress="status IN ('submitted','supplement_required','referred','fulfilled','delivery_issue')";
 const participationFields=`c.id,c.project_id AS "projectId",p.title AS "projectTitle",p.partner,p.partner_url AS "partnerUrl",c.kind,c.status,c.reference,c.note,c.response,
  c.amount_cents::text AS "amountCents",c.minutes,to_char(c.occurred_on,'YYYY-MM-DD') AS "occurredOn",c.revision,c.created_at AS "createdAt",c.updated_at AS "updatedAt"`;
@@ -44,8 +48,6 @@ const audit=(db,operation,id,adminId=null,detail={})=>
  db.query('INSERT INTO charity_audit(operation,record_id,admin_id,detail) VALUES($1,$2,$3,$4)',[operation,id,adminId,detail]);
 const notify=(db,uid,id,title,kind='charity')=>db.query(
  "INSERT INTO user_notifications(user_id,title,body,target_kind,target_id) VALUES($1,$3,'请在我的爱心查看本人记录及下一步。',$4,$2)",[uid,id,title,kind]);
-const requestTimeline=`(SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'action',action,'note',note,'createdAt',created_at)
- ORDER BY revision),'[]') FROM charity_aid_updates WHERE request_id=charity_requests.id) AS timeline`;
 async function recordAidUpdate(db,item,action,note){
  await db.query('INSERT INTO charity_aid_updates(request_id,revision,action,note) VALUES($1,$2,$3,$4)',[item.id,item.revision,action,note]);
 }
@@ -272,10 +274,10 @@ function attachCharity(repo,pool){
   await audit(db,'vote_reviewed',id,adminId,{projectId:ballot.project_id,from:ballot.review_state,to:v.status,note:v.reason});
   return item;
  });
- repo.charityRequests=(uid,offset,scope='all')=>rows(pool,'SELECT '+requestFields+','+requestTimeline+`,(SELECT title FROM charity_projects WHERE id=coalesce(charity_requests.project_id,charity_requests.related_project_id)) AS "projectTitle"
+ repo.charityRequests=(uid,offset,scope='all')=>rows(pool,'SELECT '+requestProjection+`
   FROM charity_requests WHERE user_id=$1 AND ($3='all' OR $3='collection' AND kind IN ('aid','proposal') OR $3='supplies' AND kind='aid' AND details->>'aidMethod'='supplies')
   ORDER BY created_at DESC,id DESC LIMIT 21 OFFSET $2`,[uid,offset,scope]);
- repo.charityOwnRequest=(uid,id)=>one(pool,'SELECT '+requestFields+','+requestTimeline+`,(SELECT title FROM charity_projects WHERE id=coalesce(charity_requests.project_id,charity_requests.related_project_id)) AS "projectTitle"
+ repo.charityOwnRequest=(uid,id)=>one(pool,'SELECT '+requestProjection+`
   FROM charity_requests WHERE user_id=$1 AND id=$2`,[uid,id]);
  repo.charityOwnVotes=(uid,offset)=>rows(pool,`SELECT v.id,v.choice,v.project_id AS "projectId",p.title AS "projectTitle",
   v.review_state AS "reviewState",v.created_at AS "createdAt"
@@ -313,8 +315,9 @@ function attachCharity(repo,pool){
   await audit(db,'proposal_submitted',item.id,null,{purposeCode:v.purposeCode});
   return item;
  });
- repo.charityQueue=offset=>rows(pool,'SELECT '+requestFields+','+requestTimeline+`,(SELECT title FROM charity_projects WHERE id=coalesce(charity_requests.project_id,charity_requests.related_project_id)) AS "projectTitle"
-  FROM charity_requests ORDER BY (status IN ('submitted','referred','delivery_issue')) DESC,updated_at DESC,id DESC LIMIT 21 OFFSET $1`,[offset]);
+ repo.charityQueue=(offset,id=null)=>rows(pool,'SELECT '+requestProjection+`
+  FROM charity_requests WHERE ($2::uuid IS NULL OR id=$2)
+  ORDER BY (status IN ('submitted','referred','delivery_issue')) DESC,updated_at DESC,id DESC LIMIT 21 OFFSET $1`,[offset,id]);
  repo.charityReview=(id,v,adminId)=>transaction(pool,async db=>{
   const uid=await lockOwner(db,'charity_requests',id);
   const current=await one(db,'SELECT project_id,related_project_id,kind,status,revision FROM charity_requests WHERE id=$1 FOR UPDATE',[id]);
@@ -366,8 +369,8 @@ function attachCharity(repo,pool){
  repo.charityParticipations=(uid,kind,offset)=>rows(pool,'SELECT '+participationFields+participationSource+
   ' WHERE c.user_id=$1 AND c.kind=$2 ORDER BY c.created_at DESC,c.id DESC LIMIT 21 OFFSET $3',[uid,kind,offset]);
  repo.charityOwnParticipation=(uid,id)=>one(pool,'SELECT '+participationFields+participationSource+' WHERE c.user_id=$1 AND c.id=$2',[uid,id]);
- repo.charityParticipationQueue=offset=>rows(pool,'SELECT '+participationFields+participationSource+
-  " ORDER BY (c.status IN ('submitted','accepted')) DESC,c.updated_at DESC,c.id DESC LIMIT 21 OFFSET $1",[offset]);
+ repo.charityParticipationQueue=(offset,id=null)=>rows(pool,'SELECT '+participationFields+participationSource+
+  " WHERE ($2::uuid IS NULL OR c.id=$2) ORDER BY (c.status IN ('submitted','accepted')) DESC,c.updated_at DESC,c.id DESC LIMIT 21 OFFSET $1",[offset,id]);
  repo.charitySetVolunteerIntake=(id,open,adminId)=>transaction(pool,async db=>{
   const p=await project(db,id,' FOR UPDATE');
   ensureOpen(p);

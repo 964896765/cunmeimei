@@ -5,6 +5,7 @@ function attachMaintenance(repo,pool){
   contribution_rewards:()=>repo.processContributionRewards(),
   expired_benefits:()=>repo.expireBenefits(),
   expired_industry:()=>repo.expireIndustry(),
+  expired_bookings:()=>repo.expireUnconfirmedBookings(),
   unavailable_industry_bookings:()=>repo.endUnavailableIndustryBookings(),
   expired_points_holds:()=>repo.releaseExpiredPointsHolds(),
   expired_ads:()=>repo.expireAdCampaigns(),

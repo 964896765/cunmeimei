@@ -207,6 +207,36 @@ test('unavailable industry supply closes pending bookings through worker, lists 
       await repo.cancelBooking(customer, fresh.id);
     });
 
+    await context.test('maintenance expires untouched holds and notifies original participants once', async () => {
+      const source=await supply();
+      const booking=await repo.createBooking(customer,input(source.serviceId));
+      await pool.query("UPDATE booking_requests SET hold_expires_at=now()-interval '1 second' WHERE id=$1",[booking.id]);
+      const first=await repo.expireUnconfirmedBookings();
+      assert.equal(first.processed,1);
+      assert.equal((await repo.expireUnconfirmedBookings()).processed,0);
+      const notices=(await pool.query("SELECT target_kind,user_id FROM user_notifications WHERE target_id=$1 AND body='预约等待超时'",[booking.id])).rows;
+      assert.equal(notices.filter(row=>row.target_kind==='booking'&&row.user_id===customer).length,1);
+      assert.equal(notices.filter(row=>row.target_kind==='merchant-booking-record'&&row.user_id===owner).length,1);
+      assert.equal((await repo.myBookings(customer,null,booking.id))[0].status,'expired');
+    });
+
+    await context.test('revoking an ordinary merchant cancels pending bookings but preserves confirmed history',async()=>{
+      const service=await repo.createMerchantService(owner,merchant.id,{publicationConsent:acceptedConsent(),
+        title:'普通资质变更测试',description:'核实主体资质失效以后普通预约也会结束',price:'80',imageIds:[]
+      });
+      await repo.reviewService(service.id,'published');
+      const pending=await repo.createBooking(customer,input(service.id));
+      const confirmed=await repo.createBooking(customer,input(service.id,'03'));
+      await repo.actOnMerchantBooking(owner,merchant.id,confirmed.id,'confirm');
+      await pool.query('UPDATE merchant_applications SET qualification_revoked_at=now() WHERE id=$1',[application.id]);
+      try{
+        assert.equal((await repo.myBookings(customer,null,pending.id))[0].status,'cancelled');
+        assert.equal((await repo.myMerchantBookings(owner,merchant.id,null,pending.id))[0].cancellationReason,cancellationReason);
+        assert.equal((await repo.myBookings(customer,null,confirmed.id))[0].status,'confirmed');
+        assert.equal((await repo.endUnavailableIndustryBookings()).processed,0);
+      }finally{await pool.query('UPDATE merchant_applications SET qualification_revoked_at=NULL WHERE id=$1',[application.id]);}
+    });
+
     await context.test('ordinary paused services preserve their existing pending bookings', async () => {
       const service = await repo.createMerchantService(owner, merchant.id,{publicationConsent:acceptedConsent(),
         title: '普通商家服务', description: '已存在服务暂停后的原预约仍可处理', price: '80', imageIds: []

@@ -67,8 +67,15 @@ test('geography provider without key is explicit and failed vendor responses nev
  const {provider}=require('../src/tencent-geography');
  await assert.rejects(provider('').reverse(23,113),{code:'GEOCODER_NOT_CONFIGURED'});
  await assert.rejects(provider('secret-fixture',async()=>{throw Error('secret-fixture GPS 23,113');}).reverse(23,113),e=>e.code==='GEOCODER_UNAVAILABLE'&&!/secret|23/.test(e.message));
- let calls=0;const p=provider('private-fixture',async url=>{calls++;return {ok:true,json:async()=>String(url).includes('district')?{status:0,result:[[{id:'441900',location:{lat:23.02,lng:113.75}},{id:'440100',location:{lat:23.13,lng:113.26}}]]}:{status:0,result:{ad_info:{adcode:'441900'}}}};});
- const result=await p.reverse(23.02,113.75);assert.equal(result.cityCode,'441900');assert.ok(result.nearby.some(x=>x.code==='440100'));await p.center('441900');assert.equal(calls,2,'city-center directory is cached');
+ let calls=0;const p=provider('private-fixture',async url=>{
+  calls++;assert.equal(url.pathname,'/ws/geocoder/v1/');
+  return {ok:true,json:async()=>({status:0,result:{ad_info:{adcode:'420602'}}})};
+ });
+ const result=await p.reverse(32.04,112.15);
+ assert.equal(result.cityCode,'420600');assert.equal(result.districtCode,'420602');
+ assert.ok(result.nearby.length>0);await p.center('420600');
+ assert.equal(calls,1,'nearby cities use the bundled administrative display centers');
+ await assert.rejects(provider('private-fixture',async()=>({ok:true,json:async()=>({status:0})})).reverse(32,112),{code:'GEOCODER_UNAVAILABLE'});
 });
 test('map marker clusters preserve underlying IDs and expose an exact selection after zoom',()=>{
  const build=require('../../miniprogram/utils/map-markers').markers,rows=[{id:'one',latitude:23,longitude:113,type:'service',title:'one'},{id:'two',latitude:23.001,longitude:113.001,type:'merchant',title:'two'}];

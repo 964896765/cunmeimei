@@ -210,9 +210,13 @@ test('personal administration and offline merchant review use PostgreSQL, role g
   assert.equal((await claimBooking({...claim('11'),clientKey:'renewal_test_booking_11'})).status,404);
   assert.equal(await repo.reviewService(pendingReview,'published'),false);
   assert.equal((await repo.myManagedMerchants(user))[0].qualificationCurrent,false);
-  assert.equal((await request('/api/v1/merchants/'+merchantId+'/bookings',{auth:{bearer:ownerToken}})).status,200);
   assert.equal((await bookingAction(pendingBooking.data.booking.id,'confirm')).data.error,'MERCHANT_RENEWAL_REQUIRED');
-  assert.equal((await bookingAction(pendingBooking.data.booking.id,'decline')).status,200);
+  const bookings=await request('/api/v1/merchants/'+merchantId+'/bookings',{auth:{bearer:ownerToken}});
+  assert.equal(bookings.status,200);
+  const ended=bookings.data.items.find(item=>item.id===pendingBooking.data.booking.id);
+  assert.equal(ended.status,'cancelled');
+  assert.equal(ended.cancellationReason,'industry_source_unavailable');
+  assert.equal((await bookingAction(pendingBooking.data.booking.id,'decline')).data.error,'STALE_BOOKING');
   assert.equal((await bookingAction(confirmedBooking.data.booking.id,'complete')).status,200);
   await assert.rejects(repo.createMerchantService(user,merchantId,{}),{code:'MERCHANT_RENEWAL_REQUIRED'});
   await assert.rejects(repo.editMerchantService(user,merchantId,published,{}),{code:'MERCHANT_RENEWAL_REQUIRED'});

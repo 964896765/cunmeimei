@@ -6,7 +6,7 @@
  </view>
  <view wx:if="{{claimSent}}" class="charity-callout" role="status">
   {{claimKind==='donation'?'凭证登记已提交，等待机构核验。':'报名已提交，等待机构确认安排。'}}
-  <button class="link" data-id="{{claimKind==='donation'?'donations':'volunteer'}}" bindtap="viewParticipationRecords">查看我的记录 ›</button>
+  <button class="link" bindtap="openLatestReceipt">查看本次记录 ›</button>
  </view>
  <block wx:elif="{{claimKind}}">
   <view class="notice">{{claimKind==='donation'?'完成机构渠道的捐助后，可提交机构凭证编号。票据由接收机构出具。':'说明能提供的服务和可参与的时间。机构确认安排后，才开始计算实际服务时长。'}}</view>

@@ -39,7 +39,8 @@
      <text>{{draft.length}} / 500</text>
     </view></view>
     <view class="feedback-form-row"><text>联系方式<text class="field-optional">（选填）</text></text><input class="field" value="{{feedbackContact}}" maxlength="120" bindinput="feedbackContactInput" disabled="{{busy}}" aria-label="可选联系方式" placeholder="手机号或邮箱，便于联系"/></view>
-    <view wx:if="{{pending}}" class="notice">此项目已有反馈正在处理，可在「我的爱心」查看进度。</view>
+    <view wx:if="{{latestReceipt}}" class="notice" role="status">反馈已提交。<button class="link" bindtap="openLatestReceipt">查看本次反馈</button></view>
+    <view wx:elif="{{pending}}" class="notice">此项目已有反馈正在处理，可在「我的爱心」查看进度。</view>
     <feedback-state wx:if="{{error||detailError||participationError}}" kind="error" compact="{{true}}" description="{{error||detailError||participationError}}" action-text="重试" bind:action="retryOversight"/>
     <view wx:elif="{{loading||detailLoading||participationBusy}}" class="notice">正在读取公益项目与办理状态…</view>
     <view wx:elif="{{ready&&!listed.length&&!detailId}}" class="notice">{{enabled?'未找到可选项目。请调整搜索条件。':'合作机构核验并公示项目后，可提交项目反馈。'}}</view>
@@ -78,7 +79,7 @@
    <view wx:elif="{{!enabled}}" class="charity-callout">爱心传递筹备中，建议提交将在模块开放后提供。</view>
    <view wx:elif="{{proposalSent}}" class="charity-callout" role="status">
     <view>用途建议已提交，等待审核。</view>
-    <button class="btn light" data-section="collection-records" bindtap="selectSection">查看我的筹集记录</button>
+    <button class="btn light" bindtap="openLatestReceipt">查看本次提议</button>
    </view>
    <block wx:else>
     <view wx:if="{{actionError}}" class="charity-error" role="alert">{{actionError}}</view>

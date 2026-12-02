@@ -13,8 +13,8 @@ function attachBookingSourceLifecycle(repo, pool) {
         SELECT booking.id, service.merchant_id
         FROM booking_requests booking
         JOIN service_catalog service ON service.id = booking.service_id
-        JOIN industry_service_links link ON link.service_id = service.id
         WHERE booking.status = 'pending_confirm'
+          AND booking.hold_expires_at > clock_timestamp()
           AND NOT public_service_source_ok(service.id)
           AND ($1::uuid[] IS NULL OR booking.id = ANY($1::uuid[]))
         ORDER BY booking.created_at, booking.id
@@ -58,6 +58,19 @@ function attachBookingSourceLifecycle(repo, pool) {
 
     return {processed: rows.length, bookingIds: rows.map(booking => booking.id)};
   });
+
+  repo.expireUnconfirmedBookings = async () => {
+    const result = await pool.query(`
+      WITH due AS (
+        SELECT id FROM booking_requests
+        WHERE status='pending_confirm' AND hold_expires_at<=clock_timestamp()
+        ORDER BY hold_expires_at, id LIMIT 100 FOR UPDATE SKIP LOCKED
+      )
+      UPDATE booking_requests b SET status='expired',updated_at=clock_timestamp()
+      FROM due WHERE b.id=due.id AND b.status='pending_confirm'
+    `);
+    return {processed: result.rowCount};
+  };
 
   // Lists and original-request recovery use the same terminal state as the worker.
   for (const method of ['myBookings', 'myMerchantBookings', 'readBookingSubmission', 'createBooking']) {

@@ -4,7 +4,7 @@ let pending=null,phone=null,returning='',resumed=null;
 const error=(code,message)=>Object.assign(Error(message),{code});
 function current(){return typeof getCurrentPages==='function'?getCurrentPages().slice(-1)[0]:null;}
 const allowedRoute=route=>route==='charity/index'||/^pages\/[a-z-]+\/index$/.test(route);
-function origin(){const page=current();let route=page?.route||'pages/me/index';if(!allowedRoute(route)||['pages/login/index','pages/legal/index'].includes(route))route='pages/me/index';const safe={};for(const [k,v]of Object.entries(page?.options||{}))if(['id','categoryId','projectId','own','target','merchantId','tab','type','cityCode','districtCode','reportId','focusId','restore','draftId','sourceKind','sourceId'].includes(k)&&typeof v==='string'&&v.length<=128)safe[k]=v;
+function origin(){const page=current();let route=page?.route||'pages/me/index';if(!allowedRoute(route)||['pages/login/index','pages/legal/index'].includes(route))route='pages/me/index';const safe={};for(const [k,v]of Object.entries(page?.options||{}))if(['id','categoryId','projectId','own','target','merchantId','tab','type','cityCode','districtCode','recordId','reportId','focusId','restore','draftId','sourceKind','sourceId'].includes(k)&&typeof v==='string'&&v.length<=128)safe[k]=v;
  if(route==='pages/my-posts/index'&&page?.options?.from==='publish')safe.from='publish';
  if(route==='pages/industry/index'&&['dealings','materials','progress','aftercare'].includes(page?.options?.group))safe.group=page.options.group;
  if(route==='pages/business/index'&&['all','active','closed','disputed'].includes(page?.options?.filter))safe.filter=page.options.filter;

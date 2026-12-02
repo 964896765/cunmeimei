@@ -361,6 +361,12 @@ test('PostgreSQL charity isolates access, voting, requests and verified ledger e
   assert.equal((await update(8,'confirmed')).data.item.status,'confirmed');
   assert.equal((await update(8,'confirmed')).status,409);
   const {item}= (await request(ownerRoute,{token:late})).data;
+  const exact=ops+'/requests?q='+item.id;
+  assert.equal((await request(exact,{admin:ordinary})).status,403);
+  assert.equal((await request(ops+'/requests?q=invalid',{admin})).status,400);
+  const archive=await request(exact,{admin});
+  assert.equal(archive.status,200);assert.deepEqual(archive.data.items.map(record=>record.id),[item.id]);
+  assert.deepEqual(archive.data.items[0].timeline,item.timeline);
   assert.deepEqual(item.timeline.map(x=>x.action),['referred','supplement_required','supplemented','referred','fulfilled','delivery_issue','fulfilled','confirmed']);
   const uid=(await pool.query('SELECT user_id FROM charity_requests WHERE id=$1',[item.id])).rows[0].user_id;
   const privateNotices=(await pool.query("SELECT title,body FROM user_notifications WHERE user_id=$1 AND target_kind='charity' AND target_id=$2",[uid,item.id])).rows;
@@ -385,6 +391,9 @@ test('PostgreSQL charity isolates access, voting, requests and verified ledger e
   assert.equal((await review(signupId,{status:'accepted',revision:1})).status,200);
   assert.equal((await review(signupId,{status:'verified',revision:2,minutes:90,occurredOn,confirmed:true})).status,200);
   assert.equal((await request(route+'/'+signupId,{token:second})).status,404);
+  const participationPath=ops+'/participations?q='+signupId;
+  assert.equal((await request(participationPath,{admin:ordinary})).status,403);
+  assert.deepEqual((await request(participationPath,{admin})).data.items.map(item=>item.id),[signupId]);
   const receipt={projectId:statementId,kind:'donation',reference:'INSTITUTION-RECEIPT-01',note:'已收到接收机构出具的凭证',consent:true};
   assert.equal((await request(route,post({...receipt,reference:'13912345678'},{token:first}))).status,400);
   assert.equal((await gated(route,post(receipt,{token:first}))).status,409);
