@@ -56,8 +56,18 @@ async function probeLoginApi(origin,fetcher=fetch){
  }));
  return {ok:failures.length===0,errors:failures.sort()};
 }
+async function probeGeographyApi(origin,fetcher=fetch){
+ try{
+  const route='/api/v1/geo/reverse?latitude=32.01&longitude=112.13';
+  const response=await fetcher(new URL(route,origin),{redirect:'error',signal:AbortSignal.timeout(8000)});
+  const result=await response.json();
+  const ok=response.ok&&result.cityCode==='420600';
+  const errors=ok?[]:[result.error==='GEOCODER_NOT_CONFIGURED'?'GEOCODER_NOT_CONFIGURED':'XIANGYANG_GEOCODER_UNAVAILABLE'];
+  return {ok,errors,status:response.status};
+ }catch{return {ok:false,errors:['XIANGYANG_GEOCODER_UNAVAILABLE']};}
+}
 async function main(){
- const {values,positionals}=parseArgs({allowPositionals:true,options:{'probe-login':{type:'boolean'}}});
+ const {values,positionals}=parseArgs({allowPositionals:true,options:{'probe-login':{type:'boolean'},'probe-geography':{type:'boolean'}}});
  if(positionals.length>1)throw Error('Specify at most one release project directory.');
  const root=positionals[0]?path.resolve(positionals[0]):path.resolve(__dirname,'..');
  const project=JSON.parse(fs.readFileSync(path.join(root,'project.config.json'),'utf8'));
@@ -66,11 +76,15 @@ async function main(){
  const privateProject=fs.existsSync(privatePath)?JSON.parse(fs.readFileSync(privatePath,'utf8')):{};
  const configuration=checkWxRelease(project,runtime,privateProject);
  const sourcePackages=checkPackageSizes(project,root);
- const loginApi=values['probe-login']&&configuration.ok?await probeLoginApi(runtime.apiBaseUrl):null;
- const errors=[...configuration.errors,...(sourcePackages.ok?[]:['SOURCE_PACKAGE_SIZE_LIMIT_EXCEEDED']),...(loginApi?.errors||[])];
- const report={ok:errors.length===0,errors,sourcePackages,...(loginApi?{loginApi}:{})};
+ const [loginApi,geographyApi]=await Promise.all([
+  values['probe-login']&&configuration.ok?probeLoginApi(runtime.apiBaseUrl):null,
+  values['probe-geography']&&configuration.ok?probeGeographyApi(runtime.apiBaseUrl):null
+ ]);
+ const errors=[...configuration.errors,...(sourcePackages.ok?[]:['SOURCE_PACKAGE_SIZE_LIMIT_EXCEEDED']),
+  ...(loginApi?.errors||[]),...(geographyApi?.errors||[])];
+ const report={ok:errors.length===0,errors,sourcePackages,...(loginApi?{loginApi}:{}),...(geographyApi?{geographyApi}:{})};
  console.log(JSON.stringify(report,null,2));
  if(!report.ok)process.exitCode=1;
 }
 if(require.main===module)main().catch(error=>{console.error(error.message);process.exitCode=1;});
-module.exports={checkWxRelease,checkPackageSizes,probeLoginApi};
+module.exports={checkWxRelease,checkPackageSizes,probeLoginApi,probeGeographyApi};

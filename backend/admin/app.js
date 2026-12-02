@@ -338,6 +338,8 @@ let merchantIntake,mapDirectory,reportDirectory,privacyDirectory;
 function resetOperationsDirectories(){
  merchantIntake?.reset();mapDirectory?.reset();reportDirectory?.reset();privacyDirectory?.reset();
  el('task-detail')?.replaceChildren();
+ const geoCheck=el('geocoder-check');if(geoCheck)geoCheck.disabled=false;
+ const geoResult=el('geocoder-result');if(geoResult)geoResult.textContent='';
  el('publication-record-search')?.reset();
  el('publication-record-result')?.replaceChildren();
 }
@@ -540,6 +542,22 @@ mapDirectory=operatorDirectory('map-directory',{path:'/admin/api/map-locations',
   const status=item.eligible?(item.approved?'已登记公开点位':item.approved===false?'点位已撤下':'待登记点位'):'原内容已停止公开';
   row(root,item.title,(item.kind==='merchant'?'商家':'预约服务')+' · '+status+(item.district?' · '+item.district:''),item.id).append(button('查看点位',open));
  },drawDetail:mapLocationEditor});
+el('geocoder-check').addEventListener('click',async()=>{
+ const control=el('geocoder-check'),output=el('geocoder-result'),session=csrf;
+ if(control.disabled||!canAdmin('operations'))return;
+ control.disabled=true;output.textContent='正在测试襄阳定位解析…';
+ try{
+  const result=await api('/admin/api/map-locations/geocoder-check','POST',{});
+  if(session!==csrf)return;
+  const stage={timeout:'腾讯地图响应超时',connection:'连接腾讯地图失败',http:'腾讯地图 HTTP 请求失败',response:'腾讯地图响应内容异常',provider:'腾讯地图拒绝本次解析'};
+  const detail=Number.isInteger(result.providerStatus)?'，腾讯状态码 '+result.providerStatus:
+   Number.isInteger(result.httpStatus)?'，HTTP '+result.httpStatus:'';
+  output.textContent=result.ok?'定位解析正常 · '+[result.cityName,result.districtName].filter(Boolean).join(' · '):
+   result.error==='GEOCODER_NOT_CONFIGURED'?'服务器尚未配置腾讯地图服务':
+   (stage[result.stage]||'测试坐标未解析到襄阳')+detail;
+ }catch(error){if(session===csrf)output.textContent=error.message;}
+ finally{if(session===csrf)control.disabled=false;}
+});
 reportDirectory=operatorDirectory('report-directory',{path:'/admin/api/report-records',paging:'cursor',permission:()=>canAdmin('operations'),
  drawRow(root,item,open){
   row(root,reportSources[item.source]+' · '+reportStates[item.status],directoryTime(item.createdAt),item.id).append(button('查看举报记录',open));

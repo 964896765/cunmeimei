@@ -29,7 +29,7 @@ function taskPermission(kind) {
 // Every admin route must have an explicit method and path entry. New routes fail closed.
 const routes = [
   ['GET', /^\/admin\/api\/charity\/(projects|requests|participations|report|projects\/[0-9a-f-]{36}\/ballots)$/i, 'charity'],
-  ['POST', /^\/admin\/api\/charity\/(projects|projects\/[0-9a-f-]{36}\/(ledger|close|volunteer-intake|statement-preview|statement-publish)|(?:requests|ballots|participations)\/[0-9a-f-]{36}\/review)$/i, 'charity'],
+  ['POST', /^\/admin\/api\/charity\/(projects|projects\/[0-9a-f-]{36}\/(ledger|close|volunteer-intake|statement-preview|statement-publish|verification)|(?:requests|ballots|participations)\/[0-9a-f-]{36}\/review)$/i, 'charity'],
   ['GET', /^\/admin\/api\/accounts$/, 'administrator-management'],
   ['GET', /^\/admin\/api\/trust\/classification\/C\d{2}G\d{2}S\d{2}$/, 'session'],
   ['POST', /^\/admin\/api\/accounts$/, 'administrator-management'],
@@ -78,7 +78,7 @@ const routes = [
     'operations'
   ],
   ['GET', /^\/admin\/api\/map-locations(?:\/[0-9a-f-]{36})?$/i, 'operations'],
-  ['POST', /^\/admin\/api\/map-locations\/[0-9a-f-]{36}\/withdraw$/i, 'operations'],
+  ['POST', /^\/admin\/api\/map-locations\/(?:[0-9a-f-]{36}\/withdraw|geocoder-check)$/i, 'operations'],
   ['PUT', /^\/admin\/api\/map-locations\/[0-9a-f-]{36}$/i, 'operations'],
   [
     'POST',

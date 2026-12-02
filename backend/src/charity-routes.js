@@ -16,9 +16,10 @@ async function charityRoutes({req,res,p,m,url,repo,user,admin,body,json,enabled,
   return (page-1)*20;
  };
  const checkOpen=()=>{if(!enabled||!repo.charityProjects)policy.fail('CHARITY_PREPARING','爱心传递正在筹备，合作机构核验通过后开放',409);};
+ const requirePublicProject=async id=>{if(requireVerification)await repo.assertCharityProjectVerified(id);};
  const publicProject=({donationOrigin,...item})=>{
   const origin=donationOrigin||(item.donationUrl?new URL(item.donationUrl).origin:null);
-  const canClaimDonation=!!origin&&(!approvedOrigins||approvedOrigins.includes(origin));
+  const canClaimDonation=!!item.donationUrl&&!!origin&&(!approvedOrigins||approvedOrigins.includes(origin));
   return {...item,canClaimDonation,donationUrl:canClaimDonation?item.donationUrl:null};
  };
  if(p===root+'/projects'&&m==='GET'){
@@ -30,8 +31,8 @@ async function charityRoutes({req,res,p,m,url,repo,user,admin,body,json,enabled,
   const start=offset();
   const includeOverview=section==='projects'&&url.searchParams.get('overview')==='1';
   const [items,overview]=ready?await Promise.all([
-   repo.charityProjects(start,section,approvedOrigins,{status,keyword,category}),
-   includeOverview?repo.charityOverview():null
+   repo.charityProjects(start,section,approvedOrigins,{status,keyword,category,requireVerification}),
+   includeOverview?repo.charityOverview(requireVerification):null
   ]):[[],null];
   return send({enabled:ready,aidKinds:policy.aidKinds,voteChoices:policy.voteChoices,...pageOf(items.map(publicProject)),...(includeOverview?{overview}:{})});
  }
@@ -42,7 +43,7 @@ async function charityRoutes({req,res,p,m,url,repo,user,admin,body,json,enabled,
    policy.fail('CHARITY_FILTER','请核对明细筛选条件');
   const start=offset(),ready=enabled&&!!repo.charityProjects;
   if(!ready)return send({enabled:false,totals:null,...pageOf([])});
-  const {totals,metadata,items}=await repo.charityLedger(start,projectId,kind,period==='all'?null:Number(period));
+  const {totals,metadata,items}=await repo.charityLedger(start,projectId,kind,period==='all'?null:Number(period),requireVerification);
   return send({enabled:true,totals,metadata,...pageOf(items)});
  }
  if(!repo.charityProjects)policy.fail('CHARITY_DATABASE','公益模块需要持久化数据库',503);
@@ -71,12 +72,13 @@ async function charityRoutes({req,res,p,m,url,repo,user,admin,body,json,enabled,
  if(p===root+'/my-participation'&&m==='POST'){
   checkOpen();
   const uid=await user(req),value=policy.participation(await body(req));
+  await requirePublicProject(value.projectId);
   const item=await repo.charityParticipate(uid,value,approvedOrigins);
   return send({item},item.replayed?200:201);
  }
  if(p===root+'/my-follows'&&m==='GET'){
   const uid=await user(req),start=offset();
-  return send(enabled?pageOf((await repo.charityFollows(uid,start)).map(publicProject)):pageOf([]));
+  return send(enabled?pageOf((await repo.charityFollows(uid,start,requireVerification)).map(publicProject)):pageOf([]));
  }
  if(p===root+'/my-votes'&&m==='GET'){
   const items=await repo.charityOwnVotes(await user(req),offset());
@@ -109,21 +111,28 @@ async function charityRoutes({req,res,p,m,url,repo,user,admin,body,json,enabled,
   const action=parts[6];
   if(parts.length===6&&m==='GET'){
    checkOpen();
+   await requirePublicProject(id);
    const {item,ledger}=await repo.charityDetails(id,offset());
    return send({item:publicProject(item),ledger:pageOf(ledger)});
   }
-  if(parts.length===7&&m==='GET'&&action==='participation')
-   return send(await repo.charityApplied(id,await user(req)));
+  if(parts.length===7&&m==='GET'&&action==='participation'){
+   checkOpen();
+   const uid=await user(req);
+   await requirePublicProject(id);
+   return send(await repo.charityApplied(id,uid));
+  }
   if(parts.length===7&&m==='POST'&&action==='follow'){
    checkOpen();
    const uid=await user(req),input=await body(req);
    policy.fields(input,['followed']);
    if(typeof input.followed!=='boolean')policy.fail('CHARITY_FOLLOW','请确认是否关注项目');
+   if(input.followed)await requirePublicProject(id);
    return send(await repo.charityFollow(id,uid,input.followed));
   }
   if(parts.length===7&&m==='POST'&&['vote','request'].includes(action)){
    checkOpen();
    const uid=await user(req),input=await body(req);
+   await requirePublicProject(id);
    if(action==='request')return send({item:await repo.charityRequest(id,uid,policy.request(input))},201);
    policy.fields(input,['choice']);
    if(!Object.hasOwn(policy.voteChoices,input.choice))policy.fail('CHARITY_VOTE','请选择一个公益用途');
@@ -135,7 +144,7 @@ async function charityRoutes({req,res,p,m,url,repo,user,admin,body,json,enabled,
   const session=admin(req);
   if(!session.accountId)policy.fail('CHARITY_ADMIN','请使用获授权的个人公益管理账号',403);
   if(p===adminRoot+'/projects'){
-   if(m==='GET')return send({...pageOf(await repo.charityProjects(offset())),enabled,
+   if(m==='GET')return send({...pageOf(await repo.charityProjects(offset(),null,null,{includeVerification:true})),enabled,
     fundraisingChannels:approvedOrigins?.length??null,requireVerification});
    if(m==='POST')return send({item:await repo.charityCreate(policy.project(await body(req),approvedOrigins,requireVerification),session.accountId)},201);
   }
@@ -159,6 +168,13 @@ async function charityRoutes({req,res,p,m,url,repo,user,admin,body,json,enabled,
    return send(pageOf(items.map(item=>({...item,label:policy.voteChoices[item.choice]}))));
   }
   if(uuid(id)&&parts.length===7&&m==='POST'){
+   if(parts[4]==='projects'&&parts[6]==='verification'){
+    const value=await body(req);
+    policy.fields(value,['verificationReference','confirmed']);
+    if(value.confirmed!==true)policy.fail('CHARITY_CONFIRMATION','请确认已核验机构资质、合作授权和项目公示资料');
+    const reference=require('./trust-policy').reference(value.verificationReference);
+    return send({item:await repo.charityVerifyProject(id,reference,session.accountId)});
+   }
    if(parts[4]==='projects'&&parts[6]==='volunteer-intake'){
     const value=await body(req);
     policy.fields(value,['open','confirmed']);
@@ -175,8 +191,12 @@ async function charityRoutes({req,res,p,m,url,repo,user,admin,body,json,enabled,
     return send({item:await repo.charityAppend(id,policy.ledger(await body(req)),session.accountId)},201);
    if(parts[4]==='projects'&&parts[6]==='close')
     return send({item:await repo.charityClose(id,policy.outcome(await body(req)),session.accountId)});
-   if(parts[4]==='requests'&&parts[6]==='review')
-    return send({item:await repo.charityReview(id,policy.review(await body(req)),session.accountId)});
+   if(parts[4]==='requests'&&parts[6]==='review'){
+    const review=policy.review(await body(req));
+    if(review.matchedProjectId)await requirePublicProject(review.matchedProjectId);
+    if(review.relatedProjectId)await requirePublicProject(review.relatedProjectId);
+    return send({item:await repo.charityReview(id,review,session.accountId)});
+   }
    if(parts[4]==='ballots'&&parts[6]==='review')
     return send({item:await repo.charityReviewBallot(id,policy.ballotReview(await body(req)),session.accountId)});
   }

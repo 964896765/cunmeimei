@@ -156,6 +156,17 @@ function createApp({repo,areas,charityEnabled=false,charityFundraisingOrigins=nu
    if(!repo.listPublicLocations)fail(503,'MAP_UNAVAILABLE','地图检索暂不可用');const page=Number(rawPage),rows=await repo.listPublicLocations({...box,cityCode,districtCode,type,q,categoryId,...filters,refinements,limit:51,offset:(page-1)*50,includeTest:testData(req)});
    return json(res,200,{items:rows.slice(0,50).map(({totalCount,...item})=>item),total:rows[0]?.totalCount||0,pagination:{page,hasMore:rows.length>50},policy:'verified_public_business_only'});
   }
+  if(p==='/admin/api/map-locations/geocoder-check'&&m==='POST'){
+   admin(req);limitGeo(req);
+   const sample=geography.centerForCity(geography.serviceCity.code);
+   try{
+    const place=await geoProvider.reverse(sample.latitude,sample.longitude);
+    return json(res,200,{ok:place.cityCode===geography.serviceCity.code,cityCode:place.cityCode,cityName:place.cityName,districtName:place.districtName});
+   }catch(error){
+    if(!(error instanceof ApiError))throw error;
+    return json(res,200,{ok:false,error:error.code,...error.geocoder});
+   }
+  }
   if(p==='/admin/api/map-locations'&&m==='GET'){
    admin(req);
    const kind=url.searchParams.get('kind')||'',page=Number(url.searchParams.get('page')||1),q=text(url.searchParams.get('q')||'',80);
@@ -667,7 +678,7 @@ function createApp({repo,areas,charityEnabled=false,charityFundraisingOrigins=nu
    else fail(400,'INVALID_STATUS','审核动作不允许');if(!ok)fail(409,'STALE_REVIEW','审核状态已变化或记录不存在');return json(res,200,{ok:true});
   }
   fail(404,'NOT_FOUND','接口不存在');
- }catch(err){if(err.code==='P0001'&&err.message==='MEMORIAL_PORTRAIT_RESERVED')err=new ApiError(400,'MEMORIAL_PORTRAIT_RESERVED','纪念照片请通过纪念馆资料管理');if(err.code==='P0001'&&['ACCOUNT_INACTIVE','ACCOUNT_CLOSED'].includes(err.message))err=new ApiError(403,err.message,'账号已关闭或受限，请重新登录确认状态');if(!res.headersSent){if(!(err instanceof ApiError))console.error('[api-error]',{requestId,name:err.name,code:/^[A-Z0-9_]{1,40}$/.test(err.code||'')?err.code:'INTERNAL_ERROR'});json(res,err.status||500,{error:err.code||'SERVER_ERROR',message:err instanceof ApiError?err.message:'服务器内部错误'});}else res.end();}}
+ }catch(err){if(err.code==='P0001'&&err.message==='MEMORIAL_PORTRAIT_RESERVED')err=new ApiError(400,'MEMORIAL_PORTRAIT_RESERVED','纪念照片请通过纪念馆资料管理');if(err.code==='P0001'&&['ACCOUNT_INACTIVE','ACCOUNT_CLOSED'].includes(err.message))err=new ApiError(403,err.message,'账号已关闭或受限，请重新登录确认状态');if(!res.headersSent){if(production&&err.geocoder)console.warn(JSON.stringify({event:'geocoder_failed',requestId,...err.geocoder}));if(!(err instanceof ApiError))console.error('[api-error]',{requestId,name:err.name,code:/^[A-Z0-9_]{1,40}$/.test(err.code||'')?err.code:'INTERNAL_ERROR'});json(res,err.status||500,{error:err.code||'SERVER_ERROR',message:err instanceof ApiError?err.message:'服务器内部错误'});}else res.end();}}
  const server=http.createServer(handler);
  // Bound slow connections; a reverse proxy should enforce its own upload and IP limits.
  server.requestTimeout=15000;server.headersTimeout=20000;server.keepAliveTimeout=5000;

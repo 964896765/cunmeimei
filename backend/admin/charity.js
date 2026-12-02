@@ -181,16 +181,23 @@ function charityStatementPanel(route){
   download,file,source,preview,output);
  return panel;
 }
-function charityProjectCard(project){
+function charityProjectCard(project,requireVerification){
  const card=cell('article','','card');
- card.append(cell('p','项目编号 '+project.id,'muted'));
  const route=charityRoot+'/projects/'+project.id;
+ card.append(cell('h3',project.title),cell('p',project.partner+' · '+(project.status==='open'?'进行中':'已结项')),
+  cell('p','项目编号 '+project.id,'muted'));
+ const verificationStatus=project.verified?'已登记项目核验工单':
+  requireVerification?'待核验，项目及账本暂不公示':'尚未登记项目核验';
+ card.append(cell('p',verificationStatus,'muted'));
+ if(!project.verified)card.append(charityForm([
+  ['verificationReference','机构资质、合作授权与项目核验工单号'],
+  ['confirmed','已核对机构资质、合作授权和项目公示资料','checkbox']
+ ],'登记项目核验',data=>api(route+'/verification','POST',data)));
  if(project.status==='open')card.append(charityForm([
   ['open','志愿报名状态','select',project.volunteerOpen?{true:'开放报名',false:'暂停报名'}:{false:'暂停报名',true:'开放报名'}],
   ['confirmed','已核对机构的报名、安排和时长核验流程','checkbox']
  ],'更新志愿报名',data=>api(route+'/volunteer-intake','POST',{open:data.open==='true',confirmed:data.confirmed})));
- card.append(cell('h3',project.title),cell('p',project.partner+' · '+(project.status==='open'?'进行中':'已结项')),
-  cell('p','入账 '+charityMoney(project.receiptCents)+' · 支出 '+charityMoney(project.expenseCents)));
+ card.append(cell('p','入账 '+charityMoney(project.receiptCents)+' · 支出 '+charityMoney(project.expenseCents)));
  const deadline=project.voteEndsAt?charityTime(project.voteEndsAt):'随项目结项';
  const ballots=Object.values(project.voteTotals).reduce((total,count)=>total+count,0);
  card.append(cell('p',(project.voteOpen?'投票中':'投票已截止')+' · '+ballots+' 票 · 截止 '+deadline));
@@ -330,7 +337,7 @@ async function loadCharityConsole(){
  }));
  create.insertBefore(cell('p','新登记的项目默认开放七天投票。投票结果供合作机构确定公益用途时参考。','muted'),create.lastElementChild);
  root.append(charityReportPanel(),create);
- charityList(root,'projects','公益项目',projects.items,projects.hasMore,charityProjectCard);
+ charityList(root,'projects','公益项目',projects.items,projects.hasMore,item=>charityProjectCard(item,projects.requireVerification));
  charityList(root,'requests','援助、建议与监督',requests.items,requests.hasMore,charityRequestCard);
  charityList(root,'participations','捐助凭证与志愿服务',participations.items,participations.hasMore,charityParticipationCard);
 }

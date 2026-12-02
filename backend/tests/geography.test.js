@@ -67,6 +67,10 @@ test('geography provider without key is explicit and failed vendor responses nev
  const {provider}=require('../src/tencent-geography');
  await assert.rejects(provider('').reverse(23,113),{code:'GEOCODER_NOT_CONFIGURED'});
  await assert.rejects(provider('secret-fixture',async()=>{throw Error('secret-fixture GPS 23,113');}).reverse(23,113),e=>e.code==='GEOCODER_UNAVAILABLE'&&!/secret|23/.test(e.message));
+ await assert.rejects(provider('private-fixture',async()=>({ok:true,json:async()=>({
+  status:110,message:'sensitive fixture from provider'
+ })})).reverse(32,112),error=>error.code==='GEOCODER_UNAVAILABLE'&&
+  error.geocoder.stage==='provider'&&error.geocoder.providerStatus===110&&!error.message.includes('fixture'));
  let calls=0;const p=provider('private-fixture',async url=>{
   calls++;assert.equal(url.pathname,'/ws/geocoder/v1/');
   return {ok:true,json:async()=>({status:0,result:{ad_info:{adcode:'420602'}}})};
@@ -94,6 +98,14 @@ test('map HTTP validates scope and protects location writes before touching repo
   for(const suffix of ['&days=8','&days=','&images=fake','&publisher=phone_verified','&sort=price_low'])assert.equal((await fetch(base+'/api/v1/map'+query+suffix)).status,400);
   assert.equal((await fetch(base+'/api/v1/map'+query.replace('441900','999999'))).status,400);
   assert.equal((await fetch(base+'/api/v1/geo/reverse?latitude=23&longitude=113')).status,503);
+  const diagnostic=base+'/admin/api/map-locations/geocoder-check';
+  assert.equal((await fetch(diagnostic,{method:'POST'})).status,401);
+  const login=await fetch(base+'/admin/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:'unit-admin-long-password',role:'operator'})});
+  assert.equal(login.status,200);
+  const cookie=login.headers.get('set-cookie').split(';')[0],{csrf}=await login.json();
+  assert.equal((await fetch(diagnostic,{method:'POST',headers:{Cookie:cookie}})).status,403);
+  const testResult=await fetch(diagnostic,{method:'POST',headers:{Cookie:cookie,'X-CSRF-Token':csrf}});
+  assert.deepEqual(await testResult.json(),{ok:false,error:'GEOCODER_NOT_CONFIGURED'});
   assert.equal((await fetch(base+'/admin/api/map-locations/11111111-1111-4111-8111-111111111111',{method:'PUT',headers:{'Content-Type':'application/json'},body:'{}'})).status,401);
  }finally{await new Promise(r=>app.close(r));}
 });

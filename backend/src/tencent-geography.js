@@ -8,6 +8,11 @@ function distance(a,b){
  const value=Math.sin(lat/2)**2+Math.cos(a.latitude*radians)*Math.cos(b.latitude*radians)*Math.sin(lng/2)**2;
  return 6371*2*Math.asin(Math.min(1,Math.sqrt(value)));
 }
+function unavailable(stage,details={}){
+ const error=new ApiError(502,'GEOCODER_UNAVAILABLE','地理服务暂不可用，请手动选择城市');
+ error.geocoder={stage,...details};
+ return error;
+}
 function provider(key,fetcher=global.fetch){
  return {
   async center(code){
@@ -20,15 +25,16 @@ function provider(key,fetcher=global.fetch){
    if(!key)throw new ApiError(503,'GEOCODER_NOT_CONFIGURED','自动定位解析尚未配置，可手动选择城市');
    const url=new URL('https://apis.map.qq.com/ws/geocoder/v1/');
    url.search=new URLSearchParams({location:latitude+','+longitude,get_poi:'0',key}).toString();
-   let result;
-   try{
-    const response=await fetcher(url,{signal:AbortSignal.timeout(6000)});
-    if(!response.ok)throw Error();
-    const data=await response.json();
-    if(data.status!==0||!data.result?.ad_info?.adcode)throw Error();
-    result=data.result;
-   }catch{throw new ApiError(502,'GEOCODER_UNAVAILABLE','地理服务暂不可用，请手动选择城市');}
-   const raw=String(result.ad_info.adcode),city=geo.cityForCode(raw);
+   const signal=AbortSignal.timeout(6000);
+   let response,data;
+   try{response=await fetcher(url,{signal,redirect:'error'});}
+   catch{throw unavailable(signal.aborted?'timeout':'connection');}
+   if(!response.ok)throw unavailable('http',{httpStatus:response.status});
+   try{data=await response.json();}
+   catch{throw unavailable(signal.aborted?'timeout':'response');}
+   if(Number.isSafeInteger(data?.status)&&data.status!==0)throw unavailable('provider',{providerStatus:data.status});
+   if(data?.status!==0||!data.result?.ad_info?.adcode)throw unavailable('response');
+   const raw=String(data.result.ad_info.adcode),city=geo.cityForCode(raw);
    if(!city)throw new ApiError(422,'CITY_OUTSIDE_CATALOG','定位城市不在当前已核验目录中，请手动选择');
    const district=geo.findDistrict(raw);
    const nearby=displayCenters.filter(center=>center.code!==city.code)

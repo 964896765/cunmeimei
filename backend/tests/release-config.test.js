@@ -54,6 +54,20 @@ test('first login probe requires database readiness and official login capabilit
  assert.deepEqual(incomplete,{ok:false,errors:['API_NOT_READY','WECHAT_LOGIN_NOT_READY']});
 });
 
+test('Xiangyang release probe requires the correct district-level city result',async()=>{
+ const {probeGeographyApi}=require('../../scripts/check_wx_release');
+ const origin='https://api.example.cn';
+ const run=async (status,body)=>probeGeographyApi(origin,async (url,options)=>{
+  assert.equal(url.origin,origin);
+  assert.equal(url.pathname,'/api/v1/geo/reverse');
+  assert.equal(options.redirect,'error');
+  return {ok:status===200,status,json:async()=>body};
+ });
+ assert.deepEqual(await run(200,{cityCode:'420600'}),{ok:true,errors:[],status:200});
+ assert.deepEqual((await run(200,{cityCode:'441900'})).errors,['XIANGYANG_GEOCODER_UNAVAILABLE']);
+ assert.deepEqual((await run(503,{error:'GEOCODER_NOT_CONFIGURED'})).errors,['GEOCODER_NOT_CONFIGURED']);
+});
+
 test('independent admin site serves every script and stylesheet referenced by its entry point',()=>{
  const fs=require('node:fs'),path=require('node:path');
  const root=path.resolve(__dirname,'../..');
