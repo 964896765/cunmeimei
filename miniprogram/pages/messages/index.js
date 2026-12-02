@@ -109,7 +109,10 @@ Page({
     require('../../utils/report-navigation').open(n.targetKind==='report-record'?n.targetId:undefined);return;
    }
    if(n.targetKind==='home-report'){wx.navigateTo({url:'/pages/information/index?reportId='+encodeURIComponent(n.targetId)});return;}
-   if(n.targetKind==='commerce'||n.targetKind==='promotion'){wx.navigateTo({url:'/pages/commerce/index?tab='+(n.targetKind==='promotion'?'promotion':'orders')+'&focusId='+encodeURIComponent(n.targetId)});return;}
+   if(['commerce','promotion','promotion-advertiser'].includes(n.targetKind)){
+    const tab=n.targetKind==='commerce'?'orders':'promotion';
+    wx.navigateTo({url:'/pages/commerce/index?tab='+tab+'&focusId='+encodeURIComponent(n.targetId)+(n.targetKind==='promotion-advertiser'?'&focusKind=advertiser':'')});return;
+   }
    if(n.targetKind==='businesscase'){wx.navigateTo({url:'/pages/business/index?id='+encodeURIComponent(n.targetId)});return;}
    if(['charity','charity-donation','charity-volunteer'].includes(n.targetKind)){
     const tab=n.targetKind==='charity-donation'?'donations':n.targetKind==='charity-volunteer'?'volunteer':'requests';

@@ -50,6 +50,11 @@ test('real PostgreSQL redemption, promotion and industry workspaces',{skip:!proc
    const current=(await repo.benefitOffers())[0];assert.equal(current.stock,1);const buy=await req('/api/v1/benefit-orders','POST',{offerId:offer.id,offerRevision:current.revision,expectedCost:5,clientKey:'benefit_fulfil_fixture_0001'},owner);assert.equal(buy.status,201);const id=buy.data.order.id;
    assert.equal((await req('/api/v1/benefit-orders/'+id+'/cancel','POST',{revision:1},other)).status,404);assert.equal((await req('/admin/api/commerce/orders/'+id,'POST',{status:'fulfilled',revision:1,response:'隔离核销夹具说明记录'},operator)).status,400);
    const v={status:'fulfilled',revision:1,response:'隔离测试已核对实际交付',fulfilment:'隔离夹具核销凭据，仅本人可见 TEST-ONLY',confirmed:true};assert.equal((await req('/admin/api/commerce/orders/'+id,'POST',v,operator)).status,200);assert.equal((await req('/admin/api/commerce/orders/'+id,'POST',v,operator)).status,200);assert.equal((await repo.pointsAccount(owner.userId)).available,95);assert.equal((await repo.pointsAccount(owner.userId)).spent,5);assert.equal((await req('/api/v1/me/benefit-orders','GET',undefined,other)).data.items.some(x=>x.fulfilment?.includes('TEST-ONLY')),false);
+   const record='/api/v1/me/benefit-orders/'+id,adminRecord='/admin/api/commerce/orders/'+id;
+   assert.equal((await req(record,'GET',undefined,owner)).data.item.fulfilment,v.fulfilment);
+   assert.equal((await req(record,'GET',undefined,other)).status,404);
+   assert.equal((await req(adminRecord,'GET',undefined,operator)).data.item.status,'fulfilled');
+   assert.equal((await req(adminRecord,'GET',undefined,verifier)).status,403);
   });
   await t.test('expiry releases points and stock and refuses late fulfilment',async()=>{
    const newOffer=await repo.saveBenefitOffer(null,{...offerInput,stock:1},'fixture');const o=await repo.redeemBenefit(third.userId,{offerId:newOffer.id,offerRevision:1,expectedCost:5,clientKey:'benefit_expiry_fixture_0001'});await pool.query("UPDATE benefit_orders SET expires_at=now()-interval '1 second' WHERE id=$1",[o.id]);await repo.expireBenefits();await repo.expireBenefits();assert.equal((await repo.pointsAccount(third.userId)).available,100);assert.equal((await repo.benefitOrders(third.userId))[0].status,'expired');assert.equal((await req('/admin/api/commerce/orders/'+o.id,'POST',{status:'fulfilled',revision:1,response:'过期夹具不能继续实际核销',confirmed:true,fulfilment:'无实际交付仅用于拒绝路径测试'},operator)).status,409);
@@ -58,10 +63,26 @@ test('real PostgreSQL redemption, promotion and industry workspaces',{skip:!proc
   await t.test('advertiser application and campaign creation have durable own-account replay and a separate review role',async()=>{
    const r=await req('/api/v1/promotions/advertisers','POST',{name:'隔离推广主体',reference:'fixture:ADVERTISER-EVIDENCE',clientKey:'advertiser_fixture_request_0001'},owner);assert.equal(r.status,201);advertiser=r.data;
    assert.equal((await req('/api/v1/promotions/advertisers','POST',{name:'隔离推广主体',reference:'fixture:ADVERTISER-EVIDENCE',clientKey:'advertiser_fixture_request_0001'},owner)).data.id,advertiser.id);
-   const proof={revision:1,status:'verified',validUntil:new Date(Date.now()+365*86400000).toISOString(),reason:'隔离夹具已核对主体和广告证明',manuallyVerified:true};assert.equal((await req('/admin/api/home-advertisers/'+advertiser.id,'POST',proof,operator)).status,403);assert.equal((await req('/admin/api/home-advertisers/'+advertiser.id,'POST',proof,verifier)).status,200);
+   const proof={revision:1,status:'verified',validUntil:new Date(Date.now()+365*86400000).toISOString(),reason:'内部隔离材料核查说明',publicResponse:'您的推广主体核验已通过，可以提交素材',manuallyVerified:true};assert.equal((await req('/admin/api/home-advertisers/'+advertiser.id,'POST',proof,operator)).status,403);assert.equal((await req('/admin/api/home-advertisers/'+advertiser.id,'POST',{...proof,publicResponse:'请致电13912345678核对相关证件'},verifier)).status,400);
+   assert.equal((await req('/admin/api/home-advertisers/'+advertiser.id,'POST',proof,verifier)).status,200);
+   const ownSubject='/api/v1/me/advertisers/'+advertiser.id,staffSubject='/admin/api/commerce/advertisers/'+advertiser.id;
+   const subject=await req(ownSubject,'GET',undefined,owner);
+   assert.equal(subject.data.item.review_response,proof.publicResponse);
+   assert.ok(!JSON.stringify(subject.data).includes(proof.reason));
+   assert.equal((await req(ownSubject,'GET',undefined,other)).status,404);
+   assert.equal((await req(staffSubject,'GET',undefined,verifier)).data.item.id,advertiser.id);
+   assert.equal((await req(staffSubject,'GET',undefined,operator)).status,403);
+   assert.ok((await repo.notifications(owner.userId,0)).items.some(n=>n.targetKind==='promotion-advertiser'&&n.targetId===advertiser.id));
    const image=await require('sharp')({create:{width:400,height:240,channels:3,background:'#eeeeee'}}).jpeg().toBuffer();imageId=(await repo.uploadContentImage(owner.userId,image)).id;pubId=(await pool.query("INSERT INTO publications(user_id,type,title,description,district,status,attributes,image_ids,expires_at) VALUES($1,'used','隔离推广目标（非真实商品）','仅用于核对排期价格和素材归属','中心街道','published',$2,$3,'2099-12-31') RETURNING id",[owner.userId,{cityCode:'441900'},[imageId]])).rows[0].id;
    const v={advertiserId:advertiser.id,publicationId:pubId,imageId,title:'隔离推广素材（非真实广告）',clientKey:'campaign_fixture_request_0001'};assert.equal((await req('/api/v1/promotions','POST',v,other)).status,409);const created=await req('/api/v1/promotions','POST',v,owner);assert.equal(created.status,201);campaign=created.data;assert.equal((await req('/api/v1/promotions','POST',v,owner)).data.id,campaign.id);
-   assert.equal((await req('/admin/api/commerce/campaigns/'+campaign.id+'/review','POST',{status:'approved',revision:1,reason:'未检查素材的隔离拒绝路径'},operator)).status,400);assert.equal((await req('/admin/api/commerce/campaigns/'+campaign.id+'/review','POST',{status:'approved',revision:1,reason:'隔离素材、原图和证明已经人工核对',textReviewed:true,imagesReviewed:true,documentsReviewed:true},operator)).status,200);
+   assert.equal((await req('/admin/api/commerce/campaigns/'+campaign.id+'/review','POST',{status:'approved',revision:1,reason:'未检查素材的隔离拒绝路径'},operator)).status,400);assert.equal((await req('/admin/api/commerce/campaigns/'+campaign.id+'/review','POST',{status:'approved',revision:1,reason:'隔离素材、原图和证明已经人工核对',publicResponse:'推广素材已通过，可选择开放的推广排期',textReviewed:true,imagesReviewed:true,documentsReviewed:true},operator)).status,200);
+   const ownCampaign='/api/v1/me/promotions/'+campaign.id,staffCampaign='/admin/api/commerce/campaigns/'+campaign.id;
+   const reviewed=await req(ownCampaign,'GET',undefined,owner);
+   assert.equal(reviewed.data.item.review_response,'推广素材已通过，可选择开放的推广排期');
+   assert.ok(!JSON.stringify(reviewed.data).includes('隔离素材、原图和证明已经人工核对'));
+   assert.equal((await req(ownCampaign,'GET',undefined,other)).status,404);
+   assert.equal((await req(staffCampaign,'GET',undefined,operator)).data.item.id,campaign.id);
+   assert.equal((await req(staffCampaign,'GET',undefined,verifier)).status,403);
   });
   await t.test('promotion locks price and capacity, spends once and reaches the labelled home carousel',async()=>{
    const r=await req('/admin/api/commerce/slots','POST',{cityCode:'441900',region:'中心街道',startsAt:new Date(Date.now()+86400000).toISOString(),endsAt:new Date(Date.now()+2*86400000).toISOString(),capacity:1,pointsCost:10,enabled:true,reason:'隔离排期库存与积分价格测试'},operator);assert.equal(r.status,201);slot=r.data;

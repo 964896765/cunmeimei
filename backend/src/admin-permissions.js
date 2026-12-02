@@ -98,6 +98,8 @@ const routes = [
   ],
   ['PUT', /^\/admin\/api\/home-content\/[0-9a-f-]{36}$/i, 'operations'],
   ['GET', /^\/admin\/api\/commerce\/(?:offers|orders|slots|campaigns)$/, 'operations'],
+  ['GET', /^\/admin\/api\/commerce\/(?:orders|campaigns)\/[0-9a-f-]{36}$/i, 'operations'],
+  ['GET', /^\/admin\/api\/commerce\/advertisers\/[0-9a-f-]{36}$/i, 'qualification'],
   [
     'POST',
     /^\/admin\/api\/commerce\/(?:offers|slots|orders\/[0-9a-f-]{36}|slots\/[0-9a-f-]{36}|campaigns\/[0-9a-f-]{36}\/(?:review|status))$/i,

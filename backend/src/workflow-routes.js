@@ -4,6 +4,8 @@ const {ApiError,uuid}=require('./rules');
 const fail=(code,message,status=400)=>{throw new ApiError(status,code,message);};
 const offset=url=>{const v=Number(url.searchParams.get('offset')||0);if(!Number.isSafeInteger(v)||v<0||v>100000)fail('INVALID_PAGE','分页无效');return v;};
 const page=items=>({items:items.slice(0,20),hasMore:items.length>20});
+const originalRecords={'benefit-orders':'ownBenefitOrder',orders:'ownBenefitOrder',promotions:'ownPromotion',
+ campaigns:'ownPromotion',advertisers:'ownAdvertiser'};
 async function workflowRoutes({req,res,p,m,url,repo,user,admin,body,json}){
  const send=(status,data)=>{json(res,status,data);return true;};
  const auth=async()=>{if(!repo.saveIndustryEntry)fail('DATABASE_REQUIRED','此业务需要持久化数据库',503);return user(req);};
@@ -11,7 +13,14 @@ async function workflowRoutes({req,res,p,m,url,repo,user,admin,body,json}){
  if(p==='/api/v1/me/benefit-orders'&&m==='GET')return send(200,page(await repo.benefitOrders(await auth(),offset(url))));
  if(p==='/api/v1/benefit-orders'&&m==='POST')return send(201,{order:await repo.redeemBenefit(await auth(),await body(req))});
  let match;
- if((match=/^\/api\/v1\/me\/(benefit-orders|promotions)\/([0-9a-f-]{36})$/i.exec(p))&&m==='GET'){const uid=await auth(),item=await (match[1]==='promotions'?repo.ownPromotion(uid,match[2]):repo.ownBenefitOrder(uid,match[2]));if(!item)fail('NOT_FOUND','本人记录不存在',404);return send(200,{item});}
+ async function originalRecord(kind,id,uid){
+  if(!uuid(id))fail('INVALID_ID','请输入完整的记录编号');
+  const item=await repo[originalRecords[kind]](uid,id);
+  if(!item)fail('NOT_FOUND','记录不存在或无权查看',404);
+  return send(200,{item});
+ }
+ if((match=/^\/api\/v1\/me\/(benefit-orders|promotions|advertisers)\/([^/]+)$/.exec(p))&&m==='GET')
+  return originalRecord(match[1],match[2],await auth());
  if((match=/^\/api\/v1\/industry\/me\/target\/([0-9a-f-]{36})$/i.exec(p))&&m==='GET'){const target=await repo.industryTarget(await auth(),match[1]);if(!target)fail('NOT_FOUND','本人业务记录不存在',404);return send(200,{target});}
  if((match=/^\/api\/v1\/benefit-orders\/([0-9a-f-]{36})\/cancel$/i.exec(p))&&m==='POST')return send(200,{order:await repo.resolveBenefit(await auth(),match[1],{...await body(req),status:'cancelled'},'owner')});
  if(p==='/api/v1/promotions/context'&&m==='GET'){const uid=await auth();const [advertisers,targets,slots]=await Promise.all([repo.ownAdvertisers(uid),repo.promotionTargets(uid),repo.promotionSlots()]);return send(200,{advertisers,targets,slots});}
@@ -35,6 +44,11 @@ async function workflowRoutes({req,res,p,m,url,repo,user,admin,body,json}){
  if(!p.startsWith('/admin/api/commerce/')&&!p.startsWith('/admin/api/industry/'))return false;
  const session=admin(req,m!=='GET');if(!repo.saveIndustryEntry)fail('DATABASE_REQUIRED','此业务需要PostgreSQL',503);
  const operator=()=>{if(!hasRole(session.role,'operator'))fail('OPERATOR_REQUIRED','需要运营角色',403);};
+ if((match=/^\/admin\/api\/commerce\/(orders|campaigns|advertisers)\/([^/]+)$/.exec(p))&&m==='GET'){
+  if(match[1]!=='advertisers')operator();
+  else if(!hasRole(session.role,'verifier'))fail('VERIFIER_REQUIRED','主体资料仅业务核验角色可读',403);
+  return originalRecord(match[1],match[2],null);
+ }
  if(p==='/admin/api/commerce/offers'&&m==='GET')return send(200,{items:await repo.benefitOffers(true)});
  if(p==='/admin/api/commerce/offers'&&m==='POST'){operator();return send(201,await repo.saveBenefitOffer(null,await body(req),session.role));}
  if((match=/^\/admin\/api\/commerce\/offers\/([0-9a-f-]{36})$/.exec(p))&&m==='PUT'){operator();return send(200,await repo.saveBenefitOffer(match[1],await body(req),session.role));}

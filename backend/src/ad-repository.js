@@ -16,10 +16,12 @@ function attachAds(repo,pool){
  repo.verifyAdvertiser=(id,v,actor)=>transaction(pool,async c=>{
   if(v.status!==undefined&&!['verified','revoked'].includes(v.status)||!Number.isSafeInteger(v.revision)||v.revision<1)fail('INVALID_ADVERTISER_REVIEW','广告主审核状态或版本无效',400);
   if(v.manuallyVerified!==true)fail('ADVERTISER_CHECK_REQUIRED','必须核查广告主体与证明材料',400);
-  const reason=policy.note(v.reason),status=v.status==='revoked'?'revoked':'verified',until=status==='verified'?policy.future(v.validUntil):null;
-  const r=(await c.query('UPDATE advertisers SET status=$2,valid_until=$3,revision=revision+1 WHERE id=$1 AND revision=$4 RETURNING id',[id,status,until,v.revision])).rows[0];
+  const reason=policy.note(v.reason),response=v.publicResponse===undefined?null:policy.note(v.publicResponse);
+  const status=v.status==='revoked'?'revoked':'verified',until=status==='verified'?policy.future(v.validUntil):null;
+  const r=(await c.query('UPDATE advertisers SET status=$2,valid_until=$3,review_response=$5,revision=revision+1 WHERE id=$1 AND revision=$4 RETURNING id',
+   [id,status,until,v.revision,response])).rows[0];
   if(!r)fail('ADVERTISER_CHANGED','广告主档案已变化');
-  await c.query("INSERT INTO admin_audit_events(action,target_type,target_id,notes) VALUES('advertiser_'||$2::text,'advertiser',$1,$3)",[id,status,actor+': '+reason]);await c.query("INSERT INTO user_notifications(user_id,title,body,target_kind,target_id) SELECT user_id,'广告主体核验有更新','请到自助推广查看主体核验状态。','promotion',id FROM advertisers WHERE id=$1",[id]);return r;
+  await c.query("INSERT INTO admin_audit_events(action,target_type,target_id,notes) VALUES('advertiser_'||$2::text,'advertiser',$1,$3)",[id,status,actor+': '+reason]);await c.query("INSERT INTO user_notifications(user_id,title,body,target_kind,target_id) SELECT user_id,'广告主体核验有更新','点击查看本次主体核验结果。','promotion-advertiser',id FROM advertisers WHERE id=$1",[id]);return r;
  });
  repo.createAdCampaign=(uid,v)=>transaction(pool,async c=>{
   if(![v.advertiserId,v.imageId,v.publicationId].every(uuid))fail('INVALID_AD','广告引用无效',400);
@@ -30,14 +32,14 @@ function attachAds(repo,pool){
  });
  repo.reviewAd=(id,v,actor)=>transaction(pool,async c=>{
   if(!['approved','rejected'].includes(v.status)||!Number.isSafeInteger(v.revision))fail('INVALID_AD_REVIEW','广告审核参数无效',400);
-  const reason=policy.note(v.reason);
+  const reason=policy.note(v.reason),response=v.publicResponse===undefined?null:policy.note(v.publicResponse);
   const row=(await c.query('SELECT * FROM ad_campaigns WHERE id=$1 FOR UPDATE',[id])).rows[0];
   if(!row||row.status!=='pending'||row.revision!==v.revision)fail('AD_CHANGED','广告版本或状态已变化');
   if(v.status==='approved'){
    if(v.textReviewed!==true||v.imagesReviewed!==true||v.documentsReviewed!==true)fail('AD_CHECK_REQUIRED','必须完成广告文字、图片和证明文件核验',400);
    if(!(await c.query("SELECT 1 FROM advertisers WHERE id=$1 AND status='verified' AND valid_until>now() FOR SHARE",[row.advertiser_id])).rows.length)fail('ADVERTISER_NOT_VERIFIED','广告主未通过有效核验');
   }
-  await c.query('UPDATE ad_campaigns SET status=$2,revision=revision+1 WHERE id=$1',[id,v.status]);await archive(c,id,v.status,actor,reason);await c.query("INSERT INTO user_notifications(user_id,title,body,target_kind,target_id) VALUES($1,'推广素材审核已有结果','请到自助推广核对审核结果及可用排期。','promotion',$2)",[row.user_id,id]);return {ok:true};
+  await c.query('UPDATE ad_campaigns SET status=$2,review_response=$3,revision=revision+1 WHERE id=$1',[id,v.status,response]);await archive(c,id,v.status,actor,reason);await c.query("INSERT INTO user_notifications(user_id,title,body,target_kind,target_id) VALUES($1,'推广素材审核已有结果','请到自助推广核对审核结果及可用排期。','promotion',$2)",[row.user_id,id]);return {ok:true};
  });
  repo.reserveAd=(uid,id,slotId,holdId,purchase=null)=>transaction(pool,async c=>{
   if(!uuid(slotId)||holdId&&!uuid(holdId))fail('INVALID_SLOT','广告排期参数无效',400);

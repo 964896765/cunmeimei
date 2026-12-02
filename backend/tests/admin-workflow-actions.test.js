@@ -4,7 +4,7 @@ const policy=require('../src/admin-permissions');
 const source=fs.readFileSync(path.join(__dirname,'../admin/workflows.js'),'utf8');
 function render(role,kind,record){
  const buttons=[],calls=[],node=()=>({append(){},prepend(){},replaceChildren(){}});
- const context={adminRole:role,canRole:expected=>policy.hasRole(role,expected),el:()=>({hidden:true}),cell:node,button:(label,run)=>{buttons.push({label,run});return node();},publicationRecordsButton(){},publicationReviewFields:()=>()=>({}),document:{createElement:node},adminPrompt:async()=> '实际核对过原始材料和用户说明',adminConfirm:async()=>true,api:async(...args)=>calls.push(args),reload:async()=>{},crypto:require('node:crypto')};
+ const context={adminRole:role,csrf:'fixture-session',notify(){},canRole:expected=>policy.hasRole(role,expected),el:()=>({hidden:true,addEventListener(){}}),cell:node,button:(label,run)=>{buttons.push({label,run});return node();},publicationRecordsButton(){},publicationReviewFields:()=>()=>({}),document:{createElement:node},adminPrompt:async()=> '实际核对过原始材料和用户说明',adminConfirm:async()=>true,api:async(...args)=>calls.push(args),reload:async()=>{},crypto:require('node:crypto')};
  vm.createContext(context);vm.runInContext(source,context);context.root=node();context.kind=kind;context.record=record;vm.runInContext('renderWorkflowTask(root,kind,"audit-record",record)',context);
  return {buttons,calls};
 }

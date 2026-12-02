@@ -47,6 +47,15 @@
 <section class="workspace-panel" data-workspace="workflow-console" hidden>
  <header class="page-intro"><h1 tabindex="-1">权益与行业业务</h1><p>管理权益配置、推广排期、行业审核与贡献积分。</p></header>
  <details class="card" id="workflow-console"><summary>业务办理与配置</summary>
+ <section class="workflow-archive" aria-labelledby="workflow-search-title">
+  <h3 id="workflow-search-title">按办理编号查单</h3>
+  <form class="directory-search" id="workflow-record-search">
+   <label>记录类型<select name="kind"><option value="benefit">积分兑换</option><option value="promotion">推广素材</option><option value="advertiser">推广主体</option><option value="businesscase">双方业务进度</option></select></label>
+   <label>办理编号<input name="id" required maxlength="36" placeholder="粘贴完整编号"></label>
+   <button type="submit">查询原单</button>
+  </form>
+  <div id="workflow-record-result" class="directory-detail" aria-live="polite"></div>
+ </section>
  <details data-section-permissions="operations"><summary>权益配置</summary><p class="muted">只配置实际可交付权益与库存。用户兑换先冻结、核销后消费，取消、拒绝或72小时到期退还。</p><div id="benefit-offer-editor"></div><div id="benefit-offer-list"></div></details>
  <details data-section-permissions="operations"><summary>推广排期</summary><p class="muted">推广素材审核后，由用户确认排期积分价格。</p><div id="promotion-slot-editor"></div><div id="promotion-slot-list"></div></details>
  <div id="workflow-lists"></div>

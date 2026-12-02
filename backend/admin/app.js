@@ -441,6 +441,7 @@ function resetOperationsDirectories(){
  const geoResult=el('geocoder-result');if(geoResult)geoResult.textContent='';
  el('publication-record-search')?.reset();
  el('publication-record-result')?.replaceChildren();
+ if(typeof resetWorkflowRecord==='function')resetWorkflowRecord();
 }
 function openMerchantIntake(id){return merchantIntake?.open(id);}
 async function process(url,data,description){if(!await adminConfirm('确定执行“'+description+'”？'))return;await api(url,'POST',data);notify('处理成功');await reload();}
