@@ -11,14 +11,17 @@ const number = value => {
   return value;
 };
 
-function createSmsAuth({ repo, send, pepper, phoneKey, legalDocs, wechatAuthenticate, enabled, budget }) {
+function createSmsAuth({ repo, send, pepper, phoneKey, legalDocs, wechatAuthenticate, enabled, budget, allowAccountPhone = false }) {
   const secret = Buffer.from(pepper || '', 'base64');
   if (!enabled || typeof send !== 'function' || secret.length !== 32 || !repo.reserveSms || !repo.completeSmsSignIn
       || Buffer.from(phoneKey || '', 'base64').length !== 32 || !legalDocs.configured) return null;
   const digest = (tag, ...values) => createHmac('sha256', secret).update(JSON.stringify([tag, ...values])).digest('hex');
+  function validatePurpose(purpose) {
+    if (!['signin','bind','change_old'].includes(purpose)) fail(400,'SMS_PURPOSE_INVALID','请选择有效的短信验证用途');
+    if (purpose !== 'signin' && !allowAccountPhone) fail(403,'SMS_PURPOSE_DISABLED','短信目前用于注册登录，请在手机号验证中心使用微信授权');
+  }
 
   function scope(input, session, address, openid) {
-    if (!['signin','bind','change_old'].includes(input.purpose)) fail(400,'SMS_PURPOSE_INVALID','请选择有效的短信验证用途');
     if (typeof input.deviceId !== 'string' || !/^[\w-]{24,96}$/.test(input.deviceId)) {
       fail(400,'SMS_DEVICE_INVALID','验证环境未就绪，请重新打开页面');
     }
@@ -86,7 +89,7 @@ function createSmsAuth({ repo, send, pepper, phoneKey, legalDocs, wechatAuthenti
     return result;
   }
 
-  return { sendCode, verify };
+  return { sendCode, verify, validatePurpose, allowAccountPhone };
 }
 
 module.exports = { createSmsAuth };

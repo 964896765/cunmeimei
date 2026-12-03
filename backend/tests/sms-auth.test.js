@@ -43,24 +43,29 @@ test('the SMS form preserves resend cooldown when a number is edited and restore
 
 test('official SendSms adapter passes a string code, disables retries and distinguishes rejected and uncertain delivery', async () => {
   const requests = [];
-  let response = {body:{code:'OK'}};
+  const events = [];
+  const requestId = randomUUID();
+  let response = {statusCode:200,body:{code:'OK',requestId,bizId:'123456^1234',message:'provider private detail'}};
   const client = {async sendSmsWithOptions(request, runtime) {
     requests.push({request,runtime});
     if (response instanceof Error) throw response;
     return response;
   }};
   class SendSmsRequest { constructor(fields) { Object.assign(this,fields); } }
-  const send = makeSender(client,SendSmsRequest,{signName:'隔离测试签名',templateCode:'SMS_512583575'});
+  const send = makeSender(client,SendSmsRequest,{signName:'隔离测试签名',templateCode:'SMS_512583575'},event=>events.push(event));
   const data = {phone:'13800138000',code:'001234',id:randomUUID()};
   assert.equal(await send(data),'sent');
   assert.equal(requests[0].request.templateParam,'{"code":"001234"}');
   assert.equal(requests[0].request.phoneNumbers,data.phone);
   assert.equal(requests[0].request.outId,data.id);
   assert.equal(requests[0].runtime.autoretry,false);
+  assert.deepEqual(events[0],{state:'sent',httpStatus:200,providerCode:'OK',requestId,bizId:'123456^1234'});
   response={body:{code:'isv.SMS_SIGNATURE_ILLEGAL'}};
   assert.equal(await send(data),'failed');
   response=Object.assign(Error('transport timed out'),{code:'ETIMEDOUT'});
   assert.equal(await send(data),'unknown');
+  assert.deepEqual(events[2],{state:'unknown',providerCode:'ETIMEDOUT'});
+  assert.doesNotMatch(JSON.stringify(events),/13800138000|001234|provider private detail|transport timed out/);
   assert.equal(requests.length,3);
 });
 
@@ -75,6 +80,43 @@ test('unconfigured production SMS has no frontend capability and rejects direct 
   const response=await fetch(origin+'/api/auth/sms/send',{method:'POST',body:'{}'});
   assert.equal(response.status,503);
   assert.equal((await response.json()).error,'SMS_NOT_CONFIGURED');
+});
+
+test('Workbench stages only SMS settings, preserves the pepper and redacts malformed config', t => {
+  const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
+  const {spawnSync}=require('node:child_process');
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'citylife-sms-config-'));
+  const file=name=>path.join(dir,name);
+  t.after(()=>{for(const name of fs.readdirSync(dir))fs.unlinkSync(file(name));fs.rmdirSync(dir);});
+  const databasePasswords=Array.from({length:3},()=>randomBytes(24).toString('hex'));
+  const env={
+    NODE_ENV:'production',DATA_DRIVER:'postgres',HOST:'127.0.0.1',PORT:'3101',ALLOW_DEV_LOGIN:'false',
+    DATABASE_URL:'postgresql://cunmeimei_runtime:'+databasePasswords[1]+'@127.0.0.1:5432/cunmeimei',
+    PRIVATE_UPLOAD_DIR:'/var/lib/cunmeimei/private',WECHAT_APPID:'wx1234567890abcdef',
+    WECHAT_SECRET:randomBytes(16).toString('hex'),PHONE_ENCRYPTION_KEY:randomBytes(32).toString('base64'),
+    PLATFORM_OPERATOR_NAME:'测试运营主体',PRIVACY_CONTACT_EMAIL:'privacy@example.test',
+    PLATFORM_CONTACT_ADDRESS:'隔离测试联系地址',PLATFORM_CONTACT_PHONE:'02712345678',
+    ADMIN_ORIGIN:'https://admin.example.cn',SERVICE_AREAS:'中心街道',SMS_AUTH_ENABLED:'false',
+    SMS_CODE_PEPPER:randomBytes(32).toString('base64'),PLATFORM_PUBLISH_APPROVED:'false',
+  };
+  const original=Object.entries(env).map(([k,v])=>k+'='+JSON.stringify(v)).join('\n')+'\n';
+  fs.writeFileSync(file('api.env'),original);
+  fs.writeFileSync(file('db-passwords'),databasePasswords.join('\n')+'\n');
+  const stage=(source,target,mode,stdin='')=>spawnSync(process.execPath,[path.resolve(__dirname,'../../infrastructure/production/ops.js'),
+    'stage-sms-config',path.resolve(__dirname,'..'),file(source),file('db-passwords'),file(target),mode],{input:stdin,encoding:'utf8'});
+  const id='LTAI'+randomBytes(10).toString('hex'), key=randomBytes(15).toString('hex');
+  const enabled=stage('api.env','enabled.env','enable',id+'\n'+key+'\n');
+  assert.equal(enabled.status,0,enabled.stderr);
+  const stored=fs.readFileSync(file('enabled.env'),'utf8');
+  assert.ok(stored.startsWith(original.replace('SMS_AUTH_ENABLED="false"','SMS_AUTH_ENABLED="true"')));
+  assert.ok(stored.includes('ALIBABA_CLOUD_SMS_TEMPLATE_CODE="SMS_512583575"'));
+  assert.equal(enabled.stdout+enabled.stderr,'');
+  assert.equal(stage('enabled.env','disabled.env','disable').status,0);
+  assert.ok(fs.readFileSync(file('disabled.env'),'utf8')===stored.replace('SMS_AUTH_ENABLED="true"','SMS_AUTH_ENABLED="false"'));
+  fs.writeFileSync(file('broken.env'),original+'ALIBABA_CLOUD_ACCESS_KEY_SECRET="'+key+'\n');
+  const broken=stage('broken.env','ignored.env','enable',id+'\n'+key+'\n');
+  assert.equal(broken.status,1);
+  assert.ok(!broken.stderr.includes(key));
 });
 
 const dsn=process.env.PG_TEST_DATABASE_URL;
@@ -111,7 +153,7 @@ test('PostgreSQL SMS registration, login, rate limits, expiry, binding and chang
     phoneEncryptionKey,trustedProxyIps:['127.0.0.1'],
     legalConfig:{contactEmail:'privacy@example.test'},
     fetchWechat,
-    smsOptions:{pepper:randomBytes(32).toString('base64'),send:async data=>{sent.set(data.id,data.code);return delivery;}},
+    smsOptions:{allowAccountPhone:true,pepper:randomBytes(32).toString('base64'),send:async data=>{sent.set(data.id,data.code);return delivery;}},
   });
   await new Promise(resolve=>app.listen(0,'127.0.0.1',resolve));
   const origin='http://127.0.0.1:'+app.address().port;
@@ -199,20 +241,23 @@ test('PostgreSQL SMS registration, login, rate limits, expiry, binding and chang
     const before=(await pool.query('SELECT count(*)::int AS n FROM app_users')).rows[0].n;
     assert.equal((await verify({...signin(nextPhone,'other'),...codeFor(claim)})).data.error,'PHONE_ALREADY_LINKED');
     assert.equal((await pool.query('SELECT count(*)::int AS n FROM app_users')).rows[0].n,before);
-    assert.equal((await pool.query('SELECT state FROM sms_challenges WHERE id=$1',[claim.data.challengeId])).rows[0].state,'sent');
+    assert.deepEqual((await pool.query('SELECT state,code_digest FROM sms_challenges WHERE id=$1',[claim.data.challengeId])).rows[0],
+      {state:'consumed',code_digest:null});
+    assert.equal((await verify({...signin(nextPhone,'other'),...codeFor(claim)})).data.error,'SMS_CODE_INVALID');
   });
 
   await t.test('expired codes and the sixth attempt after five errors remain invalid', async()=>{
-    const expired=await send(signin('13500135000'));
+    const address='192.0.2.96';
+    const expired=await send(signin('13500135000'),undefined,address);
     await pool.query("UPDATE sms_challenges SET expires_at=now()-interval '1 second' WHERE id=$1",[expired.data.challengeId]);
-    assert.equal((await verify({...signin('13500135000'),...codeFor(expired)})).data.error,'SMS_CODE_INVALID');
-    const limited=await send(signin('13400134000'));
+    assert.equal((await verify({...signin('13500135000'),...codeFor(expired)},undefined,address)).data.error,'SMS_CODE_INVALID');
+    const limited=await send(signin('13400134000'),undefined,address);
     const correct=codeFor(limited);
     const incorrect=correct.code==='123456'?'654321':'123456';
     for(let i=0;i<5;i++){
-      assert.equal((await verify({...signin('13400134000'),...correct,code:incorrect})).data.error,'SMS_CODE_INVALID');
+      assert.equal((await verify({...signin('13400134000'),...correct,code:incorrect},undefined,address)).data.error,'SMS_CODE_INVALID');
     }
-    assert.equal((await verify({...signin('13400134000'),...correct})).data.error,'SMS_CODE_INVALID');
+    assert.equal((await verify({...signin('13400134000'),...correct},undefined,address)).data.error,'SMS_CODE_INVALID');
     const row=(await pool.query('SELECT state,attempts,code_digest FROM sms_challenges WHERE id=$1',[limited.data.challengeId])).rows[0];
     assert.deepEqual(row,{state:'locked',attempts:5,code_digest:null});
   });
@@ -262,11 +307,25 @@ test('PostgreSQL SMS registration, login, rate limits, expiry, binding and chang
     assert.equal(oldBind.status,200);
     await assert.rejects(repo.verifyPhone(primary.userId,replacement,'wechat_phone','isolated-test',{disallowReplacement:true}),{code:'PHONE_CHANGE_REQUIRES_REAUTH'});
 
+    let unintendedSends=0;
     const production=createApp({repo,areas:['中心街道'],production:true,wechatAppId:'wx1234567890abcdef',wechatSecret:'isolated-test-wechat',
-      phoneEncryptionKey,legalConfig:{contactEmail:'privacy@example.test'},fetchWechat});
+      phoneEncryptionKey,legalConfig:{contactEmail:'privacy@example.test'},fetchWechat,
+      smsOptions:{pepper:randomBytes(32).toString('base64'),send:async()=>{unintendedSends++;return 'failed';}}});
     await new Promise(resolve=>production.listen(0,'127.0.0.1',resolve));
     try {
-      const unbind=wechatCode=>fetch('http://127.0.0.1:'+production.address().port+'/api/v1/me/phone',{
+      const productionOrigin='http://127.0.0.1:'+production.address().port;
+      const header={Authorization:'Bearer '+primary.token,'Content-Type':'application/json'};
+      assert.equal((await(await fetch(productionOrigin+'/api/v1/legal')).json()).smsAvailable,true);
+      assert.equal((await(await fetch(productionOrigin+'/api/v1/me/trust',{headers:header})).json()).smsAvailable,false);
+      for(const path of ['send','verify']){
+        const response=await fetch(productionOrigin+'/api/v1/auth/sms/'+path,{
+          method:'POST',headers:header,body:JSON.stringify(boundProof()),
+        });
+        assert.equal(response.status,403);
+        assert.equal((await response.json()).error,'SMS_PURPOSE_DISABLED');
+      }
+      assert.equal(unintendedSends,0);
+      const unbind=wechatCode=>fetch(productionOrigin+'/api/v1/me/phone',{
         method:'DELETE',headers:{Authorization:'Bearer '+primary.token,'Content-Type':'application/json'},
         body:JSON.stringify({wechatCode})
       });

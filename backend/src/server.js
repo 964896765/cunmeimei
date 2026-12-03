@@ -124,13 +124,14 @@ function createApp({repo,areas,charityEnabled=false,charityFundraisingOrigins=nu
    const verify=p.endsWith('/verify');
    if(verify)limitLogin(req,'sms-verify');
    const input=await body(req);
+   smsAuth.validatePurpose(input.purpose);
    if(input.purpose==='signin')limitLogin(req,'sms-wechat');
    const session=['bind','change_old'].includes(input.purpose)
     ?{uid:await user(req),hash:sha256(req.headers.authorization.slice(7))}:null;
    if(session&&!await repo.hasWechatIdentity(session.uid))fail(403,'WECHAT_IDENTITY_REQUIRED','请使用微信账号登录后再绑定手机号');
    return json(res,200,await (verify?smsAuth.verify:smsAuth.sendCode)(input,session,clientAddress(req)));
   }
-  if(repo.trustStatus&&await require('./trust-routes').trustRoutes({req,res,p,m,url,repo,user,admin,body,json,phoneVerifier,wechatAuthenticate,phoneConfigured,smsConfigured:!!smsAuth,production}))return;
+  if(repo.trustStatus&&await require('./trust-routes').trustRoutes({req,res,p,m,url,repo,user,admin,body,json,phoneVerifier,wechatAuthenticate,phoneConfigured,smsConfigured:smsAuth?.allowAccountPhone===true,production}))return;
   if(await require('./points-routes').pointsRoutes({req,res,p,m,url,repo,user,admin,body,json}))return;
   if(await require('./home-content-routes').homeContentRoutes({req,res,p,m,url,repo,user,admin,body,json}))return;
   if(await require('./industry-services').industryServiceRoutes({req,res,p,m,url,repo,user,admin,body,json}))return;

@@ -50,7 +50,7 @@ Component({
     this._cooldowns.set(this.cooldownKey(key,phone),nextRetry);
     this.setData({[`fields.${key}`]:{phone,code:'',challengeId:result.challengeId,
      expiresAt:Date.now()+result.expiresIn*1000,retryAt:nextRetry,remaining:result.retryAfter}});
-    this.message(result.delivery==='unknown'?'发送状态待确认，如已收到短信可直接填写。':'验证码已发出，5 分钟内有效。',false);
+    this.message(result.delivery==='unknown'?'发送状态待确认，如已收到短信可直接填写。':'发送请求已受理，请查收短信，验证码 5 分钟内有效。',false);
    }catch(error){if(this._live)this.message(error.message);}
    finally{if(this._live)this.setData({sending:''});}
   },

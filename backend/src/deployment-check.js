@@ -21,14 +21,17 @@ function validateDeployment(env,root=path.resolve(__dirname,'../..'),{requirePro
  if(env.PERSONAL_ADMIN_ACCOUNTS==='true')add((env.DATA_DRIVER||'postgres')==='postgres','PERSONAL_ADMIN_POSTGRES_REQUIRED');
  if(env.TENCENT_MAP_SIGNING_KEY?.trim())add(!!env.TENCENT_MAP_KEY?.trim(),'TENCENT_MAP_KEY_REQUIRED_FOR_SIGNING');
  if(env.SMS_AUTH_ENABLED==='true'){
+  const sms=require('./aliyun-sms'),settings=sms.smsConfiguration(env);
+  add(env.NODE_ENV==='production','SMS_PRODUCTION_REQUIRED');
   try{require('./sms-limits').budgets(env);}catch{errors.push('SMS_GLOBAL_BUDGET_INVALID');}
   add((env.DATA_DRIVER||'postgres')==='postgres','SMS_POSTGRES_REQUIRED');
   add(!!env.WECHAT_APPID&&!!env.WECHAT_SECRET,'SMS_WECHAT_REQUIRED');
   add(Buffer.from(env.PHONE_ENCRYPTION_KEY||'','base64').length===32,'SMS_PHONE_STORAGE_REQUIRED');
   add(Buffer.from(env.SMS_CODE_PEPPER||'','base64').length===32&&env.SMS_CODE_PEPPER!==env.PHONE_ENCRYPTION_KEY,'SMS_SEPARATE_PEPPER_REQUIRED');
-  add(!!env.ALIBABA_CLOUD_ACCESS_KEY_ID?.trim()&&!!env.ALIBABA_CLOUD_ACCESS_KEY_SECRET?.trim(),'SMS_RAM_CREDENTIALS_REQUIRED');
-  add((env.ALIBABA_CLOUD_SMS_ENDPOINT||'dysmsapi.aliyuncs.com')==='dysmsapi.aliyuncs.com','SMS_ENDPOINT_INVALID');
-  add(/^SMS_\d+$/.test(env.ALIBABA_CLOUD_SMS_TEMPLATE_CODE||'SMS_512583575'),'SMS_TEMPLATE_INVALID');
+  add(sms.credentialsValid(env.ALIBABA_CLOUD_ACCESS_KEY_ID,env.ALIBABA_CLOUD_ACCESS_KEY_SECRET),'SMS_RAM_CREDENTIALS_REQUIRED');
+  add(settings.endpoint===sms.endpoint,'SMS_ENDPOINT_INVALID');
+  add(settings.signName===sms.signature,'SMS_SIGNATURE_INVALID');
+  add(settings.templateCode===sms.template,'SMS_TEMPLATE_INVALID');
   add(require('./legal-documents').documents({operatorName:env.PLATFORM_OPERATOR_NAME||' ',contactEmail:env.PRIVACY_CONTACT_EMAIL||' '}).configured,'SMS_PRIVACY_CONTACT_REQUIRED');
  }
  for(const key of ['OPERATOR_ADMIN_PERMISSIONS','VERIFIER_ADMIN_PERMISSIONS']){

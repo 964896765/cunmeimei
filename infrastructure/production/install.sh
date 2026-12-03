@@ -240,6 +240,46 @@ configure(){
  say "Production settings saved at $api_env"
 }
 
+sms_status(){
+ local expected=${1:-any}
+ curl -fsS --max-time 8 http://127.0.0.1:3101/api/v1/legal |
+  "$node" -e 'const d=JSON.parse(require("node:fs").readFileSync(0,"utf8"));const actual=d.smsAvailable===true;if(d.wechatAvailable!==true||typeof d.smsAvailable!=="boolean"||(process.argv[1]!=="any"&&String(actual)!==process.argv[1]))process.exit(1);console.log(JSON.stringify({wechatAvailable:true,smsAvailable:actual}));' "$expected"
+}
+
+configure_sms()(
+ set +x
+ set +a
+ local mode=$1 active stage saved expected=false
+ regular "$api_env" || fail 'Managed API configuration is unavailable'
+ active=$(current "$base") || fail 'Update the existing application before configuring SMS'
+ wait_ready "$active" || fail 'Check the current API health before configuring SMS'
+ stage=$(mktemp -d "$conf/.sms-config.XXXXXX")
+ trap 'rm -f -- "$stage/api.env" "$stage/restore.env"; rmdir -- "$stage"' EXIT
+ if [[ "$mode" == enable ]]; then
+  [[ -t 0 ]] || fail 'Run SMS configuration in an interactive Workbench terminal'
+  local sms_credential_id sms_credential_secret
+  sms_credential_id=$(secret '阿里云 RAM AccessKey ID')
+  sms_credential_secret=$(secret '阿里云 RAM AccessKey Secret')
+  printf '%s\n' "$sms_credential_id" "$sms_credential_secret" | ops "$active" stage-sms-config "$stage/api.env" enable
+  unset sms_credential_id sms_credential_secret
+  expected=true
+ else
+  ops "$active" stage-sms-config "$stage/api.env" disable
+ fi
+ saved=$(mktemp -d "$backups/sms-config-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")
+ install -m 0600 -- "$api_env" "$saved/api.env"
+ say "Pre-change configuration backup: $saved"
+ mv -fT -- "$stage/api.env" "$api_env"
+ if systemctl restart "$service" && wait_ready "$active" && sms_status "$expected"; then
+  say "SMS configuration updated"
+  return 0
+ fi
+ install -m 0600 -- "$saved/api.env" "$stage/restore.env"
+ mv -fT -- "$stage/restore.env" "$api_env"
+ systemctl restart "$service" && wait_ready "$active" || fail "SMS configuration was restored but API health needs review. Backup: $saved"
+ fail 'SMS configuration did not become healthy. Previous configuration restored.'
+)
+
 grant_database(){
  db_credentials
  local result=0
@@ -552,11 +592,11 @@ uninstall(){
 action=${1:-install}
 case "$action" in
  --help|-h)
-  printf '%s\n' 'Usage: sudo bash install.sh [check|bootstrap|init-db|configure|install|deploy|activate-api|deploy-admin|healthcheck|update [--apply-migrations]|rollback RELEASE_ID|backup|restore BACKUP_DIR restore_drill_NAME|uninstall --confirm]'
+  printf '%s\n' 'Usage: sudo bash install.sh [check|bootstrap|init-db|configure|install|deploy|activate-api|deploy-admin|healthcheck|update [--apply-migrations]|configure-sms|sms-status|disable-sms|rollback RELEASE_ID|backup|restore BACKUP_DIR restore_drill_NAME|uninstall --confirm]'
   exit 0;;
 esac
 ((EUID==0)) || fail 'Use sudo to run the production installer'
-if [[ "$action" != check && "$action" != healthcheck ]]; then
+if [[ "$action" != check && "$action" != healthcheck && "$action" != sms-status ]]; then
  exec 9>/run/lock/cunmeimei-deploy.lock
  flock -n 9 || fail 'Another Cunmeimei deployment action is active'
 fi
@@ -571,6 +611,9 @@ case "$action" in
  deploy-admin) deploy_admin;;
  healthcheck) healthcheck "${2:-http://127.0.0.1:3101}"; say 'Health, database readiness and login capability passed';;
  update) [[ ${2:-} == --apply-migrations ]] && migrate=yes || migrate=no; deploy update "$migrate";;
+ configure-sms) configure_sms enable;;
+ sms-status) sms_status;;
+ disable-sms) configure_sms disable;;
  rollback) rollback "${2:?Supply a release ID}";;
  backup) backup;;
  restore) restore "${2:?Supply a backup directory}" "${3:?Supply a new restore database name}";;

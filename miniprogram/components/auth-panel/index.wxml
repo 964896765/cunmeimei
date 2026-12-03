@@ -24,7 +24,7 @@
    <view wx:if="{{!loading&&!loadError&&(!docs.configured||!docs.wechatAvailable||!agreed&&!error)}}" class="login-hint" role="status">{{docs.configured&&docs.wechatAvailable?'勾选同意协议后可登录。':'微信登录暂不可用。'}}</view>
   </view>
   <view class="sms-login-view" hidden="{{mode!=='sms'}}">
-   <view wx:if="{{!loading&&!loadError}}" class="sms-login-note" role="status">{{docs.configured&&docs.smsAvailable?'新用户验证手机号后注册，已有用户登录原账号。':'短信验证码服务暂未开启。'}}</view>
+   <view wx:if="{{!loading&&!loadError}}" class="sms-login-note" role="status">{{docs.configured&&docs.smsAvailable?'验证手机号后关联当前微信账号。已有用户请使用原微信账号。':'短信验证码服务暂未开启。'}}</view>
    <sms-code-form id="sms-login-form" purpose="signin" docs="{{docs}}" enabled="{{mode==='sms'&&!loading&&!loadError&&docs.configured&&docs.smsAvailable&&agreed&&!needPrivacy}}" locked="{{loading||!!loadError||!docs.configured||!docs.smsAvailable}}" busy="{{busy&&!docs.localPreview}}" large-text="{{largeText}}" bind:confirm="smsLogin">
     <template is="loginAgreement" data="{{agreed,busy,themeColor,consentLocked:busy||loading||!!loadError||!docs}}"/>
     <button wx:if="{{!loading&&!loadError&&needPrivacy&&docs.smsAvailable}}" class="sms-privacy-button" disabled="{{!agreed||busy}}" open-type="agreePrivacyAuthorization" bindagreeprivacyauthorization="smsPrivacyAgreed">确认微信隐私授权</button>

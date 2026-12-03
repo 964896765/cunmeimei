@@ -3,6 +3,8 @@ const { timingSafeEqual } = require('node:crypto');
 const { transaction } = require('./points-repository');
 const { ApiError } = require('./rules');
 const {defaults} = require('./sms-limits');
+const finalRejections = new Set(['ACCOUNT_INACTIVE','PHONE_ALREADY_LINKED','PHONE_REVIEW_REQUIRED',
+ 'SESSION_EXPIRED','SMS_CHANGE_REQUIRED','SMS_CODE_STALE']);
 
 function attachSmsRepository(repo, pool) {
   const tx = fn => transaction(pool, fn);
@@ -68,35 +70,49 @@ function attachSmsRepository(repo, pool) {
      WHERE id=$1 AND state='sending'`, [id, state],
   );
 
-  repo.consumeSms = (checks, apply) => tx(async client => {
-    const rows = (await client.query(
-      `SELECT *,expires_at>clock_timestamp() AS valid_time FROM sms_challenges
-       WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE`, [checks.map(check => check.id)],
-    )).rows;
-    const accountRevision=rows[0]?.account_phone_revision;
-    if(!Number.isInteger(accountRevision)||rows.some(row=>row.account_phone_revision!==accountRevision))return false;
-    for (const check of checks) {
-      const row = rows.find(value => value.id === check.id);
-      if (!row || !row.valid_time || !['sending','sent','unknown'].includes(row.state)
-          || row.purpose !== check.purpose || row.phone_digest !== check.phone
-          || row.device_digest !== check.device || row.session_digest !== check.session
-          || row.account_digest !== check.account) return false;
-      if (!timingSafeEqual(Buffer.from(row.code_digest,'hex'), Buffer.from(check.codeDigest,'hex'))) {
-        await client.query(
-          `UPDATE sms_challenges SET attempts=attempts+1,
-           state=CASE WHEN attempts=4 THEN 'locked' ELSE state END,
-           code_digest=CASE WHEN attempts=4 THEN NULL ELSE code_digest END WHERE id=$1`,
-          [check.id],
-        );
-        return false;
+  repo.consumeSms = async (checks, apply) => {
+    const outcome = await tx(async client => {
+      const rows = (await client.query(
+        `SELECT *,expires_at>clock_timestamp() AS valid_time FROM sms_challenges
+         WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE`, [checks.map(check => check.id)],
+      )).rows;
+      const accountRevision=rows[0]?.account_phone_revision;
+      if(!Number.isInteger(accountRevision)||rows.some(row=>row.account_phone_revision!==accountRevision))return {};
+      for (const check of checks) {
+        const row = rows.find(value => value.id === check.id);
+        if (!row || !row.valid_time || !['sending','sent','unknown'].includes(row.state)
+            || row.purpose !== check.purpose || row.phone_digest !== check.phone
+            || row.device_digest !== check.device || row.session_digest !== check.session
+            || row.account_digest !== check.account) return {};
+        if (!timingSafeEqual(Buffer.from(row.code_digest,'hex'), Buffer.from(check.codeDigest,'hex'))) {
+          await client.query(
+            `UPDATE sms_challenges SET attempts=attempts+1,
+             state=CASE WHEN attempts=4 THEN 'locked' ELSE state END,
+             code_digest=CASE WHEN attempts=4 THEN NULL ELSE code_digest END WHERE id=$1`,
+            [check.id],
+          );
+          return {};
+        }
       }
-    }
-    await client.query(
-      `UPDATE sms_challenges SET state='consumed',code_digest=NULL WHERE id=ANY($1::uuid[])`,
-      [checks.map(check => check.id)],
-    );
-    return apply(client,accountRevision);
-  });
+      await client.query(
+        `UPDATE sms_challenges SET state='consumed',code_digest=NULL WHERE id=ANY($1::uuid[])`,
+        [checks.map(check => check.id)],
+      );
+      // Consume a proved code even if the identity operation is rejected. Roll back the identity writes alone.
+      await client.query('SAVEPOINT sms_identity');
+      try {
+        const result = await apply(client,accountRevision);
+        await client.query('RELEASE SAVEPOINT sms_identity');
+        return {result};
+      } catch (error) {
+        if (!(error instanceof ApiError) || !finalRejections.has(error.code)) throw error;
+        await client.query('ROLLBACK TO SAVEPOINT sms_identity');
+        return {error};
+      }
+    });
+    if(outcome.error)throw outcome.error;
+    return outcome.result;
+  };
 
   repo.purgeSms = async () => tx(async client => {
     await client.query(

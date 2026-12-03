@@ -40,12 +40,46 @@ function readConfig(file) {
   if(!match)throw Error('Invalid production environment line');
   const [,key,raw]=match;
   if(Object.hasOwn(result,key))throw Error('Duplicate environment key: '+key);
-  const value=raw.startsWith('"')?JSON.parse(raw):raw;
+  let value;
+  try{value=raw.startsWith('"')?JSON.parse(raw):raw;}
+  catch{throw Error('Invalid environment value: '+key);}
   if(typeof value!=='string'||/[\u0000-\u001f\u007f]/.test(value))throw Error('Invalid environment value: '+key);
   result[key]=value;
  }
  if(runtimeKeys.some(key=>result[key]!==fixed[key])||result.PRIVATE_UPLOAD_DIR!==privateDir)throw Error('Unexpected service configuration for the production deployment');
  return result;
+}
+
+function stageSmsConfig(backend, file, target, mode, env) {
+ const {credentialsValid,signature,template,endpoint}=require(path.join(backend,'src/aliyun-sms'));
+ if(typeof credentialsValid!=='function')throw Error('Update to the SMS release before configuring credentials');
+ if(!['enable','disable'].includes(mode))throw Error('Invalid SMS configuration operation');
+ const updates={SMS_AUTH_ENABLED:String(mode==='enable')};
+ if(mode==='enable'){
+  const keys=fs.readFileSync(0,'utf8').replace(/\r?\n$/,'').split(/\r?\n/);
+  if(keys.length!==2||!credentialsValid(...keys))throw Error('Invalid Alibaba Cloud AccessKey format');
+  Object.assign(updates,{
+   ALIBABA_CLOUD_ACCESS_KEY_ID:keys[0],
+   ALIBABA_CLOUD_ACCESS_KEY_SECRET:keys[1],
+   ALIBABA_CLOUD_SMS_SIGN_NAME:signature,
+   ALIBABA_CLOUD_SMS_TEMPLATE_CODE:template,
+   ALIBABA_CLOUD_SMS_ENDPOINT:endpoint,
+   SMS_CODE_PEPPER:env.SMS_CODE_PEPPER||randomBytes(32).toString('base64'),
+  });
+ }
+ const {validateDeployment}=require(path.join(backend,'src/deployment-check'));
+ const validation=validateDeployment({...env,...updates},path.dirname(backend),{requireProduction:true});
+ if(!validation.ok)throw Error('SMS configuration preflight blocked: '+validation.errors.join(', '));
+ const original=fs.readFileSync(file,'utf8');
+ const rendered=original.replace(/^[A-Z][A-Z0-9_]*=.*$/gm,line=>{
+  const key=line.slice(0,line.indexOf('='));
+  if(!Object.hasOwn(updates,key))return line;
+  const next=key+'='+JSON.stringify(updates[key]);
+  delete updates[key];
+  return next;
+ });
+ const extra=Object.entries(updates).map(([key,value])=>key+'='+JSON.stringify(value)).join('\n');
+ fs.writeFileSync(target,rendered+(rendered.endsWith('\n')?'':'\n')+(extra?extra+'\n':''),{flag:'wx',mode:0o600});
 }
 
 function node(script, args, env) {
@@ -87,6 +121,7 @@ async function main(){
  }
  const env=readConfig(config);
  if(env.DATABASE_URL!==dbUrl(secrets,'cunmeimei_runtime'))throw Error('Runtime database credentials do not match the managed credentials file');
+ if(action==='stage-sms-config')return stageSmsConfig(backend,config,args[0],args[1],env);
  if(action==='preflight')return node(path.join(backend,'src/preflight.js'),[],env);
  if(action==='admin-count')return databaseStatus(backend,env.DATABASE_URL,action);
  if(action==='admin-origin'){console.log(env.ADMIN_ORIGIN);return;}

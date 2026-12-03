@@ -8,7 +8,7 @@
 
 - 公益项目先在管理员后台登记机构、官网公示页面和内部核验工单，再按真实权限开启 `CHARITY_ENABLED`。官方捐助地址的站点须列入 `CHARITY_FUNDRAISING_ORIGINS`。管理员可导入机构脱敏后的正式对账数据，用预览核对后公示收入和退款。
 - 定位解析使用服务器侧 `TENCENT_MAP_KEY`。腾讯 WebService Key 若启用了 SN 签名校验，同时在服务器配置 `TENCENT_MAP_SIGNING_KEY`。若采用 IP 校验，核对 ECS 实际出口 IP。重启后使用后台公开地图点位的襄阳定位诊断核对结果。
-- 短信开通后按 `backend/.env.example` 的字段设置阿里云参数，生成独立的 `SMS_CODE_PEPPER`，最后开启 `SMS_AUTH_ENABLED`。手机号加密密钥继续沿用既有值。
+- 短信使用已开通的阿里云 RAM 用户。增量更新后，从 Workbench 运行 `sudo bash infrastructure/production/install.sh configure-sms`，在隐藏输入提示中录入 AccessKey ID 和 Secret。命令沿用已有的手机号加密密钥，首次启用时生成独立的验证码摘要密钥。现场确认及回滚步骤见《Workbench 增量更新》。
 - 爱心传递和公开纪念馆按各自的合作及准入达标后开启。
 
 配置文件逐行写 `KEY="value"`。每个值占一行，含引号时使用 JSON 双引号转义格式。修改后检查生产参数并重启：

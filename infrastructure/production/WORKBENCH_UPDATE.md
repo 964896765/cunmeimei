@@ -56,6 +56,37 @@ cd "$HOME/cunmeimei-update"
 | 爱心传递 | 真实机构及项目核验完成，官方捐助地址、凭证、资金公示和监督链可核对；使用实际机构数据联调 |
 | 积分、悼念、商家材料 | 真实可交付权益入库，悼念公开及证照处理分别按现有准入流程验收 |
 
+### 阿里云短信启用与送达验收
+
+在阿里云短信控制台确认资质 `3076000`、签名「东莞市石排青方睐软件中心」和模板「青方睐用户身份验证」`SMS_512583575` 状态可用。核对审核通过的正文用于手机注册登录、变量为 `code`，以及 RAM 用户 `qfl-sms-api` 的发送权限和允许来源 `8.156.72.144/32`。授权来源应与 ECS 实际访问阿里云 API 的出口 IP 一致。使用现有资源及 AccessKey；自有手机号码只在小程序输入。 [阿里云 SendSms](https://help.aliyun.com/zh/sms/developer-reference/api-dysmsapi-2017-05-25-sendsms)
+
+完成第二步的增量更新后，在 Workbench 进入更新命令返回的 `CUNMEIMEI_UPDATE_DIR`，运行以下命令。第一个命令在 TTY 隐藏录入两个 AccessKey 字段，验证配置并保存 root 专用备份，只重启 API 服务。验证码摘要密钥、手机号加密密钥及已有业务配置由脚本保留。记录输出的配置备份路径，AccessKey CSV 继续由管理员保管。
+
+```bash
+sudo bash infrastructure/production/install.sh configure-sms
+sudo bash infrastructure/production/install.sh sms-status
+sudo bash infrastructure/production/install.sh healthcheck https://api.dgqfl.xyz
+```
+
+`sms-status` 应显示 `wechatAvailable: true` 和 `smsAvailable: true`。通过微信开发者工具上传候选体验版。测试者扫码后切到「手机注册登录」，阅读并确认当前协议，使用本人手机号请求一条验证码。应用的发送请求通过 ECS 调用 `dysmsapi.aliyuncs.com`。服务端默认全站每小时最多 120 次、24 小时最多 500 次、同时最多 12 个待投递请求。每个号码间隔至少 60 秒且 24 小时最多 5 次。来源 IP、安装标识和当前微信身份也分别限流。
+
+```bash
+sudo journalctl -u cunmeimei-api.service --since '10 minutes ago' --no-pager -o cat |
+  awk '/^\{"event":"aliyun_sms_send"/'
+```
+
+用日志时间和 RequestId 或 BizId 在阿里云短信发送记录里核对受理及运营商送达状态，再记录本人手机的实际收码结果。控制台查询使用现有控制台登录账号，RAM 应用密钥保持发送权限。服务端记录的 `OK` 是阿里云受理结果，运营商回执和真机实际收码各自验收。日志仅包含状态、供应商代码和可关联的请求标识。没有明确受理结果时，先核对发送记录再请求新验证码。 [阿里云短信发送记录](https://help.aliyun.com/zh/sms/user-guide/query-sms-sending-records)
+
+使用短信登录后，退出并用同一个微信账号快捷登录，确认仍能查看同一账号的本人资料与历史记录。用不同微信账号检查隔离，手机号已绑定时应提示使用原微信账号核对。确认正确验证码用过后失效、超过 5 分钟拒绝验证、发送失败有明确提示。账号内手机号验证与更换使用微信授权和原账号确认，登录模板用于手机注册登录。业务通知、营销短信及其他短信场景需另行核对审核用途。
+
+如果真实短信发送、模板用途或账号验收不通过，执行以下命令关闭短信并验证微信入口。用户、会话和手机号绑定记录继续保留。配置启动或健康检查失败时，`configure-sms` 会恢复本次变更之前的配置。
+
+```bash
+sudo bash infrastructure/production/install.sh disable-sms
+sudo bash infrastructure/production/install.sh sms-status
+sudo bash infrastructure/production/install.sh healthcheck https://api.dgqfl.xyz
+```
+
 ## 4. 回滚与恢复
 
 **数据库尚未迁移或目标旧版与数据库迁移一致时**，在第二步输出的解压目录运行：
