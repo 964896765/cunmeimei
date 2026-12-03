@@ -252,10 +252,10 @@ configure_sms()(
  local mode=$1 active stage saved expected=false
  regular "$api_env" || fail 'Managed API configuration is unavailable'
  active=$(current "$base") || fail 'Update the existing application before configuring SMS'
- wait_ready "$active" || fail 'Check the current API health before configuring SMS'
  stage=$(mktemp -d "$conf/.sms-config.XXXXXX")
  trap 'rm -f -- "$stage/api.env" "$stage/restore.env"; rmdir -- "$stage"' EXIT
  if [[ "$mode" == enable ]]; then
+  wait_ready "$active" || fail 'Check the current API health before configuring SMS'
   [[ -t 0 ]] || fail 'Run SMS configuration in an interactive Workbench terminal'
   local sms_credential_id sms_credential_secret
   sms_credential_id=$(secret '阿里云 RAM AccessKey ID')
