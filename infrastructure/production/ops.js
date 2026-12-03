@@ -67,9 +67,20 @@ function stageSmsConfig(backend, file, target, mode, env) {
    SMS_CODE_PEPPER:env.SMS_CODE_PEPPER||randomBytes(32).toString('base64'),
   });
  }
+ stageConfig(backend,file,target,env,updates);
+}
+
+function stageMapConfig(backend,file,target,env){
+ const [key,signingKey,...extra]=fs.readFileSync(0,'utf8').replace(/\r?\n$/,'').split(/\r?\n/);
+ if(extra.length||!/^[A-Za-z0-9_-]{12,128}$/.test(key||'')||!/^([A-Za-z0-9_-]{12,128})?$/.test(signingKey??''))
+  throw Error('Invalid Tencent WebService key format');
+ stageConfig(backend,file,target,env,{TENCENT_MAP_KEY:key,TENCENT_MAP_SIGNING_KEY:signingKey||''});
+}
+
+function stageConfig(backend,file,target,env,updates){
  const {validateDeployment}=require(path.join(backend,'src/deployment-check'));
  const validation=validateDeployment({...env,...updates},path.dirname(backend),{requireProduction:true});
- if(!validation.ok)throw Error('SMS configuration preflight blocked: '+validation.errors.join(', '));
+ if(!validation.ok)throw Error('Configuration preflight blocked: '+validation.errors.join(', '));
  const original=fs.readFileSync(file,'utf8');
  const rendered=original.replace(/^[A-Z][A-Z0-9_]*=.*$/gm,line=>{
   const key=line.slice(0,line.indexOf('='));
@@ -122,6 +133,7 @@ async function main(){
  const env=readConfig(config);
  if(env.DATABASE_URL!==dbUrl(secrets,'cunmeimei_runtime'))throw Error('Runtime database credentials do not match the managed credentials file');
  if(action==='stage-sms-config')return stageSmsConfig(backend,config,args[0],args[1],env);
+ if(action==='stage-map-config')return stageMapConfig(backend,config,args[0],env);
  if(action==='preflight')return node(path.join(backend,'src/preflight.js'),[],env);
  if(action==='admin-count')return databaseStatus(backend,env.DATABASE_URL,action);
  if(action==='admin-origin'){console.log(env.ADMIN_ORIGIN);return;}

@@ -91,6 +91,7 @@ function packageProduction(output,evidenceFile){
   assert.equal(checkWxRelease(miniConfig,require(path.join(mini,'miniprogram/utils/runtime'))).ok,true);
   const sourcePackages=checkPackageSizes(miniConfig,mini);
   assert.equal(sourcePackages.ok,true);
+  fs.cpSync(mini,path.join(server,'miniprogram-release'),{recursive:true});
 
   const platform=Object.fromEntries(fs.readFileSync(path.join(server,'infrastructure/production/runtime.conf'),'utf8')
    .trim().split(/\r?\n/).map(line=>line.split('=')));
@@ -111,7 +112,14 @@ function packageProduction(output,evidenceFile){
    '- 管理站域名、证书、管理员实办和微信合法请求域名。',
    '- 微信体验版上传、真实微信授权、身份一致性和业务持久化。',''
   ].join('\n');
-  for(const name of configNames)fs.copyFileSync(path.join(server,'infrastructure/production',name),path.join(server,name));
+  for(const name of configNames){
+   const sourceFile=path.join(server,'infrastructure/production',name);
+   const rendered=fs.readFileSync(sourceFile,'utf8').replaceAll('@RELEASE_ID@',releaseId)
+    .replaceAll('@ARCHIVE_FOLDER@',folder).replaceAll('@ARCHIVE_NAME@',archiveName)
+    .replaceAll('@LATEST_MIGRATION@',release.migrations.at(-1));
+   fs.writeFileSync(sourceFile,rendered);
+   fs.writeFileSync(path.join(server,name),rendered);
+  }
   fs.writeFileSync(path.join(server,'ACCEPTANCE_REPORT.md'),report);
   fs.writeFileSync(path.join(server,'RELEASE_MANIFEST.json'),JSON.stringify(release,null,2)+'\n');
   const payload=files(server).map(file=>relative(server,file)).sort();

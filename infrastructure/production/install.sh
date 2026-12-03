@@ -246,38 +246,51 @@ sms_status(){
   "$node" -e 'const d=JSON.parse(require("node:fs").readFileSync(0,"utf8"));const actual=d.smsAvailable===true;if(d.wechatAvailable!==true||typeof d.smsAvailable!=="boolean"||(process.argv[1]!=="any"&&String(actual)!==process.argv[1]))process.exit(1);console.log(JSON.stringify({wechatAvailable:true,smsAvailable:actual}));' "$expected"
 }
 
-configure_sms()(
+map_status(){
+ curl -fsS --max-time 10 'http://127.0.0.1:3101/api/v1/geo/reverse?latitude=32.0087&longitude=112.1225' |
+  "$node" -e 'const d=JSON.parse(require("node:fs").readFileSync(0,"utf8"));if(d.cityCode!=="420600")process.exit(1);console.log(JSON.stringify({cityCode:d.cityCode}));'
+}
+
+configure_provider()(
  set +x
  set +a
- local mode=$1 active stage saved expected=false
+ local mode=$1 active stage saved expected=false key secret_value
  regular "$api_env" || fail 'Managed API configuration is unavailable'
- active=$(current "$base") || fail 'Update the existing application before configuring SMS'
- stage=$(mktemp -d "$conf/.sms-config.XXXXXX")
+ active=$(current "$base") || fail 'Update the existing application before configuring providers'
+ [[ "${active##*/}" == "$(release_id)" ]] || fail 'Run provider configuration from the active release bundle'
+ stage=$(mktemp -d "$conf/.provider-config.XXXXXX")
  trap 'rm -f -- "$stage/api.env" "$stage/restore.env"; rmdir -- "$stage"' EXIT
- if [[ "$mode" == enable ]]; then
-  wait_ready "$active" || fail 'Check the current API health before configuring SMS'
-  [[ -t 0 ]] || fail 'Run SMS configuration in an interactive Workbench terminal'
-  local sms_credential_id sms_credential_secret
-  sms_credential_id=$(secret '阿里云 RAM AccessKey ID')
-  sms_credential_secret=$(secret '阿里云 RAM AccessKey Secret')
-  printf '%s\n' "$sms_credential_id" "$sms_credential_secret" | ops "$active" stage-sms-config "$stage/api.env" enable
-  unset sms_credential_id sms_credential_secret
-  expected=true
- else
-  ops "$active" stage-sms-config "$stage/api.env" disable
+ if [[ "$mode" != disable ]]; then
+  wait_ready "$active" || fail 'Check current API health before configuring a provider'
+  [[ -t 0 ]] || fail 'Run provider configuration in an interactive Workbench terminal'
  fi
- saved=$(mktemp -d "$backups/sms-config-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")
+ case "$mode" in
+  enable)
+   key=$(secret '阿里云 RAM AccessKey ID')
+   secret_value=$(secret '阿里云 RAM AccessKey Secret')
+   printf '%s\n' "$key" "$secret_value" | ops "$active" stage-sms-config "$stage/api.env" enable
+   expected=true;;
+  disable) ops "$active" stage-sms-config "$stage/api.env" disable;;
+  map)
+   key=$(secret '腾讯地图 WebService Key')
+   secret_value=$(secret '腾讯地图签名串（已核实启用签名时填写，IP 授权直接回车）')
+   printf '%s\n' "$key" "$secret_value" | ops "$active" stage-map-config "$stage/api.env";;
+  *) fail 'Unknown provider configuration mode';;
+ esac
+ unset key secret_value
+ saved=$(mktemp -d "$backups/provider-config-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")
  install -m 0600 -- "$api_env" "$saved/api.env"
  say "Pre-change configuration backup: $saved"
  mv -fT -- "$stage/api.env" "$api_env"
- if systemctl restart "$service" && wait_ready "$active" && sms_status "$expected"; then
-  say "SMS configuration updated"
+ provider_status(){ if [[ "$mode" == map ]]; then map_status; else sms_status "$expected"; fi; }
+ if systemctl restart "$service" && wait_ready "$active" && provider_status; then
+  say "Provider configuration updated"
   return 0
  fi
  install -m 0600 -- "$saved/api.env" "$stage/restore.env"
  mv -fT -- "$stage/restore.env" "$api_env"
- systemctl restart "$service" && wait_ready "$active" || fail "SMS configuration was restored but API health needs review. Backup: $saved"
- fail 'SMS configuration did not become healthy. Previous configuration restored.'
+ systemctl restart "$service" && wait_ready "$active" || fail "Provider configuration was restored but API health needs review. Backup: $saved"
+ fail 'Provider configuration did not pass the check. Previous configuration restored.'
 )
 
 grant_database(){
@@ -454,9 +467,25 @@ test_api_public(){
 
 test_admin_public(){
  local path
- for path in admin admin/app.js admin/charity.js admin/app.css; do
+ for path in admin admin/app.css admin/accounts.js admin/app.js admin/charity.js admin/home-content.js \
+  admin/memorial.js admin/publication-records.js admin/review-dialog.js admin/workflows.js; do
   curl -fsS --max-time 8 -o /dev/null "https://$admin_host/$path" || return 1
  done
+ curl -fsS --max-time 8 "https://$admin_host/admin/api/login-mode" |
+  "$node" -e 'if(JSON.parse(require("node:fs").readFileSync(0,"utf8")).personalAccounts!==true)process.exit(1)'
+}
+
+admin_status(){
+ local active expected
+ active=$(current "$base") || fail 'No deployed API'
+ expected=$(ops "$active" admin-origin)
+ [[ "$expected" == "https://$admin_host" ]] || fail 'Existing admin origin does not match the managed hostname'
+ curl -fsS --max-time 8 -H "Host: $admin_host" http://127.0.0.1:3101/admin/api/login-mode |
+  "$node" -e 'if(JSON.parse(require("node:fs").readFileSync(0,"utf8")).personalAccounts!==true)process.exit(1)'
+ say 'Local personal administrator API available'
+ test_admin_public || fail 'Public admin site is not ready. Check its DNS, certificate and managed Nginx site.'
+ [[ $(current "$admin_base") == "$admin_base/releases/${active##*/}" ]] || fail 'Public admin assets need to be updated to the API release'
+ say 'Public admin site and release verified'
 }
 
 switch_site(){
@@ -513,9 +542,11 @@ deploy_admin(){
  [[ ! -e "$admin_conf" ]] || { regular "$admin_conf" && cmp -s "$admin_conf" "$bundle/infrastructure/nginx/dgqfl-admin.conf.example"; } ||
   fail 'An unmanaged admin Nginx configuration exists'
  id=$(release_id)
+ [[ "${api_release##*/}" == "$id" ]] || fail 'Update the API to this release before deploying its admin assets'
  previous=$(current "$admin_base") || previous=''
  candidate=$admin_base/releases/$id
  if [[ ! -e "$candidate" && ! -L "$candidate" ]]; then
+  install -d -m 0755 "$admin_base/releases"
   stage=$(mktemp -d "$admin_base/releases/.stage.XXXXXX")
   cp -a -- "$bundle/admin-dist/." "$stage/"
   chmod -R a+rX,go-w "$stage"
@@ -592,11 +623,11 @@ uninstall(){
 action=${1:-install}
 case "$action" in
  --help|-h)
-  printf '%s\n' 'Usage: sudo bash install.sh [check|bootstrap|init-db|configure|install|deploy|activate-api|deploy-admin|healthcheck|update [--apply-migrations]|configure-sms|sms-status|disable-sms|rollback RELEASE_ID|backup|restore BACKUP_DIR restore_drill_NAME|uninstall --confirm]'
+  printf '%s\n' 'Usage: sudo bash install.sh [check|bootstrap|init-db|configure|install|deploy|activate-api|deploy-admin|admin-status|healthcheck|update [--apply-migrations]|configure-sms|sms-status|disable-sms|configure-map|map-status|rollback RELEASE_ID|backup|restore BACKUP_DIR restore_drill_NAME|uninstall --confirm]'
   exit 0;;
 esac
 ((EUID==0)) || fail 'Use sudo to run the production installer'
-if [[ "$action" != check && "$action" != healthcheck && "$action" != sms-status ]]; then
+if [[ "$action" != check && "$action" != healthcheck && "$action" != sms-status && "$action" != map-status && "$action" != admin-status ]]; then
  exec 9>/run/lock/cunmeimei-deploy.lock
  flock -n 9 || fail 'Another Cunmeimei deployment action is active'
 fi
@@ -609,11 +640,14 @@ case "$action" in
  deploy) deploy deploy no; bootstrap_admin;;
  activate-api) activate_api;;
  deploy-admin) deploy_admin;;
+ admin-status) admin_status;;
  healthcheck) healthcheck "${2:-http://127.0.0.1:3101}"; say 'Health, database readiness and login capability passed';;
  update) [[ ${2:-} == --apply-migrations ]] && migrate=yes || migrate=no; deploy update "$migrate";;
- configure-sms) configure_sms enable;;
+ configure-sms) configure_provider enable;;
  sms-status) sms_status;;
- disable-sms) configure_sms disable;;
+ disable-sms) configure_provider disable;;
+ configure-map) configure_provider map;;
+ map-status) map_status;;
  rollback) rollback "${2:?Supply a release ID}";;
  backup) backup;;
  restore) restore "${2:?Supply a backup directory}" "${3:?Supply a new restore database name}";;

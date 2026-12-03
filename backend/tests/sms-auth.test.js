@@ -117,6 +117,20 @@ test('Workbench stages only SMS settings, preserves the pepper and redacts malfo
   const broken=stage('broken.env','ignored.env','enable',id+'\n'+key+'\n');
   assert.equal(broken.status,1);
   assert.ok(!broken.stderr.includes(key));
+
+  const stageMap=(source,target,stdin)=>spawnSync(process.execPath,[path.resolve(__dirname,'../../infrastructure/production/ops.js'),
+    'stage-map-config',path.resolve(__dirname,'..'),file(source),file('db-passwords'),file(target)],{input:stdin,encoding:'utf8'});
+  const mapKey=randomBytes(20).toString('hex');
+  const signed=stored+'TENCENT_MAP_KEY="'+randomBytes(20).toString('hex')+'"\nTENCENT_MAP_SIGNING_KEY="'+randomBytes(20).toString('hex')+'"\n';
+  fs.writeFileSync(file('signed.env'),signed);
+  const unsigned=stageMap('signed.env','map.env',mapKey+'\n\n');
+  assert.equal(unsigned.status,0,unsigned.stderr);
+  assert.equal(unsigned.stdout+unsigned.stderr,'');
+  assert.equal(fs.readFileSync(file('map.env'),'utf8'),stored+'TENCENT_MAP_KEY="'+mapKey+'"\nTENCENT_MAP_SIGNING_KEY=""\n');
+  const rejected=stageMap('signed.env','unsafe.env',mapKey+'\nhttps://unexpected.example\n');
+  assert.equal(rejected.status,1);
+  assert.ok(!rejected.stderr.includes(mapKey));
+  assert.equal(fs.existsSync(file('unsafe.env')),false);
 });
 
 const dsn=process.env.PG_TEST_DATABASE_URL;
