@@ -3,7 +3,7 @@ const { timingSafeEqual } = require('node:crypto');
 const { transaction } = require('./points-repository');
 const { ApiError } = require('./rules');
 const {defaults} = require('./sms-limits');
-const finalRejections = new Set(['ACCOUNT_INACTIVE','PHONE_ALREADY_LINKED','PHONE_REVIEW_REQUIRED',
+const finalRejections = new Set(['ACCOUNT_CLOSED','ACCOUNT_INACTIVE','PHONE_ALREADY_LINKED','PHONE_REVIEW_REQUIRED',
  'SESSION_EXPIRED','SMS_CHANGE_REQUIRED','SMS_CODE_STALE']);
 
 function attachSmsRepository(repo, pool) {
@@ -54,8 +54,13 @@ function attachSmsRepository(repo, pool) {
         [session.uid,session.hash])).rows[0];
       if(!account)throw new ApiError(401,'SESSION_EXPIRED','登录已过期，请重新登录后获取验证码');
     } else if(openid) {
-      account=(await client.query(`SELECT u.phone_binding_revision FROM app_identities i
+      const fingerprint=require('./account-lifecycle').identityFingerprint('wechat_miniapp',openid);
+      if((await client.query('SELECT 1 FROM closed_identity_fingerprints WHERE fingerprint=$1',[fingerprint])).rowCount){
+        throw new ApiError(403,'ACCOUNT_CLOSED','该登录身份对应的账号已注销，无法自动恢复');
+      }
+      account=(await client.query(`SELECT u.status,u.phone_binding_revision FROM app_identities i
         JOIN app_users u ON u.id=i.user_id WHERE i.provider='wechat_miniapp' AND i.provider_id=$1`,[openid])).rows[0];
+      if(account&&account.status!=='active')throw new ApiError(403,'ACCOUNT_INACTIVE','账号已关闭或受限');
     }
     await client.query(
       `INSERT INTO sms_challenges(id,purpose,phone_digest,device_digest,network_digest,

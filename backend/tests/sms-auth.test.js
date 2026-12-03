@@ -352,4 +352,21 @@ test('PostgreSQL SMS registration, login, rate limits, expiry, binding and chang
     assert.deepEqual(await require('../src/phone-ownership-audit').summarize(pool),
       {conflictingGroups:1,affectedAccounts:2,currentlyVerifiedAccounts:2});
   });
+
+  await t.test('a closed WeChat identity cannot send fresh codes or reuse a verified code',async()=>{
+    const name='closed-sms', number='18900138000', address='192.0.2.112';
+    const uid=await repo.upsertIdentity('wechat_miniapp','fixture_'+name);
+    const input=()=>({...signin(number,name),deviceId:'closed-account-isolated-device'});
+    const initial=await send(input(),undefined,address);
+    assert.equal(initial.status,200);
+    const fingerprint=require('../src/account-lifecycle').identityFingerprint('wechat_miniapp','fixture_'+name);
+    await pool.query('INSERT INTO closed_identity_fingerprints(fingerprint,user_id) VALUES($1,$2)',[fingerprint,uid]);
+    const proof=codeFor(initial);
+    assert.equal((await verify({...input(),...proof},undefined,address)).data.error,'ACCOUNT_CLOSED');
+    assert.equal((await verify({...input(),...proof},undefined,address)).data.error,'SMS_CODE_INVALID');
+    await uncapPhone(initial.data.challengeId);
+    const providerRequests=sent.size;
+    assert.equal((await send(input(),undefined,address)).data.error,'ACCOUNT_CLOSED');
+    assert.equal(sent.size,providerRequests);
+  });
 });
