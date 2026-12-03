@@ -10,6 +10,16 @@ test('definite stale or expired commerce actions release the retry slot',async()
   assert.equal(s.flow.pending(),null);
  }
 });
+test('a stale industry edit releases the retry slot so it can be saved as a copy',async()=>{
+ const s=setup(async(method)=>{
+  if(method==='PUT')throw Object.assign(Error('原业务已更新'),{code:'INDUSTRY_CHANGED'});
+  return {entry:{id:'new-draft'}};
+ });
+ await assert.rejects(()=>s.flow.write(s.page,'PUT','/api/v1/industry/entries/original',{revision:1}),/已更新/);
+ assert.equal(s.flow.pending(),null);
+ const saved=await s.flow.write(s.page,'POST','/api/v1/industry/entries',{action:'draft'}, {keyed:true});
+ assert.equal(saved.result.entry.id,'new-draft');
+});
 test('late results cannot populate a different account or a later page incarnation',async()=>{let resolve;const s=setup(()=>new Promise(r=>resolve=r));const write=s.flow.write(s.page,'POST','/api/v1/promotions',{title:'original'},{keyed:true});await new Promise(r=>setImmediate(r));s.storage.set('city_life_user_id','owner-b');s.page.version++;s.page.updates=[];resolve({id:'original'});const result=await write;assert.equal(result.live,false);assert.equal(s.page.updates.length,0);assert.equal(s.flow.pending(),null);});
 test('failure to preserve the request prevents a business mutation from being dispatched',async()=>{const s=setup(async()=>({}));s.storage.set=(key)=>{if(key.startsWith('city_life_pending'))throw Error('quota exceeded');};await assert.rejects(()=>s.flow.write(s.page,'POST','/api/v1/industry/entries',{title:'fixture'},{keyed:true}),/quota/);assert.equal(s.calls.length,0);});
 

@@ -34,6 +34,13 @@ test('saving edits to a published record creates one independent draft despite r
  assert.equal(s.writes[0].body.clientKey,'industry_new_draft_ticket');
  assert.equal(s.writes[0].body.revision,undefined);
 });
+test('restored industry drafts load their own images and exclude thumbnails from the previous record',async()=>{
+ const s=client();
+ s.page.data.form.imageIds=['saved-image'];
+ s.page.data.photos=[{id:'previous-image',path:'private:previous-image'}];
+ await s.page.readSavedPhotos();
+ assert.deepEqual(s.page.data.photos,[{id:'saved-image',path:'private:saved-image'}]);
+});
 test('expired-account recovery stays behind the login gate and cannot restore into another account',async()=>{
  const s=client(),recovery=require('../../miniprogram/utils/form-recovery');const record=recovery.write(s.wx,'owner-a',{id:'private-recovery',family:'industry',projectId:'C08G01S04',payload:{...s.page.data.form,title:'原账号未保存的私人内容'}});s.page.data.form.title='';s.page.onLoad({recoveryId:record.id});s.api.hasSession=()=>false;await s.page.onShow();assert.equal(s.page.data.privateLocked,true);assert.equal(s.page.data.form.title,'');
  s.flow.owner=()=> 'owner-b';s.page.data.privateLocked=false;s.page._recoveryRestored=false;s.page.restoreRecovery();assert.equal(s.page.data.form.title,'');assert.match(s.page.data.recoveryError,/保存在草稿箱/);assert.equal(recovery.list(s.wx,'owner-a')[0].payload.title,'原账号未保存的私人内容');
