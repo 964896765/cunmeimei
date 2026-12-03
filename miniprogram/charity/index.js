@@ -210,10 +210,12 @@ Page({
     (status?'&status='+encodeURIComponent(status):'')+(keyword?'&q='+encodeURIComponent(keyword):'')+
     (catalog&&projectCategory?'&category='+encodeURIComponent(projectCategory):''));
    if(!live())return;
-   const listed=merge(page===1?[]:this.data.listed,r.items.map(item=>projectCard(item,r.aidKinds)));
+   if(section==='projects'&&r.readOnly&&['aid','donate'].includes(projectStatus))return this.updateProjectFilters('all',projectKeyword);
+   const listed=section==='donate'&&r.readOnly?[]:merge(page===1?[]:this.data.listed,r.items.map(item=>projectCard(item,r.aidKinds)));
    const homeOverview=section==='home'&&r.overview?{projectCount:r.overview.projectCount,netAmount:money(r.overview.netReceiptCents),
     confirmedAidCount:r.overview.confirmedAidCount,volunteerTime:r.overview.volunteerMinutes==null?'':duration(r.overview.volunteerMinutes)}:null;
-   this.setData({homeOverview,listed:section==='home'?listed.slice(0,3):listed,page,hasMore:r.hasMore,enabled:r.enabled,hasAvailableDonation:section==='donate'&&listed.some(item=>item.canDonate),
+   this.setData({homeOverview,listed:section==='home'?listed.slice(0,3):listed,page,hasMore:!!r.hasMore&&!(section==='donate'&&r.readOnly),enabled:r.enabled&&!(section==='donate'&&r.readOnly),publicReadOnly:r.readOnly===true,
+    projectFilters:r.readOnly?projectFilters.filter(option=>option.id==='all'||option.id==='closed'):projectFilters,hasAvailableDonation:section==='donate'&&listed.some(item=>item.canDonate),
     voteChoices:r.voteChoices,aidKinds:r.aidKinds,aidOptions:Object.entries(r.aidKinds).map(([id,label])=>({id,label:categoryNames[id]||label})),aidProjectOptions:isAid(section)?[matchingOption,...listed]:this.data.aidProjectOptions,ready:true});
   }catch(error){if(live())this.setData(error.code==='NOT_FOUND'?{ready:true,enabled:false,homeOverview:null,listed:[],hasMore:false}:{error:error.message});}
   finally{if(live())this.setData({loading:false});}
@@ -314,7 +316,7 @@ Page({
    const statements=r.items.map(item=>({...item,icon:ledgerIcons[item.kind],label:ledgerLabels[item.kind],
     amount:(item.kind==='receipt'?'+':['expense','refund'].includes(item.kind)?'−':'')+'¥'+money(item.amountCents)}));
    const metadata=r.metadata?{...r.metadata,currentBalance:money(r.metadata.currentBalanceCents)}:null;
-   this.setData({enabled:r.enabled,statementTotals:totals,statementMeta:metadata,statements:merge(page===1?[]:this.data.statements,statements),
+   this.setData({enabled:r.enabled,publicReadOnly:r.readOnly===true,statementTotals:totals,statementMeta:metadata,statements:merge(page===1?[]:this.data.statements,statements),
     statementsPage:page,statementsMore:r.hasMore,statementsReady:true});
   }catch(error){if(live()){
    if(projectId&&error.code==='CHARITY_PROJECT'){
@@ -418,7 +420,7 @@ Page({
  },
  async toggleFollow(){
   const id=this.data.detailId,version=this.version;
-  if(!id||this.data.busy||this.data.participationBusy||this.data.participationError)return;
+  if(!id||this.data.publicReadOnly||this.data.busy||this.data.participationBusy||this.data.participationError)return;
   this.setData({busy:true,actionError:''});
   let owner;
   try{
@@ -518,10 +520,10 @@ Page({
    if(!r.item?.id)throw Error('公益项目暂不可读');
    const detail={...projectCard(r.item,this.data.aidKinds),voteOpen:r.item.voteOpen??(r.item.status==='open'),
     voteDeadline:r.item.voteEndsAt?localDeadline(r.item.voteEndsAt):'项目结项时'};
-   this.setData({detail,...votes(this.data.voteChoices,r.item.voteTotals),
+   this.setData({detail,publicReadOnly:r.readOnly===true,...votes(this.data.voteChoices,r.item.voteTotals),
     ...expenseUsage(r.item.expensePurposes||[],r.item.expenseCents,this.data.aidKinds)});
    if(this.data.section==='ledger')await this.loadStatements();
-   else if(page===1)await this.loadParticipation();
+   else if(page===1&&!r.readOnly)await this.loadParticipation();
   }catch(error){if(!this.disposed&&version===this.version){
    if(error.code==='CHARITY_PROJECT'||error.code==='CHARITY_PREPARING')this.clearUnavailableProject(error);
    else this.setData({detailError:error.message});
@@ -537,7 +539,7 @@ Page({
  },
  async loadParticipation(){
   const {detailId:id,section}=this.data;
-  if(!id||!['projects','collect','aid','oversight'].includes(section)||!api.hasSession()||this.data.participationBusy)return;
+  if(!id||this.data.publicReadOnly||!['projects','collect','aid','oversight'].includes(section)||!api.hasSession()||this.data.participationBusy)return;
   const owner=tabs.context(),version=this.version,privateVersion=this.privateVersion;
   const live=()=>!this.disposed&&version===this.version&&owner===tabs.context()&&privateVersion===this.privateVersion;
   this.setData({participationBusy:true,participationError:''});
@@ -587,7 +589,7 @@ Page({
   finally{if(!this.disposed)this.setData({busy:false});}
  },
  async participate(e){
-  if(this.data.busy||this.data.detailLoading||this.data.participationBusy||this.data.participationError||this.data.pending)return;
+  if(this.data.publicReadOnly||this.data.busy||this.data.detailLoading||this.data.participationBusy||this.data.participationError||this.data.pending)return;
   const action=e.currentTarget.dataset.action,id=this.data.detailId,version=this.version;
   const data=this.data,aid=isAid(data.section),kind=aid?'aid':data.section;
   const reason=data.draft.trim();
@@ -692,8 +694,8 @@ Page({
  claimNoteInput(e){this.setData({claimNote:e.detail.value});},
  claimConsentInput(e){this.setData({claimConsent:e.detail.value.includes('claim')});},
  async submitParticipation(){
-  const {busy,detail,claimKind,claimReference,claimNote,claimConsent,claimSent,enabled}=this.data;
-  if(busy||!enabled||!detail||claimSent||!claimConsent||claimNote.trim().length<4||
+  const {busy,detail,claimKind,claimReference,claimNote,claimConsent,claimSent,enabled,publicReadOnly}=this.data;
+  if(busy||publicReadOnly||!enabled||!detail||claimSent||!claimConsent||claimNote.trim().length<4||
    !(claimKind==='donation'?detail.canClaimDonation&&claimReference.trim():claimKind==='volunteer'&&detail.volunteerOpen))return;
   const version=this.version;
   this.setData({busy:true,actionError:''});

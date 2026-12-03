@@ -98,7 +98,7 @@ async function main(){
  if(!installed.startsWith('/srv/cunmeimei/releases/'))throw Error('Unexpected deployment');
  const env=parseEnv(fs.readFileSync(config,'utf8'));
  const present=key=>!!env[key]?.trim(),flags=['PLATFORM_PUBLISH_APPROVED','PLATFORM_CONTACT_APPROVED',
-  'SMS_AUTH_ENABLED','CHARITY_ENABLED','MEMORIAL_PUBLIC_ENABLED','ALLOW_DEV_LOGIN','PERSONAL_ADMIN_ACCOUNTS'];
+  'SMS_AUTH_ENABLED','CHARITY_ENABLED','CHARITY_PUBLIC_DISCLOSURE','MEMORIAL_PUBLIC_ENABLED','ALLOW_DEV_LOGIN','PERSONAL_ADMIN_ACCOUNTS'];
  const manifest=JSON.parse(fs.readFileSync(path.join(installed,'RELEASE_MANIFEST.json'),'utf8'));
  print('installed',{release:releaseId(manifest.releaseId),commit:commitId(manifest.commit),
   expectedMigration:migrationName(manifest.migrations?.at(-1))});

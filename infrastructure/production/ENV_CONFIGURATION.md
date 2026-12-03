@@ -6,7 +6,8 @@
 
 初始发布和联系开关保持关闭。按实际取得的平台权限，使用 `sudoedit /etc/cunmeimei/api.env` 将对应的 `PLATFORM_PUBLISH_APPROVED` 和 `PLATFORM_CONTACT_APPROVED` 改为 `true`，然后核对健康状态。可选功能使用同一配置：
 
-- 公益项目先在管理员后台登记机构、官网公示页面和内部核验工单，再按真实权限开启 `CHARITY_ENABLED`。官方捐助地址的站点须列入 `CHARITY_FUNDRAISING_ORIGINS`。管理员可导入机构脱敏后的正式对账数据，用预览核对后公示收入和退款。
+- 在「管理后台 → 爱心传递 → 机构、项目与账本」配置合作机构全称、官方公示地址、机构资质及合作授权的内部核验工单，以及项目用途、来源说明、分类和受理范围。管理员可导入机构脱敏对账数据，预览确认后公示收入及退款，另可登记支出与执行凭证。
+- 首期只开放已核验项目和账本时，设置 `CHARITY_PUBLIC_DISCLOSURE=true`、`CHARITY_ENABLED=false`。需开放援助、志愿、投票、监督反馈等业务时，再根据真实协作能力启用 `CHARITY_ENABLED=true`。项目有经核验的官方捐助地址才登记，地址来源仍须列入 `CHARITY_FUNDRAISING_ORIGINS`。小程序复制机构官方链接，资金由机构管理。
 - 定位解析使用服务器侧 `TENCENT_MAP_KEY`。腾讯 WebService Key 若启用了 SN 签名校验，同时在服务器配置 `TENCENT_MAP_SIGNING_KEY`。若采用 IP 校验，核对 ECS 实际出口 IP。重启后使用后台公开地图点位的襄阳定位诊断核对结果。
 - 短信使用已开通的阿里云 RAM 用户。增量更新后，从 Workbench 运行 `sudo bash infrastructure/production/install.sh configure-sms`，在隐藏输入提示中录入 AccessKey ID 和 Secret。命令沿用已有的手机号加密密钥，首次启用时生成独立的验证码摘要密钥。现场确认及回滚步骤见《Workbench 增量更新》。
 - 爱心传递和公开纪念馆按各自的合作及准入达标后开启。

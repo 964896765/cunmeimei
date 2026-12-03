@@ -13,7 +13,7 @@ let charityVersion=0;
 let charityOpenBallots=null;
 let openCharityProject='';
 let activeCharitySection='projects';
-const charitySections={projects:'项目与账本',requests:'援助与监督',participations:'捐助与志愿',audit:'审计报表'};
+const charitySections={projects:'机构、项目与账本',requests:'援助与监督',participations:'捐助与志愿',audit:'审计报表'};
 const charityPages={projects:1,requests:1,participations:1};
 const charityQueries={projects:'',requests:'',participations:''};
 
@@ -390,10 +390,12 @@ async function loadCharityConsole(){
  if(key==='requests')return charityList(content,key,'办理记录',data.items,data.hasMore,charityRequestCard);
  if(key==='participations')return charityList(content,key,'参与记录',data.items,data.hasMore,charityParticipationCard);
  const projects=data;
- content.append(cell('p',projects.enabled?'小程序公益项目已开放公示。':'小程序当前为筹备状态，合作机构确认并验收后开放。','muted'));
+ content.append(cell('p',projects.enabled?'小程序公益业务已开启，具体入口以项目状态为准。':
+  projects.readOnly?'小程序仅公示已核验项目和账本。援助、捐助及其他参与入口暂停。':
+  '小程序处于筹备阶段。可先在后台配置机构、项目和账本。','muted'));
  if(projects.fundraisingChannels===0)content.append(cell('p','未配置已核验的募捐渠道，小程序不会展示捐助链接。','muted'));
  const create=cell('details');
- create.append(cell('summary','登记已核验的公益项目'),charityForm([
+ create.append(cell('summary','配置合作机构与公益项目'),charityForm([
   ['title','项目名称'],['purpose','项目用途和受理条件','textarea'],['partner','合作公益机构全称'],
   ['source','资金来源说明'],['partnerUrl','机构官网项目或核验信息地址','url'],['donationUrl?','获准接入的官方捐助地址','url'],
   ['categoryCode?','公益分类','select',{'':'请选择',...charityAid}],['coverUrl?','机构同源公开封面地址','url'],

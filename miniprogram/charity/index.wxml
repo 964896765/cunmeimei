@@ -18,6 +18,7 @@
    </view>
   </view>
   <include src="./collection-types.wxml"/>
+  <view wx:if="{{publicReadOnly&&(section==='projects'||section==='ledger')}}" class="charity-callout" role="status">当前开放项目和资金明细查阅。</view>
   <block wx:if="{{section==='oversight'}}">
    <view class="charity-options feedback-types" aria-label="反馈类型">
     <button wx:for="{{feedbackTypes}}" wx:key="id" class="{{feedbackType===item.id?'selected-option':''}}" data-id="{{item.id}}" bindtap="chooseFeedbackType" disabled="{{busy}}" aria-pressed="{{feedbackType===item.id}}">
@@ -53,7 +54,7 @@
     </view>
    </view>
    <button class="feedback-history link" data-section="mine" bindtap="selectSection" disabled="{{busy}}">查看我的反馈与答复 ›</button>
-   <button class="btn reference-submit" data-action="request" bindtap="participate" disabled="{{!detail||!feedbackType||draft.length<8||busy||pending||detailLoading||participationBusy||participationError}}">提交反馈</button>
+   <button class="btn reference-submit" data-action="request" bindtap="participate" disabled="{{publicReadOnly||!detail||!feedbackType||draft.length<8||busy||pending||detailLoading||participationBusy||participationError}}">提交反馈</button>
   </block>
   <block wx:if="{{section==='home'||section==='oversight'}}"/>
   <block wx:elif="{{section==='ledger'&&!detailId}}">
@@ -134,28 +135,28 @@
      <view class="body-copy">{{detail.purpose}}</view>
      <view class="notice">资金来源：{{detail.source}}</view>
      <view wx:if="{{detail.goal}}" class="notice">公示目标 ¥{{detail.goal}} · 净入账进度 {{detail.progress}}%</view>
-     <button wx:if="{{section==='projects'}}" class="btn light" bindtap="toggleFollow" aria-pressed="{{followed}}" disabled="{{busy||participationBusy||participationError}}">{{followed?'♥ 已关注':'♡ 关注项目'}}</button>
+     <button wx:if="{{!publicReadOnly}}" class="btn light" bindtap="toggleFollow" aria-pressed="{{followed}}" disabled="{{busy||participationBusy||participationError}}">{{followed?'♥ 已关注':'♡ 关注项目'}}</button>
      <button class="btn light" data-url="{{detail.partnerUrl}}" bindtap="copyLink">复制机构官方公示链接</button>
      <button wx:if="{{section!=='aid'&&detail.status==='open'&&detail.aidRegion}}" class="btn light" data-section="aid" data-project="{{detail.id}}" bindtap="selectSection" disabled="{{busy}}">查看本项目援助条件</button>
      <view class="charity-project-links">
       <button wx:if="{{section!=='projects'}}" class="btn light" data-section="projects" data-project="{{detail.id}}" bindtap="selectSection" disabled="{{busy}}">项目与投票</button>
       <button wx:if="{{section!=='donate'&&detail.donationUrl}}" class="btn light" data-section="donate" data-project="{{detail.id}}" bindtap="selectSection" disabled="{{busy}}">官方捐助渠道</button>
       <button wx:if="{{section!=='ledger'}}" class="btn light" data-section="ledger" data-project="{{detail.id}}" bindtap="selectSection" disabled="{{busy}}">查看资金明细</button>
-      <button wx:if="{{section!=='oversight'}}" class="btn light" data-section="oversight" data-project="{{detail.id}}" bindtap="selectSection" disabled="{{busy}}">项目监督反馈</button>
+      <button wx:if="{{!publicReadOnly&&section!=='oversight'}}" class="btn light" data-section="oversight" data-project="{{detail.id}}" bindtap="selectSection" disabled="{{busy}}">项目监督反馈</button>
      </view>
     </view>
     <view wx:if="{{actionError}}" class="charity-error" role="alert">{{actionError}}</view>
     <feedback-state wx:if="{{participationError}}" kind="error" description="{{participationError}}" action-text="重新读取参与状态" bind:action="loadParticipation"/>
-    <include src="./participation-form.wxml"/>
+    <block wx:if="{{!publicReadOnly}}"><include src="./participation-form.wxml"/></block>
     <block wx:if="{{section==='donate'}}">
      <view class="section-card"><view class="charity-row"><view class="section-title charity-accent-title">已选捐助项目</view><button class="link" bindtap="changeDonationProject">更换项目 ›</button></view>
       <view class="picked-project"><image wx:if="{{detail.coverUrl&&!mediaFailed[detail.id]}}" src="{{detail.coverUrl}}" mode="aspectFill" data-id="{{detail.id}}" binderror="failProjectMedia"/><view><view class="charity-record-title">{{detail.title}}</view><view class="notice">{{detail.categoryLabel||detail.partner}}</view><view class="body-copy">{{detail.purpose}}</view></view></view>
       <view class="reference-project-links"><button class="link" data-section="projects" data-project="{{detail.id}}" bindtap="selectSection">项目公示 ›</button><button class="link" data-section="ledger" data-project="{{detail.id}}" bindtap="selectSection">项目资金明细 ›</button></view>
      </view>
-     <view class="section-card"><view class="section-title charity-accent-title">官方捐助渠道</view><view class="channel-row"><view class="channel-mark" aria-hidden="true">♡</view><view><view class="charity-record-title">{{detail.partner}}</view><view class="notice">金额及付款方式以机构渠道页面为准。</view></view></view><button wx:if="{{detail.partnerUrl}}" class="link" data-url="{{detail.partnerUrl}}" bindtap="copyLink">复制机构公示链接</button></view>
+     <view wx:if="{{!publicReadOnly}}" class="section-card"><view class="section-title charity-accent-title">官方捐助渠道</view><view class="channel-row"><view class="channel-mark" aria-hidden="true">♡</view><view><view class="charity-record-title">{{detail.partner}}</view><view class="notice">金额及付款方式以机构渠道页面为准。</view></view></view><button wx:if="{{detail.partnerUrl}}" class="link" data-url="{{detail.partnerUrl}}" bindtap="copyLink">复制机构公示链接</button></view>
      <view wx:if="{{!detail.donationUrl}}" class="section-card"><view class="notice">此项目当前没有开放的捐助渠道。</view></view>
     </block>
-    <view wx:elif="{{section==='projects'}}" class="section-card">
+    <view wx:elif="{{section==='projects'&&!publicReadOnly}}" class="section-card">
      <view class="section-title">爱心投票</view>
      <view class="notice">公益资金优先支持哪个方向？</view>
      <view class="notice">{{detail.voteOpen?'投票中':'投票已截止'}} · {{detail.voteEndsAt?'计划截止 '+detail.voteDeadline+'（北京时间）':'随项目结项截止'}}</view>
