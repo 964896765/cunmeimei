@@ -580,13 +580,13 @@ function createApp({repo,areas,charityEnabled=false,charityFundraisingOrigins=nu
   if(m==='GET'&&p==='/admin/api/workbench'){admin(req);if(!repo.reviewWorkbench)fail(503,'DATABASE_REQUIRED','统一待办需要持久化数据库');return json(res,200,await repo.reviewWorkbench({...require('./review-workbench').queryOptions(url.searchParams),role:admin(req).role,permissions:admin(req).permissions}));}
   if(m==='POST'&&p==='/admin/api/emergency-remove'){const session=admin(req,true),v=await body(req);if(!uuid(v.id))fail(400,'INVALID_ID','信息编号无效');const reason=require('./trust-policy').note(v.reason);return json(res,200,await repo.emergencyRemove(v.id,reason,session.role));}
   if(m==='GET'&&p==='/admin/api/queue'){
-   const session=admin(req),r=await repo.queue(),operator=session.permissions.includes('operations');
+   const session=admin(req),options={excludeTest:production},r=await repo.queue(options),operator=session.permissions.includes('operations');
    if(repo.maskMerchantQueue)r.merchantApplications=await repo.maskMerchantQueue(r.merchantApplications||[],session.role);
    else if(!session.permissions.includes('qualification'))r.merchantApplications=(r.merchantApplications||[]).map(({registrationCode,licenseHolder,evidenceReference,licenseFileId,...safe})=>({...safe,evidenceRestricted:true}));
    if(!operator)r.publications=(r.publications||[]).filter(x=>x.type==='housing');
    let reports=operator?await repo.reportsQueue():[];
    if(!session.permissions.includes('evidence'))reports=reports.map(({description,...safe})=>safe);
-   return json(res,200,{...r,services:operator?await repo.serviceQueue():[],reports});
+   return json(res,200,{...r,services:operator?await repo.serviceQueue(options):[],reports});
   }
   if(m==='GET'&&/^\/admin\/api\/licenses\/[0-9a-f-]{36}$/i.test(p)){
    admin(req);const fileId=p.split('/')[4],meta=await repo.merchantLicenseForAdmin(fileId);
@@ -609,7 +609,7 @@ function createApp({repo,areas,charityEnabled=false,charityFundraisingOrigins=nu
    admin(req,true);const v=await body(req);if(!['merchant','housing','used','service','community'].includes(v.id)||typeof v.enabled!=='boolean')fail(403,'CATEGORY_LOCKED','此分类暂不可由后台开放');
    const updated=await repo.setCategoryEnabled(v.id,v.enabled);if(!updated)fail(409,'CATEGORY_UPDATE_FAILED','分类更新失败');return json(res,200,{category:updated});
   }
-  if(m==='GET'&&p==='/admin/api/stats'){admin(req);return json(res,200,await repo.stats());}
+  if(m==='GET'&&p==='/admin/api/stats'){admin(req);return json(res,200,await repo.stats({excludeTest:production}));}
   if(m==='GET'&&/^\/admin\/api\/merchant-applications(?:\/[0-9a-f-]{36})?$/i.test(p)){
    const session=admin(req),intake=require('./admin-merchant-intake'),cursor=require('./cursor-page');
    if(!repo.adminMerchantApplications)fail(503,'DATABASE_REQUIRED','商家入驻办理需要持久化数据库');
@@ -629,7 +629,7 @@ function createApp({repo,areas,charityEnabled=false,charityFundraisingOrigins=nu
    const scope=url.searchParams.get('scope')||'due';
    if(!['due','all','revoked'].includes(scope))fail(400,'INVALID_SCOPE','资质筛选范围无效');
    const opts=pagination.options(url);
-   return json(res,200,pagination.pack(await repo.merchantRenewals(opts,scope),opts));
+   return json(res,200,pagination.pack(await repo.merchantRenewals(opts,scope,production),opts));
   }
   if(m==='POST'&&/^\/admin\/api\/merchant-applications\/[0-9a-f-]{36}\/qualification-revocation$/i.test(p)){
    const session=admin(req,true),id=p.split('/')[4],v=await body(req);

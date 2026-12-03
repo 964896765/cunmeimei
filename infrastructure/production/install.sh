@@ -281,6 +281,7 @@ save_backup(){
  tar -C "$data" -czf "$slot/private.tar.gz" private || return 1
  printf '%s\n' "${release##*/}" > "$slot/release.txt" || return 1
  (cd "$slot" && sha256sum database.dump database.dump.sha256 api.env db-passwords private.tar.gz release.txt > SHA256SUMS) || return 1
+ (cd "$slot" && sha256sum --strict -c SHA256SUMS >/dev/null) || return 1
  printf '%s\n' "$slot"
 }
 

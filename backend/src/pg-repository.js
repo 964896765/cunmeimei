@@ -178,7 +178,14 @@ function createPgRepository(connectionString, options={}){
   const changed=await c.query("UPDATE booking_requests SET status='cancelled',updated_at=now() WHERE id=$1 AND user_id=$2 AND status='pending_confirm' AND hold_expires_at>now() RETURNING id",[id,uid]);
   await c.query('COMMIT');return !!changed.rowCount;
  }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}},
- async queue(){const ps=(await many("SELECT * FROM publications WHERE status='pending' AND NOT EXISTS(SELECT 1 FROM industry_entries e WHERE e.id=publications.id) ORDER BY created_at ASC LIMIT 100")).map(pub);const ms=(await many("SELECT *,updated_at::text AS version FROM merchant_applications WHERE status IN ('pending','in_review','needs_documents') ORDER BY created_at ASC LIMIT 100")).map(row=>({...application(row),version:row.version}));return {publications:ps,merchantApplications:ms};},
+ async queue({excludeTest=false}={}){
+  const ps=(await many(`SELECT * FROM publications WHERE status='pending' AND (NOT $1::boolean OR NOT is_test)
+   AND NOT EXISTS(SELECT 1 FROM industry_entries e WHERE e.id=publications.id) ORDER BY created_at,id LIMIT 100`,[excludeTest])).map(pub);
+  const ms=(await many(`SELECT *,updated_at::text AS version FROM merchant_applications
+   WHERE status IN ('pending','in_review','needs_documents') AND (NOT $1::boolean OR NOT is_test)
+   ORDER BY created_at,id LIMIT 100`,[excludeTest])).map(row=>({...application(row),version:row.version}));
+  return {publications:ps,merchantApplications:ms};
+ },
  async reviewPublication(id,status,reason,expectedRevision=null,checks=null,actor='operator',accountId=null){
   const client=await pool.connect();
   try{
@@ -205,7 +212,15 @@ function createPgRepository(connectionString, options={}){
    return true;
   });
  },
- async stats(){const rows=await many("SELECT (SELECT count(*)::int FROM publications WHERE status='pending') AS \"pendingPublications\",(SELECT count(*)::int FROM publications WHERE status='published') AS published,(SELECT count(*)::int FROM merchant_applications) AS \"merchantApplications\",(SELECT count(*)::int FROM app_users) AS users");return rows[0];},
+ async stats({excludeTest=false}={}){
+  return one(`SELECT
+   (SELECT count(*)::int FROM publications WHERE status='pending' AND (NOT $1::boolean OR NOT is_test)) AS "pendingPublications",
+   (SELECT count(*)::int FROM publications WHERE status='published' AND (NOT $1::boolean OR NOT is_test)) AS published,
+   (SELECT count(*)::int FROM merchant_applications WHERE NOT $1::boolean OR NOT is_test) AS "merchantApplications",
+   (SELECT count(*)::int FROM app_users u WHERE NOT $1::boolean OR
+    NOT EXISTS (SELECT 1 FROM app_identities i WHERE i.user_id=u.id AND i.provider='dev_local') OR
+    EXISTS (SELECT 1 FROM app_identities i WHERE i.user_id=u.id AND i.provider='wechat_miniapp')) AS users`,[excludeTest]);
+ },
  async close(){await pool.end();}
  };
  const trusted=require('./trust-repository').attachTrustRepository(require('./geo-repository').attachGeoRepository(require('./product-repository').attachProductRepository(repository,pool),pool),pool);

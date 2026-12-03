@@ -26,20 +26,20 @@ function pgOperations(pool){
   async saveMerchantLicense(uid,aid,meta){return wrap(async c=>{const row=(await c.query("SELECT license_file_id FROM merchant_applications WHERE id=$1 AND user_id=$2 AND status IN ('pending','in_review','needs_documents') FOR UPDATE",[aid,uid])).rows[0];if(!row)return null;await c.query('INSERT INTO merchant_license_files(id,application_id,sha256,size,content_type) VALUES($1,$2,$3,$4,$5)',[meta.fileId,aid,meta.sha256,meta.size,meta.contentType]);await c.query('UPDATE merchant_applications SET license_file_id=$2,updated_at=now() WHERE id=$1',[aid,meta.fileId]);return {...meta,previousFileId:row.license_file_id};});},
   async merchantLicenseForAdmin(fileId){const x=await one('SELECT f.id AS "fileId",f.application_id AS "applicationId",f.sha256,f.size,f.content_type AS "contentType" FROM merchant_license_files f JOIN merchant_applications a ON a.id=f.application_id AND a.license_file_id=f.id WHERE f.id=$1',[fileId]);return x;},
   async submitMerchantEvidence(uid,aid,v){return app(await one("UPDATE merchant_applications SET registration_code=$3,license_holder=$4,evidence_reference=$5,current_offline_evidence_id=NULL,status='in_review',reviewer_note='',updated_at=now() WHERE id=$1 AND user_id=$2 AND status IN ('pending','in_review','needs_documents') RETURNING *",[aid,uid,v.registrationCode,v.licenseHolder,v.evidenceReference]));},
-  async merchantRenewals(opts,scope){
+  async merchantRenewals(opts,scope,excludeTest=false){
    const rows=await many(`SELECT a.*,e.valid_until,
      COALESCE(e.valid_until,TIMESTAMPTZ '2100-01-01 00:00:00+00')::text AS "_cursorTime"
     FROM merchant_applications a
     JOIN verified_merchants m ON m.application_id=a.id AND m.status='active'
     LEFT JOIN merchant_offline_evidence e ON e.id=a.current_offline_evidence_id
-    WHERE a.status='approved'
+    WHERE a.status='approved' AND (NOT $5::boolean OR NOT a.is_test)
       AND CASE $4::text
         WHEN 'all' THEN true
         WHEN 'revoked' THEN a.qualification_revoked_at IS NOT NULL
         ELSE a.qualification_revoked_at IS NULL AND (e.valid_until IS NULL OR e.valid_until<=now()+interval '30 days')
       END
       AND ($1::timestamptz IS NULL OR (COALESCE(e.valid_until,TIMESTAMPTZ '2100-01-01 00:00:00+00'),a.id)>($1,$2::uuid))
-    ORDER BY COALESCE(e.valid_until,TIMESTAMPTZ '2100-01-01 00:00:00+00'),a.id LIMIT $3`,[...cursorValues(opts),scope]);
+    ORDER BY COALESCE(e.valid_until,TIMESTAMPTZ '2100-01-01 00:00:00+00'),a.id LIMIT $3`,[...cursorValues(opts),scope,excludeTest]);
    return rows.map(row=>({...app(row),validUntil:row.valid_until,revokedAt:row.qualification_revoked_at,_cursorTime:row._cursorTime}));
   },
   async revokeMerchantQualification(aid,{previousEvidenceId,note},reviewer){return wrap(async c=>{
@@ -200,8 +200,9 @@ function pgOperations(pool){
    }
    await c.query('INSERT INTO admin_audit_events(action,target_type,target_id,notes) VALUES($1,$2,$3,$4)',['report_'+decision,r.target_type,r.target_id,note]);return true;
   });},
-  async serviceQueue(){return (await many(`SELECT s.*,${serviceReviewRevision('s')} AS review_revision
-   FROM service_catalog s WHERE s.status='pending_review' ORDER BY s.created_at,s.id LIMIT 100`))
+  async serviceQueue({excludeTest=false}={}){return (await many(`SELECT s.*,${serviceReviewRevision('s')} AS review_revision
+   FROM service_catalog s WHERE s.status='pending_review' AND (NOT $1::boolean OR NOT s.is_test)
+   ORDER BY s.created_at,s.id LIMIT 100`,[excludeTest]))
     .map(row=>({...service(row),reviewRevision:row.review_revision}));},
   async ownMerchantService(uid,sid){
    const row=await one(`SELECT s.*,${serviceReviewRevision('s')} AS review_revision,

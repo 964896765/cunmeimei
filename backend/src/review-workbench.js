@@ -15,7 +15,7 @@ const tasks=`
  SELECT 'qualification',p.id,p.created_at,'房源材料待核验',p.user_id,2,jsonb_build_object('revision',p.revision,'scope','publication:'||p.id)
  FROM publications p WHERE p.status='pending' AND p.type='housing' AND NOT p.is_test AND NOT EXISTS(SELECT 1 FROM qualification_checks q WHERE q.user_id=p.user_id AND q.scope='publication:'||p.id AND q.status='verified' AND q.valid_until>now() AND q.publication_revision=p.revision)
  UNION ALL
- SELECT 'merchant',id,created_at,name,user_id,2,jsonb_build_object('status',status) FROM merchant_applications WHERE status IN ('pending','in_review','needs_documents')
+ SELECT 'merchant',id,created_at,name,user_id,2,jsonb_build_object('status',status) FROM merchant_applications WHERE status IN ('pending','in_review','needs_documents') AND NOT is_test
  UNION ALL
  SELECT 'report',id,created_at,'举报待处理',user_id,0,jsonb_build_object('targetType',target_type,'targetId',target_id,'reason',reason) FROM content_reports WHERE status='pending'
  UNION ALL
@@ -25,7 +25,7 @@ const tasks=`
  UNION ALL
  SELECT 'contact',id,created_at,'联系申请超过48小时未处理',owner_id,2,jsonb_build_object('publicationId',publication_id) FROM contact_requests WHERE status='pending' AND ended_at IS NULL AND created_at<now()-interval '48 hours'
  UNION ALL
- SELECT 'service',id,created_at,title,NULL::uuid,3,jsonb_build_object('merchantId',merchant_id) FROM service_catalog WHERE status='pending_review'
+ SELECT 'service',id,created_at,title,NULL::uuid,3,jsonb_build_object('merchantId',merchant_id) FROM service_catalog WHERE status='pending_review' AND NOT is_test
  UNION ALL
  SELECT 'operations',id,created_at,'后台任务执行异常',NULL::uuid,0,jsonb_build_object('job',job_name,'code',code) FROM operational_alerts WHERE status='pending'
  UNION ALL

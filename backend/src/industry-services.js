@@ -59,7 +59,7 @@ function attachIndustryServices(repo,pool){
  const originalReview=repo.reviewService;repo.reviewService=async(sid,...args)=>{if((await pool.query('SELECT 1 FROM industry_service_links WHERE service_id=$1',[sid])).rows.length)fail('SERVICE_LINK_REVIEW_REQUIRED','请从统一待办核对本项目来源及专项范围后审核');return originalReview(sid,...args);};
  const originalEdit=repo.editMerchantService;if(originalEdit)repo.editMerchantService=async(uid,mid,sid,...args)=>{if((await pool.query('SELECT 1 FROM industry_service_links WHERE service_id=$1',[sid])).rows.length)fail('SERVICE_SOURCE_EDIT_REQUIRED','请修改原行业业务并审核新版，历史预约保留原内容');return originalEdit(uid,mid,sid,...args);};
  const originalBooking=repo.actOnMerchantBooking;repo.actOnMerchantBooking=async(...args)=>{try{return await originalBooking(...args);}catch(e){if(bookingSourceUnavailable(e))fail('SERVICE_NOT_AVAILABLE','原业务或资格已失效，不能确认新预约');throw e;}};
- const originalQueue=repo.serviceQueue;repo.serviceQueue=async()=>Promise.all((await originalQueue()).map(async s=>({...s,industryLink:(await pool.query('SELECT * FROM industry_service_links WHERE service_id=$1',[s.id])).rows[0]||null})));
+ const originalQueue=repo.serviceQueue;repo.serviceQueue=async(...args)=>Promise.all((await originalQueue(...args)).map(async s=>({...s,industryLink:(await pool.query('SELECT * FROM industry_service_links WHERE service_id=$1',[s.id])).rows[0]||null})));
  return repo;
 }
 async function industryServiceRoutes({req,res,p,m,repo,user,admin,body,json}){

@@ -206,6 +206,19 @@ test('personal administration and offline merchant review use PostgreSQL, role g
   const serviceReceipts=(await request('/api/v1/me/notifications',{auth:intakeAuth})).data.items
    .filter(notice=>notice.targetKind==='merchant-service'&&notice.targetId===submitted.id);
   assert.equal(serviceReceipts.length,1);
+  const beforeStats=(await request('/admin/api/stats',{auth:administrator})).data;
+  const testIdentity=await repo.upsertIdentity('dev_local','only-local-review-fixture');
+  const testMerchant=await repo.createMerchant(testIdentity,{name:'不计入运营的本地测试商家',category:'维修',district:'中心街道',isTest:true});
+  const testPublication=(await pool.query(`INSERT INTO publications(user_id,type,title,description,district,status,is_test)
+   VALUES($1,'used','本地测试隔离','仅验证生产队列不会包含本机数据','中心街道','pending',true) RETURNING id`,[testIdentity])).rows[0];
+  const testService=(await pool.query(`INSERT INTO service_catalog(title,description,district,price,status,is_test)
+   VALUES('本地测试隔离服务','仅验证生产列表状态隔离','中心街道','面议','pending_review',true) RETURNING id`)).rows[0];
+  assert.deepEqual((await request('/admin/api/stats',{auth:administrator})).data,beforeStats);
+  const productionQueue=(await request('/admin/api/queue',{auth:administrator})).data;
+  for(const [collection,record] of [['merchantApplications',testMerchant],['publications',testPublication],['services',testService]])
+   assert.equal(productionQueue[collection].some(item=>item.id===record.id),false);
+  assert.equal((await request('/admin/api/workbench/merchant/'+testMerchant.id,{auth:administrator})).status,409);
+  assert.equal((await request('/admin/api/workbench/service/'+testService.id,{auth:administrator})).status,409);
   const renewalQueue = '/admin/api/merchant-renewals';
   const renewalRoute = '/admin/api/merchant-applications/'+merchant.id+'/renewal';
   assert.equal((await request(renewalQueue,{auth:operatorAuth})).status,403);

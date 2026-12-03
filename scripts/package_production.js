@@ -37,7 +37,7 @@ function verify(server,archive,folder){
 function packageProduction(output,evidenceFile){
  const commit=run('git',['rev-parse','HEAD']);
  const parent=path.resolve(output);
- const configNames=['DEPLOYMENT_GUIDE.md','ENV_CONFIGURATION.md','ROLLBACK_GUIDE.md'];
+ const configNames=['DEPLOYMENT_GUIDE.md','ENV_CONFIGURATION.md','ROLLBACK_GUIDE.md','WORKBENCH_UPDATE.md'];
  fs.mkdirSync(parent,{recursive:true});
  const temp=fs.realpathSync(os.tmpdir());
  const work=fs.mkdtempSync(path.join(temp,'cunmeimei-bundle-'));
@@ -56,9 +56,10 @@ function packageProduction(output,evidenceFile){
   const releaseId=version+'-g'+commit.slice(0,12);
   const folder='cunmeimei-production-'+releaseId+'-linux-x64';
   const archiveName=folder+'.tar.gz';
+  const archiveChecksum=archiveName+'.sha256';
   const server=path.join(work,folder);
   fs.mkdirSync(server);
-  const finalNames=[archiveName,'miniprogram-release','RELEASE_MANIFEST.json','ACCEPTANCE_REPORT.md','SHA256SUMS',...configNames];
+  const finalNames=[archiveName,archiveChecksum,'miniprogram-release','RELEASE_MANIFEST.json','ACCEPTANCE_REPORT.md','SHA256SUMS',...configNames];
   for(const item of finalNames)if(fs.existsSync(path.join(parent,item)))throw Error('Use a new output directory. Existing item: '+item);
 
   for(const part of ['src','admin','legal','migrations','package.json','package-lock.json','.env.example']){
@@ -120,12 +121,13 @@ function packageProduction(output,evidenceFile){
   run('tar',['-czf',archive,'-C',work,folder]);
   verify(server,archive,folder);
   fs.copyFileSync(archive,path.join(parent,archiveName),fs.constants.COPYFILE_EXCL);
+  checksums(parent,[archiveName],path.join(parent,archiveChecksum));
   fs.cpSync(mini,path.join(parent,'miniprogram-release'),{recursive:true,errorOnExist:true});
   for(const name of [...configNames,'ACCEPTANCE_REPORT.md','RELEASE_MANIFEST.json']){
    fs.copyFileSync(path.join(server,name),path.join(parent,name),fs.constants.COPYFILE_EXCL);
   }
   const miniFiles=files(path.join(parent,'miniprogram-release')).map(file=>relative(parent,file)).sort();
-  checksums(parent,[archiveName,...configNames,'ACCEPTANCE_REPORT.md','RELEASE_MANIFEST.json',...miniFiles],path.join(parent,'SHA256SUMS'));
+  checksums(parent,[archiveName,archiveChecksum,...configNames,'ACCEPTANCE_REPORT.md','RELEASE_MANIFEST.json',...miniFiles],path.join(parent,'SHA256SUMS'));
   console.log(JSON.stringify({releaseId,commit,archive:path.join(parent,archiveName),bytes:fs.statSync(archive).size,
    sha256:hash(archive),miniprogram:path.join(parent,'miniprogram-release'),sourcePackages:sourcePackages.sizes},null,2));
  }finally{
