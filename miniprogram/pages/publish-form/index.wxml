@@ -1,10 +1,11 @@
 <view class="theme-root publish-form {{themeClass}}" style="{{themeStyle}}">
- <page-header id="navigation-header" title="{{preview?'预览信息':'发布'+projectName}}" back="{{true}}" back-label="{{preview?'返回修改':fromDraft?'返回草稿箱':'返回分类选择'}}" large-text="{{displayPreferences.largeText}}" action-text="取消" action-disabled="{{submitting||uploading||saving}}" bind:action="cancelPublish" bind:back="goBack"/>
+ <page-header id="navigation-header" title="{{preview?'预览信息':(publishHold?'填写':'发布')+projectName}}" back="{{true}}" back-label="{{preview?'返回修改':fromDraft?'返回草稿箱':'返回分类选择'}}" large-text="{{displayPreferences.largeText}}" action-text="取消" action-disabled="{{submitting||uploading||saving}}" bind:action="cancelPublish" bind:back="goBack"/>
  <view class="form-content {{preview?'preview-content':''}}"><view wx:if="{{recoveryNotice}}" class="form-hint" role="status">{{recoveryNotice}}</view><view wx:if="{{recoveryError}}" class="form-error" role="alert">{{recoveryError}}</view>
   <feedback-state wx:if="{{loading}}" kind="loading" description="正在准备表单…" compact="{{true}}" large-text="{{displayPreferences.largeText}}"/>
   <view wx:if="{{error}}" class="form-error" role="alert">{{error}}</view>
   <button wx:if="{{loadFailed}}" class="secondary" bindtap="initialize">重新加载</button>
   <block wx:if="{{showForm&&!loading}}">
+   <view wx:if="{{publishHold}}" id="resident-publication-hold" class="form-hint" role="status">{{publishHold}}</view>
    <view wx:if="{{preview}}" class="publication-preview">
     <view class="preview-notice">仅预览 · 当前内容尚未发布</view>
     <swiper duration="{{displayPreferences.reduceMotion?0:250}}" wx:if="{{photoCount>0}}" class="preview-gallery" indicator-dots="{{photoCount>1}}"><swiper-item wx:for="{{photos}}" wx:key="id"><image class="preview-image" src="{{item.path}}" mode="aspectFit" data-path="{{item.path}}" bindtap="previewPhoto" aria-label="查看信息照片"/></swiper-item></swiper>
@@ -36,6 +37,11 @@
     <view class="form-hint safety-note">请确认发布内容真实、准确，不包含敏感个人信息。</view>
    </view>
    <view wx:if="{{preview}}"><publication-confirmation id="publication-confirmation" revision="{{consentRevision}}" disabled="{{submitting||saving||uploading}}" color="{{themeColor}}" large-text="{{displayPreferences.largeText}}" bind:change="publicationConsentChanged"><view class="form-actions preview-actions"><button class="primary" loading="{{submitting}}" disabled="{{submitting||!publicationConsent}}" bindtap="confirmSubmit">确认并提交审核</button><button class="secondary" disabled="{{submitting}}" bindtap="editPost">返回修改</button></view></publication-confirmation></view>
+   <view wx:elif="{{publishHold}}" class="form-actions">
+    <view wx:if="{{draftError}}" class="form-error" role="alert">{{draftError}}</view>
+    <button class="primary" loading="{{saving}}" disabled="{{saving||uploading}}" bindtap="saveDraft">保存草稿</button>
+    <button class="secondary" disabled="{{checkingPublish||saving}}" bindtap="refreshPublishHold">重新核对开放状态</button>
+   </view>
    <view wx:else class="form-actions"><button class="primary" disabled="{{submitting||uploading||saving}}" bindtap="previewPost">下一步 · 预览</button></view>
   </block>
  </view>

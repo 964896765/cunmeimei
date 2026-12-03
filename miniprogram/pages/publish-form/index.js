@@ -25,8 +25,8 @@ Page({
    if(api.online()&&!api.hasSession()){try{await api.login();}catch(e){if(this._options.restore!=='local'&&!this._options.recoveryId||owner()!=='guest')throw e;}}
    this._draftOwner=owner();this._disposed=false;this._suspended=false;this._sessionImageIds=this._sessionImageIds||new Set();
    let config;
-   try{config=await api.request('GET','/api/v1/config');try{wx.setStorageSync('city_life_publish_config',config);}catch{}}
-   catch(e){if(this._options.restore!=='local'&&!this._options.recoveryId)throw e;config=wx.getStorageSync('city_life_publish_config')||{areas:[]};}
+   try{config=await api.request('GET','/api/v1/config');this._currentConfig=true;try{wx.setStorageSync('city_life_publish_config',config);}catch{}}
+   catch(e){if(this._options.restore!=='local'&&!this._options.recoveryId)throw e;config=wx.getStorageSync('city_life_publish_config')||{areas:[]};this._currentConfig=false;}
    if(!this.active())return;this.setData({districts:config.areas||[]});
    api.request('GET','/api/v1/me/trust',null,true,this._draftOwner).then(trust=>{if(this.active())this.setData({trust});}).catch(()=>{});
    if(this._options.recoveryId){const record=require('../../utils/form-recovery').list(wx,this._draftOwner).find(r=>r.id===this._options.recoveryId&&r.family==='resident');if(!record)throw Error('恢复草稿不存在，请返回草稿箱重新读取');this._recoveryRecord=record;await this.applyDraft(record.payload,record.origin);this._dirty=true;this.recovery();}
@@ -41,11 +41,32 @@ Page({
     if(kind==='service')attributes.serviceType=project.name;
     if(kind==='community')attributes.topic=project.name;
     this._origin=null;
-    this.setData({kind,attributes,showForm:true,clientKey:'pub_'+Date.now()+'_'+Math.random().toString(36).slice(2),district:config.areas.length===1?config.areas[0]:''});
+    this.setData({kind,attributes,showForm:true,clientKey:'pub_'+Date.now()+'_'+Math.random().toString(36).slice(2),district:config.areas?.length===1?config.areas[0]:''});
     this.syncFormContext();this.markClean();
    }
+   if(this.active()&&this.data.showForm)this.updatePublishHold(config);
   }catch(e){if(!this._disposed)this.setData({error:e.message,loadFailed:!this.data.showForm});}
   finally{if(!this._disposed)this.setData({loading:false});}
+ },
+ updatePublishHold(config){
+  const id=this.data.attributes.categoryId;
+  const gate=id?require('../../utils/publication-readiness').state(id,config.categories,config.features):null;
+  const publishHold=!this._currentConfig?'暂无法确认开放状态，可先保存草稿。':
+   gate&&!gate.canStart?gate.reason:config.features?.publishingApproved===false?'正式发布暂未开放，可先保存草稿。':'';
+  if(publishHold&&this.data.preview)this.editPost();
+  this.setData({publishHold});
+ },
+ async refreshPublishHold(){
+  if(!this.active()||this.data.checkingPublish)return;
+  this.setData({checkingPublish:true,draftError:''});
+  try{
+   const config=await api.request('GET','/api/v1/config');
+   if(!this.active())return;
+   this._currentConfig=true;
+   this.setData({districts:config.areas||[]});
+   this.updatePublishHold(config);
+  }catch(error){if(this.active())this.setData({draftError:error.message});}
+  finally{if(this.active())this.setData({checkingPublish:false});}
  },
  syncFormContext(){
   const d=this.data,project=registry.find(d.attributes.categoryId);
@@ -97,7 +118,7 @@ Page({
  },
  validate(){const d=this.data;let error=schemas.formError(d.kind,{...d,imageIds:d.photos.map(x=>x.id)});if(!error&&!geography.openCity(d.attributes.cityCode))error='目前仅开放襄阳市。请确认这条信息属于襄阳后再发布。';if(!error&&d.attributes.districtCode&&geography.findDistrict(d.attributes.districtCode)?.cityCode!==d.attributes.cityCode)error='区县或镇街与所选城市不一致。';if(!error&&!d.districts.includes(d.district)){this.setData({scopeRequired:true});error='请选择平台已开放的发布范围。';}if(!error&&(d.uploading||d.photos.some(x=>!x.id||!x.path)))error='请等待照片上传完成，或重试读取失败的照片。';this.setData({error});return !error;},
  previewPost(){require('../../utils/publication-consent').reset(this);
-  if(!this.editable()||this.data.uploading||!this.validate())return;
+  if(!this.editable()||this.data.publishHold||this.data.uploading||!this.validate())return;
   const facts=display.describe(this.data.kind,this.data.attributes,this.data.price,this.data.district);this.setData({preview:true,agreed:false,previewFields:facts.displayFields,previewFieldCount:facts.displayFieldCount,previewPrice:facts.priceText,previewLocation:facts.locationText,photoCount:this.data.photos.length,focusedField:''});wx.pageScrollTo({scrollTop:0,duration:0});
   if(api.hasSession())api.request('GET','/api/v1/me/profile',null,true,this._draftOwner).then(p=>{if(this.active())this.setData({publisherName:p.displayName||''});}).catch(()=>{});
  },
@@ -137,7 +158,7 @@ Page({
  async retryPhotos(){if(!this.editable()||this.data.uploading)return;const request=(this._photoReadRequest||0)+1;this._photoReadRequest=request;const photos=await Promise.all(this.data.photos.map(async x=>{try{return {...x,path:await api.privateImage(x.id)};}catch{return {...x,path:''};}}));if(this.active()&&request===this._photoReadRequest){const results=new Map(photos.map(x=>[x.id,x]));this.setData({photos:this.data.photos.map(x=>results.get(x.id)||x),photoCount:this.data.photos.length,canAddPhoto:this.data.photos.length<6});}},
  previewPhoto(e){const urls=this.data.photos.map(x=>x.path).filter(Boolean);if(urls.length)wx.previewImage({current:e.currentTarget.dataset.path||urls[0],urls});},
  async submit(){
-  if(this._submitted||!this.data.showForm||!this.active()||!this.data.preview||this.data.submitting||this.data.uploading||this.data.saving||!this.validate())return;
+  if(this._submitted||!this.data.showForm||!this.active()||this.data.publishHold||!this.data.preview||this.data.submitting||this.data.uploading||this.data.saving||!this.validate())return;
   if(!require('../../utils/publication-consent').requireConsent(this))return;
   this.setData({submitting:true,error:''});const d=clone(this.data);
   try{

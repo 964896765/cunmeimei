@@ -18,7 +18,10 @@
    <button class="map-center" bindtap="locateHere" disabled="{{locating}}" aria-label="定位到我所在位置"><view class="center-glyph" aria-hidden="true"></view></button>
   </view>
  </view>
- <view wx:if="{{scopeNotice}}" class="map-scope-notice">{{scopeNotice}}</view>
+ <view wx:if="{{locationError}}" class="map-scope-notice map-location-fallback" role="status">
+  <text>{{locationError}}</text><button id="map-manual-area" class="update-drawer" bindtap="openAreaFallback">按区县浏览</button>
+ </view>
+ <view wx:elif="{{scopeNotice}}" class="map-scope-notice">{{scopeNotice}}</view>
  <view class="map-stage {{spatial?'':'list-mode'}}">
   <view class="map-canvas" wx:if="{{spatial}}">
    <map id="information-map" class="information-map" latitude="{{latitude}}" longitude="{{longitude}}" scale="{{scale}}" markers="{{markers}}" show-location="{{false}}" enable-scroll="true" enable-zoom="true" bindmarkertap="markerTap" bindcallouttap="markerTap" bindregionchange="regionChanged"/>

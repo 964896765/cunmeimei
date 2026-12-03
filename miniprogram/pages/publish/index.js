@@ -133,7 +133,25 @@ Page({
   });
  },
  applyProjectSelection(project){this._directoryPosition=null;this._projectOffset=0;this.setData({selectedCategory:project.categoryId,funeralGroupsOpen:true,collapsedFuneralGroups:{},projectSearchOpen:false,projectSearchFocused:false,projectQuery:'',searchHasQuery:false,...directory(project.categoryId,project.groupId,this._availability),industryAnchor:'industry-'+project.categoryId,projectScrollTop:0},()=>this.getTabBar?.()?.refresh?.());},
- async chooseProject(e){const project=registry.projects.find(x=>x.id===e.currentTarget.dataset.id);if(!project||this.choosingProject)return;if(!this.data.configReady){await this.loadConfig();if(!this.data.configReady){api.showError(Error('发布配置暂不可用，请重试后再选择项目'));return;}}if(this._disposed||this._hidden)return;const s=readiness.state(project.id,this._availability?.categories,this._availability?.features);if(!s.canStart){wx.showModal({title:s.label,content:s.reason+' 可先浏览该行业的公开信息。',confirmText:'浏览信息',success:r=>{if(r.confirm&&!this._disposed)require('../../utils/navigation').discoverIndustry(project.categoryId);}});return;}this.applyProjectSelection(project);if(s.route==='industry'){wx.navigateTo({url:'/pages/industry/index?projectId='+project.id});return;}this.choosingProject=true;try{await require('../../utils/verification').selectProject(project.id);}catch(e){api.showError(e);}finally{this.choosingProject=false;}},
+ async chooseProject(e){
+  const project=registry.projects.find(x=>x.id===e.currentTarget.dataset.id);
+  if(!project||this.choosingProject)return;
+  if(!this.data.configReady){
+   await this.loadConfig();
+   if(!this.data.configReady){api.showError(Error('发布配置暂不可用，请重试后再选择项目'));return;}
+  }
+  if(this._disposed||this._hidden)return;
+  const status=readiness.state(project.id,this._availability?.categories,this._availability?.features);
+  if(!status.canStart&&!status.canDraft){
+   wx.showModal({title:status.label,content:status.reason+' 可先浏览该行业的公开信息。',confirmText:'浏览信息',success:r=>{if(r.confirm&&!this._disposed)require('../../utils/navigation').discoverIndustry(project.categoryId);}});
+   return;
+  }
+  this.applyProjectSelection(project);
+  if(status.route==='industry'){wx.navigateTo({url:'/pages/industry/index?projectId='+project.id});return;}
+  if(!status.canStart){wx.navigateTo({url:'/pages/publish-form/index?categoryId='+project.id});return;}
+  this.choosingProject=true;
+  try{await require('../../utils/verification').selectProject(project.id);}catch(e){api.showError(e);}finally{this.choosingProject=false;}
+ },
  openMemorial(){wx.navigateTo({url:'/pages/memorial/index'});},
  toggleTools(){this.setData({toolsOpen:!this.data.toolsOpen});},
  closeTools(){this.setData({toolsOpen:false});},

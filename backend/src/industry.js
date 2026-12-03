@@ -80,7 +80,15 @@ function attachIndustry(repo,pool){
  repo.saveIndustryEntry=(uid,id,v)=>transaction(pool,async c=>{
   await active(c,uid);const submit=v.action==='submit';if(!['draft','submit'].includes(v.action))fail('INVALID_ACTION','请选择保存草稿或提交审核',400);const p=normalize(v,!submit),w=workflows.workflow(p.projectId);key(v.clientKey);if(submit)require('./publication-notice').validate(v.publicationConsent);
   const hash=digest([p,v.action]);await c.query('SELECT pg_advisory_xact_lock(hashtext($1))',['industry:'+uid+':'+v.clientKey]);let old=(await c.query('SELECT * FROM industry_entries WHERE user_id=$1 AND client_key=$2 FOR UPDATE',[uid,v.clientKey])).rows[0];
-  if(!id&&old){if(old.request_hash!==hash)fail('REQUEST_KEY_REUSED','申请编号对应不同内容，请读取原记录后修改');return old;}if(id&&old?.id===id&&old.request_hash===hash)return old;if(id&&(!old||old.id!==id||old.revision!==v.revision||old.status==='closed'))fail('INDUSTRY_CHANGED','项目记录或版本已变化');if(old&&old.project_id!==p.projectId)fail('PROJECT_CHANGED','不能修改原项目分类',400);
+  if(!id&&old){
+   if(old.request_hash!==hash)fail('REQUEST_KEY_REUSED','申请编号对应不同内容，请读取原记录后修改');
+   if(!submit&&old.status!=='draft')fail('INDUSTRY_CHANGED','草稿已提交或移除，请重新填写');
+   return old;
+  }
+  if(id&&old?.id===id&&!submit&&old.status!=='draft')fail('INDUSTRY_DRAFT_COPY_REQUIRED','已有办理记录，请另存为独立草稿');
+  if(id&&old?.id===id&&old.request_hash===hash)return old;
+  if(id&&(!old||old.id!==id||old.revision!==v.revision||old.status==='closed'))fail('INDUSTRY_CHANGED','项目记录或版本已变化');
+  if(old&&old.project_id!==p.projectId)fail('PROJECT_CHANGED','不能修改原项目分类',400);
   if(submit){await require('./trust-repository').guard(c,uid,'publish',{},repo.trustOptions||{});await requireOpenCategory(c,w);if(!(await c.query('SELECT 1 FROM service_regions WHERE name=$1 AND enabled',[p.district])).rows.length)fail('REGION_CLOSED','该服务地区未开放',400);if(w.credential&&!await qualification(c,uid,p.projectId))fail('INDUSTRY_CREDENTIAL_REQUIRED','请先完成本项目主体与专项资质核验',403);}
   const owned=(await c.query('SELECT id FROM content_images WHERE user_id=$1 AND id=ANY($2::uuid[]) FOR SHARE',[uid,p.imageIds])).rows;if(owned.length!==p.imageIds.length)fail('IMAGE_NOT_OWNED','图片不属于当前账号',403);
   if(!old&&(await c.query("SELECT count(*)::int n FROM industry_entries WHERE user_id=$1 AND created_at>now()-interval '1 day'",[uid])).rows[0].n>=10)fail('INDUSTRY_RATE_LIMIT','今日项目提交较多，请稍后再试',429);
@@ -97,7 +105,10 @@ function attachIndustry(repo,pool){
   await endIndustryApplications(c,entryId,'原业务内容已修改，请核对新版后重新申请','原业务内容已修改，原申请已结束');
   await audit(c,entryId,'industry_'+row.status,'owner: '+w.projectName);return row;
  });
- repo.ownIndustryEntries=async(uid,offset=0)=>(await pool.query('SELECT * FROM industry_entries WHERE user_id=$1 ORDER BY updated_at DESC,id DESC LIMIT 21 OFFSET $2',[uid,offset])).rows;
+ repo.ownIndustryEntries=async(uid,offset=0,draftsOnly=false)=>(await pool.query(
+  `SELECT *${draftsOnly?', count(*) OVER()::int AS draft_count':''} FROM industry_entries
+   WHERE user_id=$1 AND (NOT $3::boolean OR status='draft') ORDER BY updated_at DESC,id DESC LIMIT 21 OFFSET $2`,
+  [uid,offset,draftsOnly])).rows;
  repo.ownIndustryEntry=async(uid,id)=>(await pool.query('SELECT * FROM industry_entries WHERE user_id=$1 AND id=$2',[uid,id])).rows[0]||null;
  repo.reviewIndustryEntry=(id,v,actor)=>transaction(pool,async c=>{
   if(!['published','rejected','closed'].includes(v.status)||!Number.isSafeInteger(v.revision))fail('INVALID_REVIEW','审核状态无效',400);const response=text(v.response,800,8),identity=(await c.query('SELECT user_id FROM industry_entries WHERE id=$1',[id])).rows[0];if(identity)await c.query('SELECT id FROM app_users WHERE id=$1 FOR NO KEY UPDATE',[identity.user_id]);const row=(await c.query('SELECT * FROM industry_entries WHERE id=$1 FOR UPDATE',[id])).rows[0];if(!row||row.revision!==v.revision||v.status!=='closed'&&row.status!=='pending')fail('INDUSTRY_CHANGED','项目状态已变化');const w=workflows.workflow(row.project_id);
@@ -108,7 +119,19 @@ function attachIndustry(repo,pool){
   if(v.status==='closed')await endIndustryApplications(c,id,'原业务已结束，申请同步结束');
   await notify(c,row.user_id,id,'行业项目审核状态有更新');await audit(c,id,'industry_review_'+v.status,JSON.stringify({actor,response,revision:row.revision,checks:v,reviewRule:w.reviewRule}));return {ok:true};
  });
- repo.closeIndustryEntry=(uid,id,v)=>transaction(pool,async c=>{await active(c,uid);const row=(await c.query('SELECT * FROM industry_entries WHERE id=$1 AND user_id=$2 FOR UPDATE',[id,uid])).rows[0];if(!row)fail('NOT_FOUND','记录不存在',404);if(row.status==='closed')return {ok:true,replayed:true};if(row.revision!==v.revision)fail('INDUSTRY_CHANGED','内容已变化');const response=text(v.response||'发布者主动结束本条业务内容',800,8);await c.query("UPDATE industry_entries SET status='closed',response=$2,revision=revision+1 WHERE id=$1",[id,response]);await c.query("UPDATE publications SET status='closed',moderation_reason=$2 WHERE id=$1",[id,response]);await endIndustryApplications(c,id,response,'发布者结束业务，原申请已结束');await audit(c,id,'industry_owner_closed',response);return {ok:true};});
+ repo.closeIndustryEntry=(uid,id,v)=>transaction(pool,async c=>{
+  await active(c,uid);
+  const row=(await c.query('SELECT * FROM industry_entries WHERE id=$1 AND user_id=$2 FOR UPDATE',[id,uid])).rows[0];
+  if(!row)fail('NOT_FOUND','记录不存在',404);
+  if(row.status==='closed')return {ok:true,replayed:true};
+  if(row.revision!==v.revision||v.draftOnly===true&&row.status!=='draft')fail('INDUSTRY_CHANGED','内容已变化，请重新读取');
+  const response=text(v.response||'发布者主动结束本条业务内容',800,8);
+  await c.query("UPDATE industry_entries SET status='closed',response=$2,revision=revision+1,updated_at=now() WHERE id=$1",[id,response]);
+  await c.query("UPDATE publications SET status='closed',moderation_reason=$2 WHERE id=$1",[id,response]);
+  await endIndustryApplications(c,id,response,'发布者结束业务，原申请已结束');
+  await audit(c,id,'industry_owner_closed',response);
+  return {ok:true};
+ });
  repo.publicIndustryEntry=async id=>{const row=await visibility(pool,id);if(!row)return null;const w=workflows.workflow(row.project_id),p=row.payload;return {id:row.id,projectId:row.project_id,projectName:w.projectName,workflow:w.title,notice:w.notice,channel:row.channel,title:p.title,detail:p.detail,price:p.price,cityCode:p.cityCode,district:p.district,fields:w.fields.filter(f=>p.fields[f.key]!==undefined).map(f=>({key:f.key,label:f.label,value:typeof p.fields[f.key]==='boolean'?'已确认':p.fields[f.key]})),images:p.imageIds.map(id=>'/api/v1/media/'+id),responseKind:w.response||'',startsAt:row.starts_at,endsAt:row.ends_at,capacity:row.capacity,remaining:row.capacity===null?null:row.capacity-(await pool.query("SELECT count(*)::int n FROM industry_responses WHERE entry_id=$1 AND status IN ('pending','accepted')",[id])).rows[0].n,revision:row.revision,editorial:w.editorial===true,directory:w.directory===true};};
  repo.createIndustryResponse=(uid,id,v)=>transaction(pool,async c=>{
   await active(c,uid);key(v.clientKey);const body=text(v.body||'',800,8);if(/\b\d{17}[\dXx]\b/.test(body)||require('./trust-policy').signals(body).includes('contact_in_content'))fail('PRIVATE_DATA','申请说明不要填写手机号、证件号或银行卡',400);const hash=digest([id,body]);await c.query('SELECT pg_advisory_xact_lock(hashtext($1))',['industryresponse:'+uid+':'+v.clientKey]);

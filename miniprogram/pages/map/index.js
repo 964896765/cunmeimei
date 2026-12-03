@@ -7,6 +7,7 @@ const refinements=require('../../utils/discovery-refinements');
 const hasPins=type=>type==='merchant'||type==='service';
 const channelName=type=>channels.find(c=>c.id===type)?.name||'附近信息';
 const categoryInChannel=(id,type)=>channelFor(id)===type?browse.category(id).id:'';
+const areaLabel=(cityCode,districtCode)=>geography.findDistrict(districtCode)?.name||geography.findCity(cityCode)?.name||'选择地区';
 function sortChoices(type,spatial){
  return browse.sortOptions(type,spatial?'map':'feed').filter(({code})=>code!=='distance').map(({code,name})=>({value:code,name}));
 }
@@ -60,10 +61,18 @@ Page({
    this.resumeSearch=false;
    this.centerOnReturn=false;
    this.version=(this.version||0)+1;
+   const fallback=this.browseByDistrict===true;
+   this.browseByDistrict=false;
+   if(fallback)this.preferList=true;
+   const nextFilters=fallback?{...this.data.filters,sort:mapSort(this.data.type,this.data.filters.sort,false),publisher:'all'}:this.data.filters;
+   const nextRefinements=cityChanged?{}:this.data.refinements;
    this.setData({
     cityCode:browsing.cityCode,districtCode:browsing.districtCode,
-    cityLabel:geography.findCity(browsing.cityCode)?.name||'选择地区',
-    ...(cityChanged?{categoryId:'',refinements:{},filterCount:countFilters(this.data.filters)}:{}),
+    cityLabel:areaLabel(browsing.cityCode,browsing.districtCode),
+    locationError:'',
+    ...(fallback?{spatial:false,filterOptions:filterChoices(this.data.type,false),scopeNotice:'',rangeMode:'current'}:{}),
+    ...(cityChanged?{categoryId:''}:{}),
+    filters:nextFilters,refinements:nextRefinements,filterCount:countFilters(nextFilters,nextRefinements),
     items:[],clusterItems:[],markers:[],total:0,selectedId:'',anchor:'',drawer:'half',dirty:false,hasMore:false,mapUnavailable:false,error:''
    });
    return this.centerCity();
@@ -99,11 +108,12 @@ Page({
  scheduleCitySearch(delay=250){clearTimeout(this.centerTimer);if(!this.ready||!this.data.cityCode||this.unloaded||this.visible===false)return;const ticket=this.centerTicket;this.centerTimer=setTimeout(()=>{if(!this.unloaded&&this.visible!==false&&ticket===this.centerTicket)this.searchArea();},delay);},
  draftCategory(e){this.setData({draftCategoryId:categoryInChannel(e.detail.categoryId,this.data.type)});},
  draftDistrict(e){if(browse.districts(this.data.cityCode).some(d=>d.code===e.detail.districtCode))this.setData({draftDistrictCode:e.detail.districtCode});},
- resetConditions(){this.setData({categoryId:'',districtCode:'',refinements:{},filters:{...filters.defaults},filterCount:0,rangeMode:'current'});return this.searchArea();},
+ resetConditions(){this.setData({categoryId:'',districtCode:'',cityLabel:areaLabel(this.data.cityCode),refinements:{},filters:{...filters.defaults},filterCount:0,rangeMode:'current'});return this.searchArea();},
  removeCondition(e){
   const patch=browse.remove({...this.data,...this.data.filters},e.detail.key),next={...this.data.filters};
   for(const key of Object.keys(filters.defaults))if(key in patch)next[key]=patch[key];
-  this.setData({q:patch.q??this.data.q,categoryId:patch.categoryId??this.data.categoryId,districtCode:patch.districtCode??this.data.districtCode,refinements:patch.refinements||this.data.refinements,filters:next,filterCount:countFilters(next,patch.refinements||this.data.refinements)});
+  const districtCode=patch.districtCode??this.data.districtCode;
+  this.setData({q:patch.q??this.data.q,categoryId:patch.categoryId??this.data.categoryId,districtCode,cityLabel:areaLabel(this.data.cityCode,districtCode),refinements:patch.refinements||this.data.refinements,filters:next,filterCount:countFilters(next,patch.refinements||this.data.refinements)});
   return this.searchArea();
  },
  async openSearch(){
@@ -134,22 +144,28 @@ Page({
   const next={days,images,sort:mapSort(type,sort,spatial),publisher:spatial&&value.publisher==='verified'?'verified':'all'};
   this.version=(this.version||0)+1;
   this.centerOnReturn=spatial&&!this.data.spatial;
-  this.setData({...scope,type,pinChannel,spatial,cityLabel:geography.findCity(scope.cityCode).name,channelName:channelName(type),filterOptions:filterChoices(type,spatial),categoryId:categoryInChannel(scope.categoryId,type),refinements:selected,filters:next,filterCount:countFilters(next,selected),items:[],clusterItems:[],markers:[],total:0,hasMore:false,selectedId:'',dirty:spatial});
+  this.setData({...scope,type,pinChannel,spatial,cityLabel:areaLabel(scope.cityCode,scope.districtCode),channelName:channelName(type),filterOptions:filterChoices(type,spatial),categoryId:categoryInChannel(scope.categoryId,type),refinements:selected,filters:next,filterCount:countFilters(next,selected),items:[],clusterItems:[],markers:[],total:0,hasMore:false,selectedId:'',dirty:spatial});
   this.resumeSearch=true;
  },
- chooseCity(){wx.navigateTo({url:'/pages/regions/index?returnTo=previous',events:{citySelected:()=>{this.cityReselected=true;}}});},
+ chooseCity(browseByDistrict=false){
+  wx.navigateTo({url:'/pages/regions/index?returnTo=previous',events:{citySelected:()=>{
+   this.cityReselected=true;
+   this.browseByDistrict=browseByDistrict===true;
+  }}});
+ },
+ openAreaFallback(){return this.chooseCity(true);},
  goBack(){wx.navigateBack({fail:()=>wx.switchTab({url:'/pages/discover/index'})});},
  returnToCenter(){
   if(!geography.centerForCity(this.data.cityCode)){this.chooseCity();return;}
   this.locationTicket=(this.locationTicket||0)+1;
-  this.setData({rangeMode:'city',locating:false});
+  this.setData({rangeMode:'city',locating:false,locationError:''});
   this.centerCity();
  },
  async locateHere(){
   if(!this.data.spatial||!this.data.cityCode||this.data.locating)return;
   const {cityCode,type}=this.data,ticket=this.locationTicket=(this.locationTicket||0)+1;
   const current=()=>!this.unloaded&&this.visible!==false&&ticket===this.locationTicket&&this.data.spatial&&this.data.cityCode===cityCode&&this.data.type===type;
-  this.setData({locating:true});
+  this.setData({locating:true,locationError:''});
   try{
    const point=await context.locate(current);
    if(!current())return;
@@ -157,7 +173,11 @@ Page({
    this.setData({rangeMode:'current',scopeNotice:'地图已移到当前位置，仍按'+this.data.cityLabel+'筛选。'});
    this.centerAt(point,14);
   }catch(error){
-   if(current())api.showError(error);
+   if(current()){
+    const locationError=['GEOCODER_UNAVAILABLE','GEOCODER_NOT_CONFIGURED'].includes(error.code)?
+     '自动定位暂不可用，可手动选择区县。':error.message||'暂未取得定位，可手动选择区县。';
+    this.setData({locationError});
+   }
   }finally{
    if(current())this.setData({locating:false});
   }
@@ -169,7 +189,7 @@ Page({
   this.locationTicket=(this.locationTicket||0)+1;
   this.awaitingCenter=false;
   const next={...this.data.filters,sort:mapSort(this.data.type,this.data.filters.sort,spatial),publisher:'all'};
-  this.setData({spatial,locating:false,filters:next,filterOptions:filterChoices(this.data.type,spatial),filterCount:countFilters(next,this.data.refinements),drawer:'half',rangeMode:'current',scopeNotice:'',geoError:''});
+  this.setData({spatial,locating:false,locationError:'',filters:next,filterOptions:filterChoices(this.data.type,spatial),filterCount:countFilters(next,this.data.refinements),drawer:'half',rangeMode:'current',scopeNotice:'',geoError:''});
   return spatial?this.centerCity():this.searchArea();
  },
  openFilters(){this.setData({filterOpen:true,draftFilters:{...this.data.filters},draftRange:this.data.rangeMode,draftCategoryId:this.data.categoryId,draftDistrictCode:this.data.districtCode,draftRefinements:this.data.refinements,businessFilters:refinements.businessPanel(this.data.type,this.data.refinements)});},
@@ -184,7 +204,7 @@ Page({
  chooseDraftRange(e){const range=e.currentTarget.dataset.value;if(['current','city'].includes(range))this.setData({draftRange:range});},
  applyFilters(){
   const {draftFilters:value,draftRange:rangeMode,draftCategoryId:categoryId,draftDistrictCode:districtCode,draftRefinements:selected}=this.data;
-  this.setData({categoryId,districtCode,refinements:selected,filters:value,filterCount:countFilters(value,selected),rangeMode,filterOpen:false});
+  this.setData({categoryId,districtCode,cityLabel:areaLabel(this.data.cityCode,districtCode),refinements:selected,filters:value,filterCount:countFilters(value,selected),rangeMode,filterOpen:false});
   return this.data.spatial&&rangeMode==='city'?this.centerCity():this.searchArea();
  },
  changeType(e){
@@ -193,7 +213,7 @@ Page({
   const wasSpatial=this.data.spatial,pinChannel=hasPins(type),spatial=pinChannel&&!this.preferList,next={...this.data.filters,sort:mapSort(type,this.data.filters.sort,spatial),publisher:'all'};
   clearTimeout(this.centerTimer);
   this.locationTicket=(this.locationTicket||0)+1;
-  this.setData({type,pinChannel,spatial,locating:false,channelName:channelName(type),filterOptions:filterChoices(type,spatial),categoryId:'',refinements:{},filters:next,filterCount:countFilters(next),drawer:'half',dirty:false,scopeNotice:'',geoError:''});
+  this.setData({type,pinChannel,spatial,locating:false,locationError:'',channelName:channelName(type),filterOptions:filterChoices(type,spatial),categoryId:'',refinements:{},filters:next,filterCount:countFilters(next),drawer:'half',dirty:false,scopeNotice:'',geoError:''});
   return spatial&&!wasSpatial?this.centerCity():this.searchArea();
  },
  regionChanged(e){

@@ -19,13 +19,13 @@
  <view wx:if="{{toolsOpen}}" class="publish-tools" role="menu"><button class="drafts-button" role="menuitem" bindtap="showGuidance"><image src="/assets/icons/publish-guide-{{iconPalette||'prism'}}.png"/><text>发布须知</text></button><button class="drafts-button" role="menuitem" bindtap="openDrafts"><image src="/assets/icons/publish-drafts-{{iconPalette||'prism'}}.png"/><view class="draft-label"><text>草稿箱</text><text wx:if="{{draftCount>0}}" class="draft-count" aria-label="{{draftCount}}份草稿">{{draftCount>99?'99+':draftCount}}</text></view></button><button class="drafts-button" role="menuitem" bindtap="openRecords"><image src="/assets/icons/publish-history-{{iconPalette||'prism'}}.png"/><text>发布进度</text></button><button class="drafts-button" role="menuitem" bindtap="showHelp"><image src="/assets/icons/publish-help-{{iconPalette||'prism'}}.png"/><text>常见问题</text></button></view>
  </view>
  <feedback-state wx:if="{{error}}" kind="error" description="{{error}}" compact="{{true}}" large-text="{{displayPreferences.largeText}}" action-text="重新读取发布配置" bind:action="loadConfig"/><view wx:if="{{configLoading}}" class="notice" role="status">正在核对发布项目与开放状态…</view>
- <view wx:elif="{{configReady&&!publishingApproved}}" class="notice publish-availability" role="status">正式发布暂未开放。可查看发布须知、已有草稿和办理进度。</view>
+ <view wx:elif="{{configReady&&!publishingApproved}}" class="notice publish-availability" role="status">正式发布暂未开放。可选择项目保存草稿，也可查看已有办理进度。</view>
  <view wx:if="{{searchHasQuery}}" class="project-search-results">
   <view class="project-search-summary" aria-live="polite">找到 {{projects.length}} 个相关项目</view>
   <scroll-view class="project-results-scroll" scroll-y="true" scroll-top="{{searchScrollTop}}" enhanced="true" show-scrollbar="{{false}}">
    <view wx:for="{{projects}}" wx:key="id" class="project-result-row {{item.categoryId==='C23'?'funeral-result':''}}" data-id="{{item.id}}" bindtap="chooseProject" role="button" aria-label="{{item.name}}，{{item.categoryName}} · {{item.group}}">
     <catalog-image class="project-result-art" asset-id="{{item.id}}" fallback-src="/assets/icons/{{item.icon}}-{{iconPalette}}.png" blend-matte="{{true}}" muted="{{item.categoryId==='C23'}}" dark="{{displayPreferences.theme==='dark'}}"/>
-    <view class="project-result-copy"><view class="project-result-name">{{item.name}}</view><view class="project-result-path">{{item.categoryName}} · {{item.group}}</view><text wx:if="{{configReady&&publishingApproved}}" class="project-availability">{{item.readiness.label}}</text></view>
+    <view class="project-result-copy"><view class="project-result-name">{{item.name}}</view><view class="project-result-path">{{item.categoryName}} · {{item.group}}</view><text wx:if="{{configReady}}" class="project-availability">{{item.readiness.label}}</text></view>
     <text class="project-arrow" aria-hidden="true">›</text>
    </view>
    <feedback-state wx:if="{{!projects.length}}" kind="empty" description="没有匹配项目，试试其他名称或简称。" compact="{{false}}" large-text="{{displayPreferences.largeText}}"/>
@@ -56,7 +56,7 @@
        <view class="project-row-copy">
         <text class="project-name">{{item.name}}</text>
         <text wx:if="{{item.summary}}" class="project-summary">{{item.summary}}</text>
-        <text wx:if="{{configReady&&publishingApproved}}" class="project-availability">{{item.readiness.label}}</text>
+        <text wx:if="{{configReady}}" class="project-availability">{{item.readiness.label}}</text>
         <text class="project-card-arrow" aria-hidden="true">›</text>
        </view>
       </view>

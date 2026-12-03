@@ -4,11 +4,11 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const browse=require('../../miniprogram/utils/browse-query'),catalog=require('../../miniprogram/utils/classification'),geo=require('../../miniprogram/utils/geography');
 const clientGeo=require('./helpers/geo-context');
 const city=geo.serviceCity.code,district=geo.serviceCity.districts[0].code,box={west:111,east:113,south:31,north:33};
-function page(name,handler){const store=new Map([['city_life_user_id','owner'],['city_life_v2_auth_token','token'],['city_life_browse_city',{cityCode:city,districtCode:district}]]),app={globalData:{}},calls=[],routes=[],modals=[],events=[];let definition;
+function page(name,handler,reverse){const store=new Map([['city_life_user_id','owner'],['city_life_v2_auth_token','token'],['city_life_browse_city',{cityCode:city,districtCode:district}]]),app={globalData:{}},calls=[],routes=[],modals=[],events=[];let definition;
  const api={online:()=>true,hasSession:()=>!!store.get('city_life_v2_auth_token'),logout:async()=>{calls.push({method:'POST',url:'/api/v1/auth/logout'});store.delete('city_life_v2_auth_token');return {serverRevoked:true};},showError:e=>calls.push({error:e.message}),request:async(method,url,data)=>{calls.push({method,url,data});if(handler)return handler(method,url,data);if(url==='/api/v1/config')return {areas:['中心街道'],categories:['used','housing','service','merchant','community'].map(id=>({id,enabled:true})),features:{industryWorkflows:true,forumPublishing:true,publishingApproved:true}};return {items:[],pagination:{hasMore:false}};}};
  const nav={search:(...args)=>routes.push(args),publish:id=>routes.push({publish:id}),personalCenter:section=>routes.push({center:section})};
  const wx={setClipboardData:o=>calls.push({clipboard:o.data}),getStorageSync:k=>store.get(k)||'',setStorageSync:(k,v)=>store.set(k,v),showModal:o=>modals.push(o),showActionSheet:o=>modals.push(o),navigateTo:o=>{routes.push(o.url);o.complete?.();},switchTab:o=>routes.push(o.url),navigateBack:()=>routes.push('back'),showToast(){},enableAlertBeforeUnload(){},disableAlertBeforeUnload(){}};
- const geoContext=clientGeo(wx);
+ const geoContext=clientGeo(wx,reverse);
  const flowBox={module:{exports:{}},wx,require:()=>api,getCurrentPages:()=>[p]};vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../../miniprogram/utils/workflow-client.js'),'utf8'),flowBox);
  const stub={Page:d=>definition=d,getApp:()=>app,wx,setTimeout,clearTimeout,getCurrentPages:()=>[p],require:n=>n.endsWith('/workflow-client')?flowBox.module.exports:n.endsWith('/api')?api:n.endsWith('/theme')?{current:()=>({theme:'prism'}),apply(){}}:n.endsWith('/navigation')?nav:n.endsWith('/points-workspace')?{initialState:{},open(){this.setData({mode:'points'});}}:n.endsWith('/personal-profile')?{fields:()=>({}),avatar(){}}:n.endsWith('/geo-context')?geoContext:n.endsWith('/tab-bar')?{context:()=>store.get('city_life_user_id')+':'+store.get('city_life_v2_auth_token'),setUnread(){},visibility(){}}:n.endsWith('/verification')?{selectProject:async id=>routes.push({resident:id}),open:()=>routes.push('verification')}:n.endsWith('/presentation')?{item:x=>x,media:x=>x}:require('../../miniprogram/utils/'+n.split('/').pop())};
  let p;vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../../miniprogram/pages/'+name+'/index.js'),'utf8'),stub);p={route:'pages/'+name+'/index',data:structuredClone(definition.data),setData(v,done){Object.assign(this.data,v);done?.();},getOpenerEventChannel:()=>({emit:(name,value)=>events.push({name,value})})};for(const [k,v]of Object.entries(definition))if(typeof v==='function')p[k]=v.bind(p);return {page:p,api,app,store,calls,routes,modals,events,wx};
@@ -256,6 +256,30 @@ test('map positioning stays on the same browsing city and ignores late coordinat
  assert.equal(c.page.data.latitude,32.03);
  assert.equal(c.page.data.scale,14);
  assert.equal(c.calls.length,0);
+});
+test('location provider failure keeps the map steady and a manual district uses the full district list',async()=>{
+ const c=page('map',undefined,async()=>{throw Object.assign(Error('服务器暂不可用'),{code:'GEOCODER_UNAVAILABLE'});});
+ c.page.onLoad({type:'merchant',cityCode:city});
+ await c.page.onShow();
+ const latitude=c.page.data.latitude;
+ c.wx.getLocation=({success})=>success({latitude:32.03,longitude:112.14});
+ await c.page.locateHere();
+ assert.equal(c.page.data.latitude,latitude);
+ assert.match(c.page.data.locationError,/手动选择区县/);
+ let navigation;
+ c.wx.navigateTo=value=>navigation=value;
+ c.page.openAreaFallback();
+ const area=geo.serviceCity.districts.at(-1);
+ c.page.onHide();
+ c.store.set('city_life_browse_city',{cityCode:city,districtCode:area.code});
+ navigation.events.citySelected();
+ c.page.ready=true;
+ await c.page.onShow();
+ const query=new URL(c.calls.at(-1).url,'http://test');
+ assert.equal(query.pathname,'/api/v1/feed');
+ assert.equal(query.searchParams.get('districtCode'),area.code);
+ assert.equal(c.page.data.locationError,'');
+ assert.equal(c.page.data.cityLabel,area.name);
 });
 
 test('search category and district edits run only after confirmation',async()=>{

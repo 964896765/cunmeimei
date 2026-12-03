@@ -22,6 +22,18 @@ test('returning from the notice keeps unchanged preview, while changed payloads 
  const s=client();await s.page.previewForm();s.page.loadedClean=true;s.page.cleanForm=JSON.stringify(s.page.data.form);s.page.updateDirtyAlert(true);assert.equal(s.page.data.previewing,true);s.page.data.form.detail+='本次修改后需重新核对';s.page.updateDirtyAlert(true);assert.equal(s.page.data.previewing,false);
  s.page._recovery?.dispose();
 });
+test('saving edits to a published record creates one independent draft despite repeated taps',async()=>{
+ const s=client();
+ s.flow.ticket=()=> 'new_draft_ticket';
+ s.page.setData({entryId:'published-id',entryStatus:'published',revision:4,publishHold:'发布暂停'});
+ const event={currentTarget:{dataset:{action:'draft'}}};
+ await Promise.all([s.page.save(event),s.page.save(event)]);
+ assert.equal(s.writes.length,1);
+ assert.equal(s.writes[0].method,'POST');
+ assert.equal(s.writes[0].url,'/api/v1/industry/entries');
+ assert.equal(s.writes[0].body.clientKey,'industry_new_draft_ticket');
+ assert.equal(s.writes[0].body.revision,undefined);
+});
 test('expired-account recovery stays behind the login gate and cannot restore into another account',async()=>{
  const s=client(),recovery=require('../../miniprogram/utils/form-recovery');const record=recovery.write(s.wx,'owner-a',{id:'private-recovery',family:'industry',projectId:'C08G01S04',payload:{...s.page.data.form,title:'原账号未保存的私人内容'}});s.page.data.form.title='';s.page.onLoad({recoveryId:record.id});s.api.hasSession=()=>false;await s.page.onShow();assert.equal(s.page.data.privateLocked,true);assert.equal(s.page.data.form.title,'');
  s.flow.owner=()=> 'owner-b';s.page.data.privateLocked=false;s.page._recoveryRestored=false;s.page.restoreRecovery();assert.equal(s.page.data.form.title,'');assert.match(s.page.data.recoveryError,/保存在草稿箱/);assert.equal(recovery.list(s.wx,'owner-a')[0].payload.title,'原账号未保存的私人内容');

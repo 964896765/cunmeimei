@@ -37,7 +37,13 @@ async function workflowRoutes({req,res,p,m,url,repo,user,admin,body,json}){
  if((match=/^\/api\/v1\/promotions\/([0-9a-f-]{36})\/status$/i.exec(p))&&m==='POST')return send(200,await repo.ownPromotionStatus(await auth(),match[1],await body(req)));
  if((match=/^\/api\/v1\/industry\/catalog\/(C\d{2}G\d{2}S\d{2})$/.exec(p))&&m==='GET'){const w=require('../../miniprogram/utils/industry-workflows').workflow(match[1]);if(!w)fail('NOT_FOUND','此项目沿用居民发布表单',404);return send(200,{workflow:w});}
  if((match=/^\/api\/v1\/industry\/public\/([0-9a-f-]{36})$/i.exec(p))&&m==='GET'){const item=await repo.publicIndustryEntry?.(match[1]);if(!item)fail('NOT_FOUND','业务内容不可用或资质已失效',404);return send(200,{item});}
- if(p==='/api/v1/industry/me/entries'&&m==='GET')return send(200,page(await repo.ownIndustryEntries(await auth(),offset(url))));
+ if(p==='/api/v1/industry/me/entries'&&m==='GET'){
+  const uid=await auth(),status=url.searchParams.get('status');
+  if(status!==null&&status!=='draft')fail('INVALID_STATUS','行业记录筛选无效');
+  const records=await repo.ownIndustryEntries(uid,offset(url),status==='draft');
+  if(status===null)return send(200,page(records));
+  return send(200,{...page(records.map(({draft_count,...record})=>record)),draftCount:records[0]?.draft_count||0});
+ }
  if((match=/^\/api\/v1\/industry\/me\/entries\/([0-9a-f-]{36})$/i.exec(p))&&m==='GET'){const entry=await repo.ownIndustryEntry(await auth(),match[1]);if(!entry)fail('NOT_FOUND','本人记录不存在',404);return send(200,{entry});}
  if(p==='/api/v1/industry/me/credentials'&&m==='GET'){
   const uid=await auth(),projectId=url.searchParams.get('projectId'),paged=projectId===null&&url.searchParams.has('offset');

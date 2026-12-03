@@ -27,8 +27,23 @@ test('account deletion sends the observed revision and a conflict leaves the exi
  const calls=[],c=client(async(method,url,body)=>{calls.push({method,body});if(method==='DELETE')throw Error('revision conflict');return {payload:{...local('cloud'),imageIds:[]},revision:5,updatedAt:null};});await c.page.refresh();c.page.deleteDraft({currentTarget:{dataset:{id:c.page.data.items[0].id}}});await c.modals[0].success({confirm:true});assert.equal(calls.find(x=>x.method==='DELETE').body.expectedRevision,5);assert.equal(c.page.data.items.length,1);assert.match(c.page.data.error,/conflict/);
 });
 test('late reads and old deletion confirmations cannot reveal or delete drafts after an account switch',async()=>{
- let finish;const c=client(()=>new Promise(r=>finish=r));const loading=c.page.refresh();c.changeOwner();finish({payload:{...local('private'),imageIds:[]},revision:1});await loading;assert.equal(c.page.data.items.length,0);
+ let finish;const c=client((_,url)=>url.startsWith('/api/v1/industry/')?Promise.resolve({items:[]}):new Promise(r=>finish=r));const loading=c.page.refresh();c.changeOwner();finish({payload:{...local('private'),imageIds:[]},revision:1});await loading;assert.equal(c.page.data.items.length,0);
  const d=client();d.storage['city_life_drafts_owner-a']=[local('private')];await d.page.refresh();d.page.deleteDraft({currentTarget:{dataset:{id:d.page.data.items[0].id}}});d.changeOwner();await d.modals[0].success({confirm:true});assert.equal(d.storage['city_life_drafts_owner-a'].length,1);
+});
+test('industry drafts reopen their original form and load another page',async()=>{
+ const row=id=>({id,status:'draft',project_id:'C08G01S03',updated_at:'2026-12-01T10:00:00Z',revision:4,payload:{title:id}});
+ const c=client(async(_,url)=>{
+  if(url.endsWith('offset=0'))return {items:[row('first-industry'),{...row('published'),status:'published'}],hasMore:true};
+  if(url.endsWith('offset=20'))return {items:[row('second-industry')],hasMore:false};
+  return {payload:null};
+ });
+ await c.page.refresh();
+ assert.equal(c.page.data.items.length,1);
+ c.page.openDraft({currentTarget:{dataset:{id:'industry:first-industry'}}});
+ assert.equal(c.routes.at(-1),'/pages/industry/index?own=first-industry');
+ await c.page.loadMoreIndustry();
+ assert.equal(c.page.data.items.length,2);
+ assert.equal(c.page.data.moreIndustry,false);
 });
 test('preview and actual detail share price units, public geography and allowed attribute fields',()=>{
  const display=require('../../miniprogram/utils/publication-display'),a={templateVersion:'3',categoryId:'C05G01S03',cityCode:'310100',districtCode:'310101',intent:'出租',area:'65',layout:'两室一厅',secret:'must-not-appear'},facts=display.describe('housing',a,'2800','旧平台范围');assert.equal(facts.priceText,'¥2800 /月');assert.match(facts.locationText,/上海市/);assert.ok(!facts.locationText.includes('旧平台范围'));assert.ok(!JSON.stringify(facts).includes('must-not-appear'));assert.equal(display.describe('used',{},'面议').priceText,'面议');assert.equal(display.describe('used',{},0).priceText,'¥0');

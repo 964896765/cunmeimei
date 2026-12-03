@@ -83,6 +83,20 @@ test('offline local drafts can still open; starting a new item ignores existing 
  const c=client();await c.page.saveDraft();c.page._options={restore:'local'};c.api.request=async()=>{throw Error('offline');};await c.page.initialize();assert.equal(c.page.data.loadFailed,false);assert.equal(c.page.data.showForm,true);
  const fresh=client();fresh.store['city_life_draft_owner-a']={...sample(),kind:'used',title:'不应被自动恢复',clientKey:'old_legacy_draft_1234',photos:[]};fresh.page._options={categoryId:'C04G01S01'};fresh.page.setData({title:'',detail:'',price:'',photos:[]});await fresh.page.initialize();assert.equal(fresh.page.data.title,'');assert.equal(fresh.page.data.fromDraft,false);assert.equal(fresh.page.data.attributes.templateVersion,'4');assert.equal(fresh.page.data.attributes.goodsIntent,'出售');assert.equal(fresh.drafts.list('owner-a').length,1);
 });
+test('a closed publication gate keeps the form editable and allows a draft without submitting',async()=>{
+ const c=client();c.page._currentConfig=true;
+ c.page.updatePublishHold({features:{publishingApproved:false}});
+ assert.match(c.page.data.publishHold,/草稿/);
+ c.page.setField({currentTarget:{dataset:{field:'title'}},detail:{value:'开放前准备好的标题'}});
+ c.page.previewPost();
+ assert.equal(c.page.data.preview,false);
+ await c.page.saveDraft();
+ assert.equal(c.drafts.list('owner-a')[0].title,'开放前准备好的标题');
+ assert.equal(c.requests.some(x=>x.url==='/api/v1/publications'),false);
+ c.page.updatePublishHold({features:{publishingApproved:true}});
+ c.page.previewPost();
+ assert.equal(c.page.data.preview,true);
+});
 
 test('saving a new form returns to categories; saving an opened draft returns to the draft box',async()=>{const fresh=client();await fresh.page.saveAndExit();assert.ok(fresh.calls.includes('back'));const editing=client();await editing.page.saveDraft();await editing.page.applyDraft(editing.drafts.list('owner-a')[0],{source:'local',clientKey:editing.page.data.clientKey,revision:1});editing.page.setField({currentTarget:{dataset:{field:'title'}},detail:{value:'主动保存后的草稿修改'}});await editing.page.saveAndExit();assert.ok(editing.calls.includes('/pages/drafts/index'));assert.equal(editing.drafts.list('owner-a')[0].title,'主动保存后的草稿修改');});
 
