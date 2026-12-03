@@ -10,6 +10,8 @@ function canonical(value) {
  return value;
 }
 const hash = value => crypto.createHash('sha256').update(JSON.stringify(canonical(value))).digest('hex');
+const serviceReviewRevision = alias => `(SELECT coalesce(max(pc.content_revision),0) FROM publication_confirmations pc
+ WHERE pc.publication_id=${alias}.id AND pc.target_kind='service')`;
 
 function snapshot(row, contactSettings={}) {
  return {
@@ -113,4 +115,4 @@ function attachMemory(repo,publications,audits,services=[]) {
  return repo;
 }
 
-module.exports = {snapshot,hash,reviewRule,assertReview,persist,attach,attachMemory};
+module.exports = {snapshot,hash,reviewRule,assertReview,persist,attach,attachMemory,serviceReviewRevision};

@@ -19,6 +19,7 @@ function validateDeployment(env,root=path.resolve(__dirname,'../..'),{requirePro
   catch{errors.push('CHARITY_FUNDRAISING_ORIGINS_INVALID');}
  }
  if(env.PERSONAL_ADMIN_ACCOUNTS==='true')add((env.DATA_DRIVER||'postgres')==='postgres','PERSONAL_ADMIN_POSTGRES_REQUIRED');
+ if(env.TENCENT_MAP_SIGNING_KEY?.trim())add(!!env.TENCENT_MAP_KEY?.trim(),'TENCENT_MAP_KEY_REQUIRED_FOR_SIGNING');
  if(env.SMS_AUTH_ENABLED==='true'){
   try{require('./sms-limits').budgets(env);}catch{errors.push('SMS_GLOBAL_BUDGET_INVALID');}
   add((env.DATA_DRIVER||'postgres')==='postgres','SMS_POSTGRES_REQUIRED');

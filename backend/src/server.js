@@ -13,7 +13,7 @@ const {hasRole}=adminPolicy;
 const sha256=s=>crypto.createHash('sha256').update(s).digest('hex');
 const enc=body=>JSON.stringify(body);
 const releaseIdentity=require('./release-identity').read();
-function createApp({repo,areas,charityEnabled=false,charityFundraisingOrigins=null,allowDevLogin=false,adminPassword='',superAdminPassword='',operatorPermissions=[],verifierPermissions=[],wechatAppId='',wechatSecret='',production=false,fetchWechat=global.fetch,privateUploadDir=path.join(__dirname,'../../private-data'),trustedProxyIps=[],tencentMapKey='',fetchGeography=global.fetch,verificationAdminPassword='',phoneEncryptionKey='',platformPublishApproved=false,platformContactApproved=false,legalConfig={},memorialPublicEnabled=false,smsOptions={},adminOrigin='',personalAdminAccounts=production}){
+function createApp({repo,areas,charityEnabled=false,charityFundraisingOrigins=null,allowDevLogin=false,adminPassword='',superAdminPassword='',operatorPermissions=[],verifierPermissions=[],wechatAppId='',wechatSecret='',production=false,fetchWechat=global.fetch,privateUploadDir=path.join(__dirname,'../../private-data'),trustedProxyIps=[],tencentMapKey='',tencentMapSigningKey='',fetchGeography=global.fetch,verificationAdminPassword='',phoneEncryptionKey='',platformPublishApproved=false,platformContactApproved=false,legalConfig={},memorialPublicEnabled=false,smsOptions={},adminOrigin='',personalAdminAccounts=production}){
  const approvedOrigins=charityFundraisingOrigins!==null||production?
   require('./charity-policy').fundraisingOrigins(charityFundraisingOrigins||[]):null;
  if(!repo)throw Error('repository required');if(!Array.isArray(areas)||!areas.length||!areas.every(validRegionName))throw Error('SERVICE_AREAS must contain valid 2–40 character region names');
@@ -50,7 +50,7 @@ function createApp({repo,areas,charityEnabled=false,charityFundraisingOrigins=nu
   if(!state||state.until<=now)loginAttempts.set(key,{count:1,until:now+60000});
   else state.count+=1;
  }
- const geography=require('./geography'),geoProvider=require('./tencent-geography').provider(tencentMapKey,fetchGeography);
+ const geography=require('./geography'),geoProvider=require('./tencent-geography').provider(tencentMapKey,fetchGeography,tencentMapSigningKey);
  const geoAttempts=new Map();function limitGeo(req){const now=Date.now(),ip=clientAddress(req);pruneExpired(geoAttempts,'until',now,2000);const item=geoAttempts.get(ip);if(item?.until>now&&item.count>=40||!item&&geoAttempts.size>=2000)fail(429,'GEO_RATE_LIMIT','定位请求过多，请稍后重试');if(!item||item.until<=now)geoAttempts.set(ip,{until:now+60000,count:1});else item.count++;}
  const allRegions=()=>repo.listRegions(areas);
  const activeAreas=async()=>(await allRegions()).filter(x=>x.enabled).map(x=>x.name);
@@ -68,6 +68,12 @@ function createApp({repo,areas,charityEnabled=false,charityFundraisingOrigins=nu
  async function user(req){const auth=req.headers.authorization||'';if(!/^Bearer [A-Za-z0-9_-]{32,100}$/.test(auth))fail(401,'LOGIN_REQUIRED','请先登录');const uid=await repo.authenticate(sha256(auth.slice(7)));if(!uid)fail(401,'SESSION_EXPIRED','登录已过期');return uid;}
 
  function cookie(req){return (req.headers.cookie||'').split(';').map(x=>x.trim()).find(x=>x.startsWith('citylife_admin='))?.slice(15)||'';}
+ function reviewRevision(value, minimum){
+  if(value===undefined&&!production&&!personalAdminAccounts)return null;
+  if(!Number.isSafeInteger(value)||value<minimum)
+   fail(400,'REVIEW_VERSION_REQUIRED','请读取原内容最新版本再审核');
+  return value;
+ }
  function admin(req,unsafe=false,scope){
   const key=cookie(req),session=adminSessions.get(key);
   if(!session||session.exp<=Date.now()){adminSessions.delete(key);fail(401,'ADMIN_REQUIRED','请登录后台');}
@@ -431,6 +437,13 @@ function createApp({repo,areas,charityEnabled=false,charityFundraisingOrigins=nu
    return json(res,201,{file:{id:fileId,size:upload.bytes.length,uploaded:true}});
   }
   if(m==='GET'&&p==='/api/v1/me/merchants'){return json(res,200,{items:await repo.myManagedMerchants(await user(req))});}
+  if(m==='GET'&&/^\/api\/v1\/me\/merchant-services\/[^/]+$/.test(p)){
+   const uid=await user(req),id=p.split('/').at(-1);
+   if(!uuid(id))fail(400,'INVALID_ID','服务编号无效');
+   const service=await repo.ownMerchantService?.(uid,id);
+   if(!service)fail(404,'MERCHANT_SERVICE_NOT_FOUND','服务不存在或不属于当前门店');
+   return json(res,200,{service});
+  }
   if(/^\/api\/v1\/merchants\/[0-9a-f-]{36}\/members(?:\/[0-9a-f-]{36}\/remove)?$/i.test(p)){
    await user(req);fail(410,'MERCHANT_TEAM_RETIRED','商家由经核验的本人负责人管理，团队授权已停用');
   }
@@ -652,12 +665,18 @@ function createApp({repo,areas,charityEnabled=false,charityFundraisingOrigins=nu
    if(!activated)fail(409,'APPLICATION_NOT_READY','申请尚未补全资料、未进入核验中或已被处理');return json(res,200,{merchant:activated});
   }
   if(m==='POST'&&p==='/admin/api/review-service'){
-   admin(req,true);const v=await body(req);if(!uuid(v.id)||!['published','disabled'].includes(v.status))fail(400,'INVALID_STATUS','服务审核参数无效');
+   const session=admin(req,true),v=await body(req);
+   if(!uuid(v.id)||!['published','disabled'].includes(v.status))fail(400,'INVALID_STATUS','服务审核参数无效');
    if(v.status==='published'){
     if(production&&!platformPublishApproved)fail(503,'PLATFORM_PUBLISH_NOT_APPROVED','当前平台发布服务资格尚未确认');
     if(!await canSubmit('service'))fail(403,'CATEGORY_CLOSED','服务项目发布已暂停');
    }
-   if(!await repo.reviewService(v.id,v.status))fail(409,'STALE_REVIEW','服务审核状态已变化');return json(res,200,{ok:true});
+   const revision=reviewRevision(v.expectedRevision,0);
+   const response=v.status==='disabled'&&(personalAdminAccounts||production||v.response)?
+    require('./trust-policy').note(v.response):'';
+   if(!await repo.reviewService(v.id,v.status,{revision,response,accountId:session.accountId||null}))
+    fail(409,'STALE_REVIEW','服务内容或审核状态已变化，请重新读取原单');
+   return json(res,200,{ok:true});
   }
   if(m==='POST'&&p==='/admin/api/review-report'){
    admin(req,true);const v=await body(req);if(!uuid(v.id)||!['dismissed','removed'].includes(v.decision))fail(400,'INVALID_STATUS','举报处理参数无效');
@@ -665,14 +684,16 @@ function createApp({repo,areas,charityEnabled=false,charityFundraisingOrigins=nu
   }
   if(m==='POST'&&p==='/admin/api/review'){const session=admin(req,true);const v=await body(req);const id=text(v.id,36,36);if(!/^[0-9a-f-]{36}$/i.test(id))fail(400,'INVALID_ID','记录标识无效');const reason=text(v.reason||'',500);let ok=false;
    if(v.target==='publication'&&['published','rejected'].includes(v.status)){
+    const revision=reviewRevision(v.expectedRevision,1);
     if(v.status==='published'){
      if(production&&!platformPublishApproved)fail(503,'PLATFORM_PUBLISH_NOT_APPROVED','当前平台发布服务资格尚未确认');
      await repo.assertContentReview?.(id,v);
     }
-    ok=await repo.reviewPublication(id,v.status,reason,v.expectedRevision??null,v,admin(req).role);
+    ok=await repo.reviewPublication(id,v.status,reason,revision,v,session.role,session.accountId||null);
    }
    else if(v.target==='merchant'&&['in_review','needs_documents','rejected'].includes(v.status)){
     const version=require('./admin-merchant-intake').reviewVersion(v.version);
+    if(version===null&&(production||personalAdminAccounts))fail(400,'REVIEW_VERSION_REQUIRED','请读取原申请最新版本再审核');
     ok=await repo.reviewMerchant(id,v.status,reason,{version,accountId:session.accountId||null});
    }
    else fail(400,'INVALID_STATUS','审核动作不允许');if(!ok)fail(409,'STALE_REVIEW','审核状态已变化或记录不存在');return json(res,200,{ok:true});
@@ -694,7 +715,7 @@ if(require.main===module){
  const areas=(process.env.SERVICE_AREAS||'').split(',').map(x=>x.trim()).filter(Boolean);
  const host=process.env.HOST||'127.0.0.1',port=Number(process.env.PORT||3101);
  const fundraisingOrigins=process.env.CHARITY_FUNDRAISING_ORIGINS?.split(',').map(value=>value.trim()).filter(Boolean)||null;
- const app=createApp({repo,areas,charityEnabled:process.env.CHARITY_ENABLED==='true',charityFundraisingOrigins:fundraisingOrigins,memorialPublicEnabled:process.env.MEMORIAL_PUBLIC_ENABLED==='true',allowDevLogin:process.env.ALLOW_DEV_LOGIN==='true',adminPassword:process.env.ADMIN_PASSWORD||'',wechatAppId:process.env.WECHAT_APPID||'',wechatSecret:process.env.WECHAT_SECRET||'',privateUploadDir:process.env.PRIVATE_UPLOAD_DIR||path.resolve(__dirname,'../../private-data'),verificationAdminPassword:process.env.VERIFICATION_ADMIN_PASSWORD||'',superAdminPassword:process.env.SUPER_ADMIN_PASSWORD||'',operatorPermissions:(process.env.OPERATOR_ADMIN_PERMISSIONS||'').split(',').filter(Boolean),verifierPermissions:(process.env.VERIFIER_ADMIN_PERMISSIONS||'').split(',').filter(Boolean),phoneEncryptionKey:process.env.PHONE_ENCRYPTION_KEY||'',platformPublishApproved:process.env.PLATFORM_PUBLISH_APPROVED==='true',platformContactApproved:process.env.PLATFORM_CONTACT_APPROVED==='true',trustedProxyIps:process.env.TRUSTED_PROXY_IPS||'',tencentMapKey:process.env.TENCENT_MAP_KEY||'',legalConfig:{operatorName:process.env.PLATFORM_OPERATOR_NAME,contactEmail:process.env.PRIVACY_CONTACT_EMAIL,contactAddress:process.env.PLATFORM_CONTACT_ADDRESS,contactPhone:process.env.PLATFORM_CONTACT_PHONE},adminOrigin:process.env.ADMIN_ORIGIN||'',personalAdminAccounts:production||process.env.PERSONAL_ADMIN_ACCOUNTS==='true',smsOptions,production});
+ const app=createApp({repo,areas,charityEnabled:process.env.CHARITY_ENABLED==='true',charityFundraisingOrigins:fundraisingOrigins,memorialPublicEnabled:process.env.MEMORIAL_PUBLIC_ENABLED==='true',allowDevLogin:process.env.ALLOW_DEV_LOGIN==='true',adminPassword:process.env.ADMIN_PASSWORD||'',wechatAppId:process.env.WECHAT_APPID||'',wechatSecret:process.env.WECHAT_SECRET||'',privateUploadDir:process.env.PRIVATE_UPLOAD_DIR||path.resolve(__dirname,'../../private-data'),verificationAdminPassword:process.env.VERIFICATION_ADMIN_PASSWORD||'',superAdminPassword:process.env.SUPER_ADMIN_PASSWORD||'',operatorPermissions:(process.env.OPERATOR_ADMIN_PERMISSIONS||'').split(',').filter(Boolean),verifierPermissions:(process.env.VERIFIER_ADMIN_PERMISSIONS||'').split(',').filter(Boolean),phoneEncryptionKey:process.env.PHONE_ENCRYPTION_KEY||'',platformPublishApproved:process.env.PLATFORM_PUBLISH_APPROVED==='true',platformContactApproved:process.env.PLATFORM_CONTACT_APPROVED==='true',trustedProxyIps:process.env.TRUSTED_PROXY_IPS||'',tencentMapKey:process.env.TENCENT_MAP_KEY?.trim()||'',tencentMapSigningKey:process.env.TENCENT_MAP_SIGNING_KEY?.trim()||'',legalConfig:{operatorName:process.env.PLATFORM_OPERATOR_NAME,contactEmail:process.env.PRIVACY_CONTACT_EMAIL,contactAddress:process.env.PLATFORM_CONTACT_ADDRESS,contactPhone:process.env.PLATFORM_CONTACT_PHONE},adminOrigin:process.env.ADMIN_ORIGIN||'',personalAdminAccounts:production||process.env.PERSONAL_ADMIN_ACCOUNTS==='true',smsOptions,production});
  let stopReminders=async()=>{},stopMaintenance=async()=>{};
  (async()=>{if(driver==='postgres')await repo.verifySchema();await repo.seedRegions(areas);
   app.listen(port,host,()=>{

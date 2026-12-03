@@ -151,6 +151,9 @@ test('personal administration and offline merchant review use PostgreSQL, role g
   const pending=await repo.createMerchant(historicalUser,{name:'隔离补充材料验收',category:'维修',district:'中心街道'});
   const task=(await request(intakeRoot+'/'+pending.id,{auth:operatorAuth})).data.item;
   const review=(auth,status,reason,version=task.version)=>request('/admin/api/review',{method:'POST',auth,data:{id:pending.id,target:'merchant',status,reason,version}});
+  const missingMerchantVersion=await request('/admin/api/review',{method:'POST',auth:operatorAuth,
+   data:{id:pending.id,target:'merchant',status:'needs_documents',reason:'隔离验证缺少原申请版本'}});
+  assert.equal(missingMerchantVersion.data.error,'REVIEW_VERSION_REQUIRED');
   assert.equal((await review(verifier,'rejected','核验员不可替代运营退回')).status,403);
   assert.equal((await review(operatorAuth,'needs_documents','请补充登记主体核验材料')).status,200);
   assert.equal((await review(operatorAuth,'rejected','旧版本不可覆盖当前答复')).status,409);
@@ -165,6 +168,44 @@ test('personal administration and offline merchant review use PostgreSQL, role g
   assert.deepEqual(rejected.map(item=>item.id),[pending.id]);
   const audit=await pool.query("SELECT admin_account_id FROM admin_audit_events WHERE target_id=$1 AND action='merchant_application_read'",[merchant.id]);
   assert.ok(audit.rows.some(item=>item.admin_account_id===verifierId));
+  const publication=(await pool.query(`INSERT INTO publications(user_id,type,title,description,district,status)
+   VALUES($1,'used','隔离待审旧版内容','隔离测试仅用于验证拒绝旧版本审核','中心街道','pending') RETURNING id,revision`,[user])).rows[0];
+  const publicationReview={id:publication.id,target:'publication',status:'rejected',reason:'隔离核查结果'};
+  assert.equal((await request('/admin/api/review',{method:'POST',auth:operatorAuth,data:publicationReview})).data.error,'REVIEW_VERSION_REQUIRED');
+  await pool.query('UPDATE publications SET revision=revision+1 WHERE id=$1',[publication.id]);
+  assert.equal((await request('/admin/api/review',{method:'POST',auth:operatorAuth,
+   data:{...publicationReview,expectedRevision:publication.revision}})).status,409);
+  const reviewed=await Promise.all([operatorAuth,administrator].map(auth=>request('/admin/api/review',{method:'POST',auth,
+   data:{...publicationReview,expectedRevision:publication.revision+1}})));
+  assert.deepEqual(reviewed.map(result=>result.status).sort(),[200,409]);
+  const publicationLogs=(await pool.query("SELECT admin_account_id FROM admin_audit_events WHERE target_id=$1 AND action='rejected'",[publication.id])).rows;
+  assert.equal(publicationLogs.length,1);
+  assert.ok(publicationLogs[0].admin_account_id);
+  const consent=require('./helpers/publication-confirmation').acceptedConsent();
+  const serviceInput={title:'隔离服务初版',description:'隔离服务核对修改后审核及商家通知',price:'面议',imageIds:[],publicationConsent:consent};
+  const submitted=await repo.createMerchantService(user,merchantId,serviceInput);
+  const serviceReply='隔离核验需要补充实际服务范围说明';
+  function rejectService(auth,expectedRevision){
+   return request('/admin/api/review-service',{method:'POST',auth,data:{id:submitted.id,status:'disabled',expectedRevision,response:serviceReply}});
+  }
+  const serviceTask=async()=>(await request('/admin/api/workbench/service/'+submitted.id,{auth:operatorAuth})).data.detail;
+  const older=(await serviceTask()).reviewRevision;
+  await repo.editMerchantService(user,merchantId,submitted.id,{...serviceInput,title:'隔离服务新版'});
+  assert.equal((await rejectService(operatorAuth)).data.error,'REVIEW_VERSION_REQUIRED');
+  assert.equal((await rejectService(operatorAuth,older)).status,409);
+  const latest=(await serviceTask()).reviewRevision;
+  assert.equal(latest,older+1);
+  const rejectedService=await Promise.all([operatorAuth,administrator].map(auth=>rejectService(auth,latest)));
+  assert.deepEqual(rejectedService.map(result=>result.status).sort(),[200,409]);
+  const exactService='/api/v1/me/merchant-services/'+submitted.id;
+  assert.equal((await request(exactService,{auth:{bearer:otherToken}})).status,404);
+  const result=await request(exactService,{auth:intakeAuth});
+  assert.equal(result.data.service.status,'disabled');
+  assert.equal(result.data.service.title,'隔离服务新版');
+  assert.equal(result.data.service.reviewResponse,serviceReply);
+  const serviceReceipts=(await request('/api/v1/me/notifications',{auth:intakeAuth})).data.items
+   .filter(notice=>notice.targetKind==='merchant-service'&&notice.targetId===submitted.id);
+  assert.equal(serviceReceipts.length,1);
   const renewalQueue = '/admin/api/merchant-renewals';
   const renewalRoute = '/admin/api/merchant-applications/'+merchant.id+'/renewal';
   assert.equal((await request(renewalQueue,{auth:operatorAuth})).status,403);

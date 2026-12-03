@@ -2,26 +2,40 @@ const api=require('../../utils/api');
 const owner=()=>wx.getStorageSync('city_life_user_id')||'';
 const context=()=>owner()+':'+(wx.getStorageSync('city_life_v2_auth_token')||'');
 const live=(page,uid)=>!page._disposed&&owner()===uid;
-Page({data:{items:[],nextCursor:'',title:'',description:'',price:'面议',editingId:'',merchantId:'',canEdit:false,photos:[],uploading:false,saving:false,error:'',loading:false,loadError:'',online:api.online()},
- onLoad(q){this._ownerUid=owner();this.setData({merchantId:q.merchantId||''});},
- onShow(){require('../../utils/theme').apply(this);if(this._ownerUid!==undefined&&this._ownerUid!==owner()){this._editorVersion=(this._editorVersion||0)+1;this.serviceBusy=false;this.setData({items:[],nextCursor:'',canEdit:false,editingId:'',title:'',description:'',price:'面议',photos:[],uploading:false,saving:false,error:''});}this._ownerUid=owner();if(this.data.merchantId)this.load();},
+Page({data:{items:[],nextCursor:'',title:'',description:'',price:'面议',editingId:'',merchantId:'',focusId:'',canEdit:false,photos:[],uploading:false,saving:false,error:'',loading:false,loadError:'',online:api.online()},
+ onLoad(q){this._ownerUid=owner();this.setData({merchantId:q.merchantId||'',focusId:q.serviceId||''});},
+ onShow(){require('../../utils/theme').apply(this);if(this._ownerUid!==undefined&&this._ownerUid!==owner()){this._editorVersion=(this._editorVersion||0)+1;this.serviceBusy=false;this.setData({items:[],nextCursor:'',canEdit:false,editingId:'',title:'',description:'',price:'面议',photos:[],uploading:false,saving:false,error:''});}this._ownerUid=owner();if(this.data.merchantId||this.data.focusId)this.load();},
  onUnload(){this._disposed=true;},
  moreServices(){if(this.data.nextCursor&&!this.data.loading)return this.load(true);},
+ openServiceRecord(e){
+  const id=e.currentTarget.dataset.id;
+  if(id)wx.navigateTo({url:'/pages/merchant-services/index?serviceId='+encodeURIComponent(id)});
+ },
+ openStoreServices(){
+  if(this.data.saving||this.data.uploading||this.data.editingId||!this.data.merchantId)return;
+  this.setData({focusId:'',items:[],nextCursor:''});return this.load();
+ },
  async load(append=false){
   let more=append===true;
-  const version=this._listVersion=(this._listVersion||0)+1,merchantId=this.data.merchantId;let uid=owner();
+  const version=this._listVersion=(this._listVersion||0)+1,{merchantId,focusId}=this.data;let uid=owner();
   this.setData({loading:true,loadError:''});
   try{
    if(!api.hasSession())await api.login();if(this._disposed||version!==this._listVersion)return;
    if(uid!==owner()){this.setData({items:[],nextCursor:'',canEdit:false});more=false;}
    uid=owner();this._ownerUid=uid;
+   if(focusId){
+    const {service}=await api.request('GET','/api/v1/me/merchant-services/'+encodeURIComponent(focusId),null,true,uid);
+    if(!live(this,uid)||version!==this._listVersion||focusId!==this.data.focusId)return;
+    this.setData({items:[service],merchantId:service.merchantId,nextCursor:'',canEdit:true,loading:false});
+    return;
+   }
    const route='/api/v1/merchants/'+encodeURIComponent(merchantId)+'/services?limit=20'+(more?'&cursor='+encodeURIComponent(this.data.nextCursor):'');
    const r=await api.request('GET',route,null,true,uid);
    if(!live(this,uid)||version!==this._listVersion||merchantId!==this.data.merchantId)return;
    const items=new Map([...(more?this.data.items:[]),...(r.items||[])].map(item=>[item.id,item]));
    this.setData({loading:false,items:[...items.values()],nextCursor:r.hasMore?r.nextCursor||'':'',canEdit:true});
   }catch(e){if(live(this,uid)&&version===this._listVersion){
-   const denied=['MERCHANT_FORBIDDEN','LOGIN_REQUIRED','SESSION_EXPIRED','ACCOUNT_INACTIVE','ACCOUNT_CLOSED'].includes(e.code);
+   const denied=['MERCHANT_FORBIDDEN','MERCHANT_SERVICE_NOT_FOUND','LOGIN_REQUIRED','SESSION_EXPIRED','ACCOUNT_INACTIVE','ACCOUNT_CLOSED'].includes(e.code);
    this.setData({...(denied?{items:[],nextCursor:'',editingId:'',title:'',description:'',price:'面议',photos:[]}:{}),
     loadError:e.message||'服务列表暂不可用，请重试',canEdit:false});
   }}

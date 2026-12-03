@@ -1,4 +1,5 @@
 'use strict';
+const {createHash}=require('node:crypto');
 const geo=require('./geography');
 const {ApiError}=require('./rules');
 
@@ -13,7 +14,7 @@ function unavailable(stage,details={}){
  error.geocoder={stage,...details};
  return error;
 }
-function provider(key,fetcher=global.fetch){
+function provider(key,fetcher=global.fetch,signingKey=''){
  return {
   async center(code){
    geo.cityReference(code);
@@ -24,7 +25,12 @@ function provider(key,fetcher=global.fetch){
   async reverse(latitude,longitude){
    if(!key)throw new ApiError(503,'GEOCODER_NOT_CONFIGURED','自动定位解析尚未配置，可手动选择城市');
    const url=new URL('https://apis.map.qq.com/ws/geocoder/v1/');
-   url.search=new URLSearchParams({location:latitude+','+longitude,get_poi:'0',key}).toString();
+   const params={get_poi:'0',key,location:latitude+','+longitude};
+   if(signingKey){
+    const query=Object.keys(params).sort().map(name=>name+'='+params[name]).join('&');
+    params.sig=createHash('md5').update(url.pathname+'?'+query+signingKey).digest('hex');
+   }
+   url.search=new URLSearchParams(params).toString();
    const signal=AbortSignal.timeout(6000);
    let response,data;
    try{response=await fetcher(url,{signal,redirect:'error'});}

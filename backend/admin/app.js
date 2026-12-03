@@ -55,7 +55,7 @@ async function openTask(kind,id){
  if(d.description||d.reason)root.append(cell('p',d.description||d.reason));
  const actions=cell('div','','actions');root.append(actions);
  for(const imageId of d.imageIds||[]){const image=document.createElement('img');image.src='/admin/api/media/'+imageId;image.alt='本次待审原图';image.loading='lazy';image.className='content-preview';root.append(image);}
- const finish=async(url,payload,label)=>{await process(url,payload,label);root.replaceChildren();};
+ const finish=async(url,payload,label)=>{if(await process(url,payload,label))root.replaceChildren();};
  if(['homecontent','homereport'].includes(kind)&&typeof renderHomeTask==='function')renderHomeTask(root,kind,id,d);
  if(kind==='operations'&&canRole('operator'))actions.append(button('重试维护并核对',async()=>{const results=await api('/admin/api/operations/run','POST',{});notify(Object.values(results).some(x=>x.ok===false)?'仍有维护异常，请核对待办及运行记录':'维护执行完成');await reload();}));
  if(kind==='rewardappeal'){
@@ -99,7 +99,7 @@ async function openTask(kind,id){
  if(kind==='appeal')for(const status of ['accepted','rejected'])actions.append(button(status==='accepted'?'申诉成立':'维持处置',async()=>{const response=await adminPrompt('填写复核依据及用户答复');if(response)await finish('/admin/api/trust/appeals/'+id,{status,revision:d.revision,response},'复核申诉');}));
  if(kind==='privacy')actions.append(button('打开个人数据办理',()=>privacyDirectory?.open(id)));
  if(kind==='service'&&d.industryLink){renderLinkedService(root,id,d);return;}
- if(kind==='service')for(const status of ['published','disabled'])actions.append(button(status==='published'?'上架服务':'驳回服务',()=>finish('/admin/api/review-service',{id,status},'审核服务')));
+ if(kind==='service')renderServiceReviewActions(actions,{id,reviewRevision:d.reviewRevision},finish);
  if(kind==='qualification'||kind==='merchant'){
   root.append(cell('p','账号：'+task.userId+' · '+(task.metadata.scope||'商家申请：'+id),'muted'));
   if(kind==='merchant'&&currentAdminAccount){
@@ -448,7 +448,20 @@ function resetOperationsDirectories(){
  if(typeof resetWorkflowRecord==='function')resetWorkflowRecord();
 }
 function openMerchantIntake(id){return merchantIntake?.open(id);}
-async function process(url,data,description){if(!await adminConfirm('确定执行“'+description+'”？'))return;await api(url,'POST',data);notify('处理成功');await reload();}
+async function process(url,data,description){
+ const session=csrf;
+ if(!await adminConfirm('确定执行“'+description+'”？')||session!==csrf)return false;
+ await api(url,'POST',data);
+ if(session!==csrf)return false;
+ notify('处理成功');await reload();return session===csrf;
+}
+function renderServiceReviewActions(root,service,submit){
+ for(const [status,label] of [['published','上架服务'],['disabled','驳回服务']])root.append(button(label,async()=>{
+  const session=csrf,response=status==='disabled'?await adminPrompt('填写商家可见的审核结果和原因（至少8字）'):'';
+  if(status==='disabled'&&!response||session!==csrf)return;
+  await submit('/admin/api/review-service',{id:service.id,status,expectedRevision:service.reviewRevision,response},label);
+ },status==='disabled'));
+}
 function offlineEvidenceEditor(merchant,onSaved,{renewal=false}={}){
  const details=cell('details'),form=cell('form',null,'editor-form');
  const reinstatement=renewal&&!!merchant.revokedAt;
@@ -588,7 +601,7 @@ async function reload(){
   if(x.licenseFileId&&/^[a-f0-9-]{36}$/i.test(x.licenseFileId)){
    const link=cell('a','下载私有证照图片（仅管理员）');link.href='/admin/api/licenses/'+x.licenseFileId;link.rel='noopener';r.append(link);
   }
-  if(canAdmin('operations'))for(const [status,label] of [['in_review','标记初审'],['needs_documents','需要补充资料'],['rejected','拒绝申请']])actions.append(button(label,async()=>{const reason=await adminPrompt('填写给申请人看的审核答复');if(reason)await process('/admin/api/review',{target:'merchant',id:x.id,status,reason},label);},status==='rejected'));
+  if(canAdmin('operations'))for(const [status,label] of [['in_review','标记初审'],['needs_documents','需要补充资料'],['rejected','拒绝申请']])actions.append(button(label,async()=>{const reason=await adminPrompt('填写给申请人看的审核答复');if(reason)await process('/admin/api/review',{target:'merchant',id:x.id,status,reason,version:x.version},label);},status==='rejected'));
   if(canRole('verifier')&&currentAdminAccount)r.append(offlineEvidenceEditor(x));
   if(canRole('verifier')&&x.status==='in_review'&&x.registrationCode&&x.licenseHolder&&x.evidenceReference&&(!currentAdminAccount||x.offlineEvidenceId)){
    actions.append(button('人工核验后开通',async()=>{
@@ -602,7 +615,7 @@ async function reload(){
   const r=row(root,x.title,'参考价 '+x.price+' · '+x.district,x.description),actions=cell('div','','actions');
   for(const id of x.imageIds||[]){if(!/^[a-f0-9-]{36}$/i.test(id))continue;const image=document.createElement('img');image.src='/admin/api/media/'+id+'?size=thumb';image.alt='待审核服务图片';image.className='content-preview';r.append(image);}
   if(x.industryLink){actions.append(button('读取项目范围并审核',()=>openTask('service',x.id)));return;}
-  for(const [status,label] of [['published','上架服务'],['disabled','驳回服务']])actions.append(button(label,()=>process('/admin/api/review-service',{id:x.id,status},label),status==='disabled'));
+  renderServiceReviewActions(actions,x,process);
   r.append(actions);
  });
  renderItems('comments',comments.items||[],(root,x)=>{

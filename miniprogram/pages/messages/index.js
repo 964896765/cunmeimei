@@ -124,6 +124,7 @@ Page({
    if(n.targetKind==='merchant'){wx.navigateTo({url:'/pages/merchant/index?applicationId='+encodeURIComponent(n.targetId)});return;}
    if(n.targetKind==='booking'){wx.navigateTo({url:'/pages/my-bookings/index?id='+encodeURIComponent(n.targetId)});return;}
    if(n.targetKind==='merchant-booking-record'){wx.navigateTo({url:'/pages/merchant-bookings/index?id='+encodeURIComponent(n.targetId)});return;}
+   if(n.targetKind==='merchant-service'){wx.navigateTo({url:'/pages/merchant-services/index?serviceId='+encodeURIComponent(n.targetId)});return;}
    if(n.targetKind==='merchant-booking'){wx.navigateTo({url:'/pages/merchant-bookings/index?merchantId='+encodeURIComponent(n.targetId)});return;}
    try{await api.request('GET','/api/v1/items/'+encodeURIComponent(n.targetId));if(owner===tabs.context()&&!this.disposed)wx.navigateTo({url:'/pages/detail/index?id='+encodeURIComponent(n.targetId)});}
    catch{if(owner===tabs.context()&&!this.disposed)wx.navigateTo({url:'/pages/my-posts/index'});}

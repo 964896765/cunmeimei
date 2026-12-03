@@ -7,7 +7,7 @@
 初始发布和联系开关保持关闭。按实际取得的平台权限，使用 `sudoedit /etc/cunmeimei/api.env` 将对应的 `PLATFORM_PUBLISH_APPROVED` 和 `PLATFORM_CONTACT_APPROVED` 改为 `true`，然后核对健康状态。可选功能使用同一配置：
 
 - 公益项目先在管理员后台登记机构、官网公示页面和内部核验工单，再按真实权限开启 `CHARITY_ENABLED`。官方捐助地址的站点须列入 `CHARITY_FUNDRAISING_ORIGINS`。管理员可导入机构脱敏后的正式对账数据，用预览核对后公示收入和退款。
-- 定位解析使用服务器侧 `TENCENT_MAP_KEY`。
+- 定位解析使用服务器侧 `TENCENT_MAP_KEY`。腾讯 WebService Key 若启用了 SN 签名校验，同时在服务器配置 `TENCENT_MAP_SIGNING_KEY`。若采用 IP 校验，核对 ECS 实际出口 IP。重启后使用后台公开地图点位的襄阳定位诊断核对结果。
 - 短信开通后按 `backend/.env.example` 的字段设置阿里云参数，生成独立的 `SMS_CODE_PEPPER`，最后开启 `SMS_AUTH_ENABLED`。手机号加密密钥继续沿用既有值。
 - 爱心传递和公开纪念馆按各自的合作及准入达标后开启。
 

@@ -178,8 +178,8 @@ function createPgRepository(connectionString, options={}){
   const changed=await c.query("UPDATE booking_requests SET status='cancelled',updated_at=now() WHERE id=$1 AND user_id=$2 AND status='pending_confirm' AND hold_expires_at>now() RETURNING id",[id,uid]);
   await c.query('COMMIT');return !!changed.rowCount;
  }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}},
- async queue(){const ps=(await many("SELECT * FROM publications WHERE status='pending' AND NOT EXISTS(SELECT 1 FROM industry_entries e WHERE e.id=publications.id) ORDER BY created_at ASC LIMIT 100")).map(pub);const ms=(await many("SELECT * FROM merchant_applications WHERE status IN ('pending','in_review','needs_documents') ORDER BY created_at ASC LIMIT 100")).map(application);return {publications:ps,merchantApplications:ms};},
- async reviewPublication(id,status,reason,expectedRevision=null,checks=null,actor='operator'){
+ async queue(){const ps=(await many("SELECT * FROM publications WHERE status='pending' AND NOT EXISTS(SELECT 1 FROM industry_entries e WHERE e.id=publications.id) ORDER BY created_at ASC LIMIT 100")).map(pub);const ms=(await many("SELECT *,updated_at::text AS version FROM merchant_applications WHERE status IN ('pending','in_review','needs_documents') ORDER BY created_at ASC LIMIT 100")).map(row=>({...application(row),version:row.version}));return {publications:ps,merchantApplications:ms};},
+ async reviewPublication(id,status,reason,expectedRevision=null,checks=null,actor='operator',accountId=null){
   const client=await pool.connect();
   try{
    await client.query('BEGIN');
@@ -187,7 +187,7 @@ function createPgRepository(connectionString, options={}){
    if(!current||current.status!=='pending'||expectedRevision!==null&&current.revision!==expectedRevision){await client.query('COMMIT');return false;}
    if(status==='published'&&checks)require('./publication-records').assertReview(require('./publication-records').reviewRule(current),checks);
    await client.query('UPDATE publications SET status=$2,moderation_reason=$3,reviewed_at=now() WHERE id=$1',[id,status,reason]);
-   await client.query('INSERT INTO admin_audit_events(action,target_type,target_id,notes) VALUES($1,$2,$3,$4)',[status,'publication',id,JSON.stringify({reason,role:actor,revision:current.revision,...(checks?{checks,reviewRule:require('./publication-records').reviewRule(current)}:{})})]);
+   await client.query('INSERT INTO admin_audit_events(action,target_type,target_id,notes,admin_account_id) VALUES($1,$2,$3,$4,$5)',[status,'publication',id,JSON.stringify({reason,role:actor,revision:current.revision,...(checks?{checks,reviewRule:require('./publication-records').reviewRule(current)}:{})}),accountId]);
    await client.query('COMMIT');return true;
   }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
  },

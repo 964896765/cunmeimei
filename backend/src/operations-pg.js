@@ -1,5 +1,6 @@
 'use strict';
 const {ApiError}=require('./rules');
+const {serviceReviewRevision}=require('./publication-records');
 
 async function requireCurrentMerchantSubject(client,merchantId){
  const {rows:[row]}=await client.query('SELECT lock_merchant_subject($1) AS current',[merchantId]);
@@ -199,10 +200,44 @@ function pgOperations(pool){
    }
    await c.query('INSERT INTO admin_audit_events(action,target_type,target_id,notes) VALUES($1,$2,$3,$4)',['report_'+decision,r.target_type,r.target_id,note]);return true;
   });},
-  async serviceQueue(){return (await many("SELECT * FROM service_catalog WHERE status='pending_review' ORDER BY created_at LIMIT 100")).map(service);},
-  async reviewService(sid,status){return wrap(async c=>{
-   const r=await c.query("UPDATE service_catalog SET status=$2 WHERE id=$1 AND status='pending_review' AND merchant_id IS NOT NULL AND ($2<>'published' OR lock_merchant_subject(merchant_id)) RETURNING id",[sid,status==='published'?'published':'disabled']);if(!r.rowCount)return false;
-   await c.query('INSERT INTO admin_audit_events(action,target_type,target_id,notes) VALUES($1,$2,$3,$4)',['service_'+status,'service',sid,'']);return true;
+  async serviceQueue(){return (await many(`SELECT s.*,${serviceReviewRevision('s')} AS review_revision
+   FROM service_catalog s WHERE s.status='pending_review' ORDER BY s.created_at,s.id LIMIT 100`))
+    .map(row=>({...service(row),reviewRevision:row.review_revision}));},
+  async ownMerchantService(uid,sid){
+   const row=await one(`SELECT s.*,${serviceReviewRevision('s')} AS review_revision,
+    (SELECT notes FROM admin_audit_events WHERE target_type='service' AND target_id=s.id
+     AND action='service_disabled' ORDER BY created_at DESC,id DESC LIMIT 1) AS decision
+    FROM service_catalog s
+    JOIN merchant_members mm ON mm.merchant_id=s.merchant_id
+    JOIN verified_merchants m ON m.id=mm.merchant_id
+    WHERE s.id=$2 AND mm.user_id=$1 AND mm.role='owner' AND mm.status='active' AND m.status='active'`,[uid,sid]);
+   if(!row)return null;
+   let reviewResponse='';
+   if(row.status==='disabled'&&row.decision){
+    try{
+     const decision=JSON.parse(row.decision);
+     if(decision.revision===row.review_revision)reviewResponse=decision.response||'';
+    }catch{/* Legacy audit rows may contain an empty or plain-text note. */}
+   }
+   return {...service(row),reviewResponse};
+  },
+  async reviewService(sid,status,{revision=null,response='',accountId=null}={}){return wrap(async c=>{
+   const merchant=(await c.query('SELECT merchant_id FROM service_catalog WHERE id=$1',[sid])).rows[0]?.merchant_id;
+   if(!merchant)return false;
+   if(status==='published'&&!(await c.query('SELECT lock_merchant_subject($1) AS current',[merchant])).rows[0].current)return false;
+   const locked=(await c.query("SELECT id FROM service_catalog WHERE id=$1 AND merchant_id=$2 AND status='pending_review' FOR UPDATE",[sid,merchant])).rowCount;
+   if(!locked)return false;
+   const current=(await c.query(`SELECT ${serviceReviewRevision('s')} AS revision FROM service_catalog s WHERE s.id=$1`,[sid])).rows[0].revision;
+   if(revision!==null&&revision!==current)return false;
+   await c.query('UPDATE service_catalog SET status=$2 WHERE id=$1',[sid,status]);
+   await c.query(`INSERT INTO admin_audit_events(action,target_type,target_id,notes,admin_account_id)
+    VALUES($1,'service',$2,$3,$4)`,['service_'+status,sid,JSON.stringify({revision:current,response}),accountId]);
+   await c.query(`INSERT INTO user_notifications(user_id,title,body,target_kind,target_id)
+    SELECT mm.user_id,$3,'请查看原服务及当前展示状态。','merchant-service',$1 FROM merchant_members mm
+    JOIN app_users u ON u.id=mm.user_id AND u.status='active'
+    WHERE mm.merchant_id=$2 AND mm.status='active' AND mm.role='owner'`,
+    [sid,merchant,status==='published'?'商家服务审核通过':'商家服务审核未通过']);
+   return true;
   });}
  };
 }

@@ -81,6 +81,16 @@ test('geography provider without key is explicit and failed vendor responses nev
  assert.equal(calls,1,'nearby cities use the bundled administrative display centers');
  await assert.rejects(provider('private-fixture',async()=>({ok:true,json:async()=>({status:0})})).reverse(32,112),{code:'GEOCODER_UNAVAILABLE'});
 });
+test('server geocoding signs raw sorted parameters for Tencent SN verification',async()=>{
+ const {provider}=require('../src/tencent-geography');
+ const signed=provider('fixture-key',async url=>{
+  assert.equal(url.searchParams.get('sig'),'95a01f496eea1b76bc9a62f0fd2e0544');
+  assert.equal(url.searchParams.get('location'),'32.04,112.15');
+  assert.ok(!url.href.includes('fixture-sk'));
+  return {ok:true,json:async()=>({status:0,result:{ad_info:{adcode:'420602'}}})};
+ },'fixture-sk');
+ assert.equal((await signed.reverse(32.04,112.15)).districtCode,'420602');
+});
 test('map marker clusters preserve underlying IDs and expose an exact selection after zoom',()=>{
  const build=require('../../miniprogram/utils/map-markers').markers,rows=[{id:'one',latitude:23,longitude:113,type:'service',title:'one'},{id:'two',latitude:23.001,longitude:113.001,type:'merchant',title:'two'}];
  const result=build(rows,10);assert.equal(result.markers.length,1);assert.equal(result.lookup.get(1).length,2);
