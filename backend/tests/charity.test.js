@@ -175,9 +175,12 @@ test('PostgreSQL charity isolates access, voting, requests and verified ledger e
  assert.equal((await publicProduction(route+'/request',post({kind:'aid',reason:'living',consent:true},{token:first}))).status,404);
  assert.equal((await publicProduction(publicBase+'/my-participation',post({projectId:id,kind:'volunteer',consent:true,note:'隔离环境核验志愿资格。'},{token:first}))).status,404);
  const trial=await dev(request,'charity-pre-verification');
- const pendingAid=await publicProduction(publicBase+'/aid-requests',post({
+ const aidInput={
   kind:'aid',reason:'living',aidFor:'self',aidMethod:'supplies',description:'本地测试未公示的受理对象。',supportDetail:'物资支援',regionCode:'420602',urgency:'normal',consent:true
- },{token:trial}));
+ };
+ assert.equal((await publicProduction(publicBase+'/aid-requests',post(aidInput,{token:trial}))).data.error,'CHARITY_PREPARING');
+ assert.equal((await publicProduction(publicBase+'/projects?section=aid')).data.intakeOpen,false);
+ const pendingAid=await request(publicBase+'/aid-requests',post(aidInput,{token:trial}));
  assert.equal(pendingAid.status,201,JSON.stringify(pendingAid.data));
  const referral=post({status:'referred',revision:1,response:'隔离测试，核对公示前后台不能转介到该项目。',matchedProjectId:id},{admin:prodAdmin});
  assert.equal((await publicProduction(ops+'/requests/'+pendingAid.data.item.id+'/review',referral)).status,404);
@@ -559,5 +562,42 @@ test('PostgreSQL charity isolates access, voting, requests and verified ledger e
   const events=(await request(ops+'/report?projectId='+statementId,{admin})).data.events.items;
   assert.deepEqual(events.filter(x=>x.operation.startsWith('project_publication')).map(x=>x.operation),
    ['project_publication_resumed','project_publication_paused']);
+ });
+ await t.test('institution verification controls public projects, ledger and general intake',async()=>{
+  const registry=ops+'/institutions',expiry=new Date(Date.now()+30*86400000).toISOString();
+  const institution={name:project.partner,officialOrigin:'https://charity.example',
+   verificationReference:'INSTITUTION:VERIFIED-001',validUntil:expiry,confirmed:true};
+  assert.equal((await request(registry,{admin:ordinary})).status,403);
+  const created=await publicProduction(registry,post(institution,{admin:prodAdmin}));
+  assert.equal(created.status,201);
+  const institutionId=created.data.item.id;
+  const productionProject={...project,title:'机构关联公示测试',donationUrl:null,verificationReference:'CHARITY:VERIFIED-002'};
+  assert.equal((await publicProduction(ops+'/projects',post(productionProject,{admin:prodAdmin}))).data.error,'CHARITY_INSTITUTION_REQUIRED');
+  const mismatch=await publicProduction(ops+'/projects',post({...productionProject,institutionId,partnerUrl:'https://mismatch.example/info'},{admin:prodAdmin}));
+  assert.equal(mismatch.data.error,'CHARITY_INSTITUTION_ORIGIN');
+  const linked=await publicProduction(ops+'/projects',post({...productionProject,institutionId},{admin:prodAdmin}));
+  assert.equal(linked.status,201);
+  const linkedId=linked.data.item.id,linkedProject=publicBase+'/projects/'+linkedId,linkedLedger=publicBase+'/ledger?projectId='+linkedId;
+  assert.equal((await publicProduction(ops+'/projects/'+linkedId+'/ledger',post(finance,{admin:prodAdmin}))).status,201);
+  assert.equal((await publicProduction(linkedProject)).data.item.partner,project.partner);
+  assert.equal((await publicProduction(linkedLedger)).data.totals.receiptCents,'50000');
+  assert.equal((await publicProduction(publicBase+'/projects?section=aid')).data.intakeOpen,true);
+  assert.equal((await publicProduction(publicBase+'/projects?section=aid')).data.proposalIntakeOpen,true);
+  const suspension={revision:1,suspended:true,note:'复核期间暂停机构项目公示及受理',confirmed:true};
+  const changes=await Promise.all([1,2].map(()=>publicProduction(registry+'/'+institutionId,
+   {...post(suspension,{admin:prodAdmin}),method:'PUT'})));
+  assert.deepEqual(changes.map(r=>r.status).sort(),[200,409]);
+  assert.equal((await publicProduction(linkedProject)).status,404);
+  assert.equal((await publicProduction(linkedLedger)).status,404);
+  assert.equal((await publicProduction(publicBase+'/projects?section=aid')).data.intakeOpen,false);
+  const inspection=await publicProduction(ops+'/projects?q='+linkedId,{admin:prodAdmin});
+  assert.equal(inspection.data.items[0].receiptCents,'50000');
+  assert.equal(inspection.data.items[0].institutionCurrent,false);
+  const updated=await publicProduction(registry+'/'+institutionId,{...post({
+   ...suspension,revision:2,suspended:false,validUntil:expiry,verificationReference:'INSTITUTION:REVIEW-003',
+  },{admin:prodAdmin}),method:'PUT'});
+  assert.equal(updated.status,200);
+  assert.equal((await publicProduction(linkedProject)).status,200);
+  assert.equal((await publicProduction(linkedLedger)).data.totals.receiptCents,'50000');
  });
 });

@@ -14,13 +14,57 @@ Page({
  headerMeasured(e){pageLayout.header(this,e);},
 
  data:{layoutStyle:'',listScrollTop:0,refreshing:false,tab:'contacts',items:[],contacts:[],visibleContacts:[],visibleNotices:[],pendingContacts:0,contactPage:0,contactsHasMore:false,contactsLoading:false,contactFilter:'all',noticeFilter:'all',query:'',searchOpen:false,expandedId:'',unread:0,page:0,hasMore:false,loading:false,reading:false,error:'',contactBusyId:'',contactError:'',hasSession:api.hasSession()},
- onShow(){pageLayout.show(this,{tabBar:true});this.disposed=false;require('../../utils/theme').apply(this);this.refresh();},
+ onLoad(options={}){this.noticeLink(options.noticeId);},
+ onShow(){
+  pageLayout.show(this,{tabBar:true});this.disposed=false;require('../../utils/theme').apply(this);
+  const entry=wx.getEnterOptionsSync?.();
+  if(entry?.path==='pages/messages/index')this.noticeLink(entry.query?.noticeId);
+  this.refresh();
+ },
  onHide(){pageLayout.hide(this);},
  onUnload(){pageLayout.hide(this);this.disposed=true;this.version=(this.version||0)+1;},
  onPullDownRefresh(){return this.refresh().finally(()=>wx.stopPullDownRefresh());},
  onListScroll(e){this._messageOffsets=this._messageOffsets||{};this._messageOffsets[this.data.tab]=e.detail.scrollTop;},
  async refreshList(){this.setData({refreshing:true});try{await this.refresh();}finally{if(!this.disposed)this.setData({refreshing:false});}},
  async signin(){try{await api.login();return this.refresh();}catch(e){api.showError(e);}},
+ noticeLink(id){
+  if(typeof id!=='string'||!(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i).test(id)||id===this.lastNoticeLink)return;
+  this.lastNoticeLink=id;
+  this.noticeTarget=id;
+  this.setData({tab:'notices',noticeFilter:'all'});
+ },
+ async changeWechatNotice(e){
+  const supported=typeof wx.requestSubscribeMessage==='function';
+  const option=this.data.wechatSubscriptions?.find(item=>item.topic===e.currentTarget.dataset.topic);
+  if(!option||this.subscriptionTask||!api.hasSession()||!supported)return;
+  const owner=tabs.context(),uid=owner.split(':')[0],task={};
+  const current=()=>!this.disposed&&owner===tabs.context()&&task===this.subscriptionTask;
+  this.subscriptionTask=task;
+  this.setData({subscriptionBusy:option.topic,subscriptionMessage:''});
+  try{
+   if(option.pending){
+    await api.request('DELETE','/api/v1/me/notifications/wechat-subscription',{topic:option.topic},true,uid);
+   }else{
+    const result=await new Promise((resolve,reject)=>wx.requestSubscribeMessage({
+     tmplIds:[option.templateId],success:resolve,fail:()=>reject(Error('微信订阅未完成，可稍后重试。')),
+    }));
+    if(!current())return;
+    if(result[option.templateId]!=='accept'){
+     this.setData({subscriptionMessage:'本次未授权。业务结果仍会显示在站内通知。'});
+     return;
+    }
+    await api.grantWechatNotice(option,uid);
+   }
+   if(current()){
+    this.setData({subscriptionMessage:option.pending?'已取消待发送的提醒。':'已订阅下一次'+option.label+'。'});
+    await this.refresh();
+   }
+  }catch(error){if(current())this.setData({subscriptionMessage:error.message});}
+  finally{
+   if(this.subscriptionTask===task)this.subscriptionTask=null;
+   if(!this.disposed&&owner===tabs.context())this.setData({subscriptionBusy:''});
+  }
+ },
  valid(version,owner){return !this.disposed&&version===this.version&&owner===tabs.context();},
  filter(){
   const {items,contacts,query,contactFilter,noticeFilter}=this.data;
@@ -42,15 +86,43 @@ Page({
  openEvents(){nav.discover('event');},
  async refresh(){
   const version=this.version=(this.version||0)+1,owner=tabs.context();
-  if(this.owner!==owner){this._listPositionVersion=(this._listPositionVersion||0)+1;this._messageOffsets={};this.owner=owner;this.contactTask=null;this.contactResponse=null;this.setData({listScrollTop:0,contactPage:0,contactsHasMore:false,contactsLoading:false,items:[],contacts:[],visibleContacts:[],visibleNotices:[],unread:0,pendingContacts:0,expandedId:'',query:'',searchOpen:false,page:0,hasMore:false,reading:false,contactBusyId:'',contactError:''});}
+  if(this.owner!==owner){this._listPositionVersion=(this._listPositionVersion||0)+1;this._messageOffsets={};this.owner=owner;this.contactTask=null;this.contactResponse=null;this.subscriptionTask=null;this.setData({wechatSubscriptions:[],subscriptionBusy:'',subscriptionMessage:'',listScrollTop:0,contactPage:0,contactsHasMore:false,contactsLoading:false,items:[],contacts:[],visibleContacts:[],visibleNotices:[],unread:0,pendingContacts:0,expandedId:'',query:'',searchOpen:false,page:0,hasMore:false,reading:false,contactBusyId:'',contactError:''});}
   if(!api.hasSession()){this.setData({contactPage:0,contactsHasMore:false,contactsLoading:false,hasSession:false,items:[],contacts:[],visibleContacts:[],visibleNotices:[],unread:0,pendingContacts:0,loading:false,error:'',page:0,hasMore:false});tabs.setUnread(0,this);return;}
-  this.setData({hasSession:true,loading:true,error:''});
+  this.setData({hasSession:true,loading:true,error:'',noticeLoadError:'',contactLoadError:''});
   try{
-   const [r,c]=await Promise.all([api.request('GET','/api/v1/me/notifications',null,true),api.request('GET','/api/v1/me/contacts',null,true)]);
+   const [noticeResult,contactResult]=await Promise.allSettled([api.request('GET','/api/v1/me/notifications',null,true),api.request('GET','/api/v1/me/contacts',null,true)]);
    if(!this.valid(version,owner))return;
-   const contacts=c.items.map(view.contact);
-   this.setData({items:r.items.map(view.notice),contacts,contactPage:1,contactsHasMore:!!c.hasMore,contactsLoading:false,pendingContacts:Number.isInteger(c.pendingCount)?c.pendingCount:contacts.filter(x=>x.needsReply).length,unread:r.unread,page:1,hasMore:typeof r.hasMore==='boolean'?r.hasMore:r.items.length===20,loading:false,contactError:''});
-   this.filter();tabs.setUnread(r.unread,this,owner);
+   const r=noticeResult.value,c=contactResult.value;
+   if(!r&&!c)throw noticeResult.reason||contactResult.reason;
+   const id=this.noticeTarget;
+   let opened=!!(r&&id&&r.items.some(item=>item.id===id));
+   if(r&&id&&!opened){
+    try {
+     const target=await api.request('GET','/api/v1/me/notifications/'+encodeURIComponent(id),null,true,owner.split(':')[0]);
+     if(!this.valid(version,owner))return;
+     r.items.unshift(target.item);
+     opened=true;
+    }catch(error){
+     if(!this.valid(version,owner))return;
+     opened=error.code==='NOTICE_NOT_FOUND';
+     this.setData({subscriptionMessage:opened?'这条通知已不可查看，可查看其他站内通知。':'暂无法读取指定通知，可刷新后重试。'});
+    }
+   }
+   if(opened&&this.noticeTarget===id)this.noticeTarget=null;
+   const updated={loading:false,contactsLoading:false};
+   if(r)Object.assign(updated,{
+    wechatSubscriptions:typeof wx.requestSubscribeMessage==='function'?r.wechatSubscriptions||[]:[],
+    items:r.items.map(view.notice),unread:r.unread,page:1,hasMore:typeof r.hasMore==='boolean'?r.hasMore:r.items.length===20,
+   });
+   else updated.noticeLoadError=noticeResult.reason?.message||'通知暂未加载';
+   if(c){
+    const contacts=c.items.map(view.contact);
+    Object.assign(updated,{contacts,contactPage:1,contactsHasMore:!!c.hasMore,contactError:'',
+     pendingContacts:Number.isInteger(c.pendingCount)?c.pendingCount:contacts.filter(item=>item.needsReply).length});
+   }else updated.contactLoadError=contactResult.reason?.message||'会话暂未加载';
+   this.setData(updated);
+   this.filter();
+   if(r)tabs.setUnread(r.unread,this,owner);
   }catch(e){if(this.valid(version,owner))this.setData({loading:false,error:e.message});}
  },
  tab(e){this.switchTab(e.currentTarget.dataset.tab);},

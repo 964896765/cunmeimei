@@ -1,6 +1,6 @@
 # 村美美生产统一升级与现场验收
 
-交付版本 `@RELEASE_ID@`。适用 Ubuntu 22.04 x86_64、PostgreSQL 16、现有 `cunmeimei-api.service` 及 `https://api.dgqfl.xyz`。最近一次已知生产基线为 `0.25.0-gc8c148615bc5` / 048，以本次只读诊断为准。预期迁移为 `@LATEST_MIGRATION@`。升级期间 API 会短暂停止。
+交付版本 `@RELEASE_ID@`。适用 Ubuntu 22.04 x86_64、PostgreSQL 16、现有 `cunmeimei-api.service` 及 `https://api.dgqfl.xyz`。已部署基线为 `0.25.0-gfeda79290de7` / 055，以本次只读诊断为准。预期迁移为 `@LATEST_MIGRATION@`。升级期间 API 会短暂停止。
 
 ## 1. 创建上传目录
 
@@ -84,6 +84,8 @@ sudo bash infrastructure/production/diagnose.sh
 (
   set -euo pipefail
   cd "$HOME/cunmeimei-update/@RELEASE_ID@/@ARCHIVE_FOLDER@"
+  sudo openssl x509 -in /etc/nginx/ssl/admin.dgqfl.xyz/admin.dgqfl.xyz_bundle.pem -noout -checkend 0
+  sudo openssl x509 -in /etc/nginx/ssl/admin.dgqfl.xyz/admin.dgqfl.xyz_bundle.pem -noout -checkhost admin.dgqfl.xyz
   sudo bash infrastructure/production/install.sh deploy-admin
   sudo bash infrastructure/production/install.sh admin-status
   sudo bash infrastructure/production/install.sh healthcheck https://api.dgqfl.xyz
@@ -131,9 +133,9 @@ sudo journalctl -u cunmeimei-api.service --since '10 minutes ago' --no-pager -o 
 
 | 业务 | 代码已完成 | 生产已部署 | 外部服务已配置 | 真实业务已验证 |
 |---|---|---|---|---|
-| 微信登录、隐私协议 | 微信快捷登录、真实会话、协议版本和授权接口已实现 | 核对公网版本及 `privacy-1.6-20261203` | 核对 AppID、微信合法域名和隐私指引 | Android/iOS 完成授权、登录、退出重登、两账号隔离、恢复登录前操作 |
+| 微信登录、隐私协议 | 微信快捷登录、真实会话、协议版本和授权接口已实现 | 核对公网版本及 `privacy-1.7-20261204` | 核对 AppID、微信合法域名和隐私指引 | Android/iOS 完成授权、登录、退出重登、两账号隔离、恢复登录前操作 |
 | 手机验证码登录 | 六位随机码、五分钟失效、一次校验和限流已实现 | ECS 更新后核对 `sms-status` | 核对签名、模板、RAM 发送权限和出口 | Android/iOS 实际收码登录，与同微信快捷登录对应同一账号 |
-| 发布与社区业务 | 发布、审核、撤回、通知、草稿及新版社区流程已实现 | 核对 055 迁移、高版本配置和发布开关 | 核对微信业务类目、治理权限 | 真账号提交普通及社区项目，管理员审核，另一账号可见，撤回后搜索与详情同步，通知回原单 |
+| 发布与社区业务 | 发布、审核、撤回、通知、草稿及新版社区流程已实现 | 核对发布清单中的迁移版本和发布开关 | 核对微信业务类目、治理权限 | 真账号提交普通及社区项目，管理员审核，另一账号可见，撤回后搜索与详情同步，通知回原单 |
 | 腾讯地图 | 服务端逆解析及手选区县回退已实现 | 核对 ECS 诊断与公网 API | 实测 Key、WebService 权限、实际出口和配额 | Android/iOS 验证同意和拒绝定位、公开点位与区县列表 |
 | 爱心传递 | 已核验项目及账本支持只读开放，参与和公示可分别控制 | 核对配置 `CHARITY_PUBLIC_DISCLOSURE` 与 `CHARITY_ENABLED` | 机构、项目核验、脱敏凭证来自真实合作方 | 项目与账本一致，暂停公示后下线，参与入口在只读模式关闭 |
 | 商家与行业资质 | 工单材料核验、原单通知、受理及服务目录联动已实现 | 核对后台与小程序同版本，生产执照上传继续关闭 | 核对线下材料受理渠道、管理员范围 | 实办一单入驻及资质，通过后发布服务，撤销后停止新预约，历史记录仍可查 |
@@ -158,7 +160,7 @@ sudo journalctl -u cunmeimei-api.service --since '10 minutes ago' --no-pager -o 
 )
 ```
 
-**若 055 已生效且旧程序不兼容**，保留生产库和业务文件。将升级前备份还原到新库做隔离核对，再决定继续修复新版或安排单独的生产恢复窗口。恢复操作仅写入新库和隔离文件目录。
+**若新迁移已生效且旧程序不兼容**，保留生产库和业务文件。将升级前备份还原到新库做隔离核对，再决定继续修复新版或安排单独的生产恢复窗口。恢复操作仅写入新库和隔离文件目录。
 
 ```bash
 (

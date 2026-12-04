@@ -10,11 +10,13 @@ function attachMaintenance(repo,pool){
   expired_points_holds:()=>repo.releaseExpiredPointsHolds(),
   expired_ads:()=>repo.expireAdCampaigns(),
   ...(repo.purgeSms?{expired_sms:()=>repo.purgeSms()}:{}),
+  ...(repo.purgeWechatNotices?{expired_wechat_notices:()=>repo.purgeWechatNotices()}:{}),
   points_reconciliation:async()=>{const mismatches=await repo.reconcilePoints();if(mismatches.length)throw new ApiError(503,'POINTS_RECONCILIATION_FAILED','积分账本核对异常');return {mismatches:0};}
  };
  repo.runMaintenance=async()=>{
   const results={};
-  for(const [name,execute] of Object.entries(jobs)){
+  const configuredJobs=repo.deliverWechatNotices?{...jobs,wechat_subscription:repo.deliverWechatNotices}:jobs;
+  for(const [name,execute] of Object.entries(configuredJobs)){
    const c=await pool.connect();let locked=false;
    try{
     locked=(await c.query('SELECT pg_try_advisory_lock(hashtext($1)) locked',['maintenance:'+name])).rows[0].locked;

@@ -538,7 +538,8 @@ deploy_admin(){
  cert=/etc/nginx/ssl/$admin_host/${admin_host}_bundle.pem
  key=/etc/nginx/ssl/$admin_host/$admin_host.key
  regular "$cert" && regular "$key" || fail 'Admin hostname certificate and key are required before Nginx activation'
- openssl x509 -in "$cert" -noout -checkend 0 -checkhost "$admin_host" || fail 'Admin certificate is expired or has the wrong hostname'
+ openssl x509 -in "$cert" -noout -checkend 0 || fail 'Admin certificate is expired'
+ openssl x509 -in "$cert" -noout -checkhost "$admin_host" || fail 'Admin certificate has the wrong hostname'
  [[ ! -e "$admin_conf" ]] || { regular "$admin_conf" && cmp -s "$admin_conf" "$bundle/infrastructure/nginx/dgqfl-admin.conf.example"; } ||
   fail 'An unmanaged admin Nginx configuration exists'
  id=$(release_id)

@@ -79,7 +79,7 @@ function attachAccountLifecycle(repo,pool){
   await c.query("UPDATE ad_campaigns SET status='rejected',revision=revision+1 WHERE user_id=$1 AND status='pending'",[uid]);
   await c.query("UPDATE advertisers SET status='revoked',revision=revision+1 WHERE user_id=$1",[uid]);
   await c.query('UPDATE charity_votes SET user_id=NULL WHERE user_id=$1',[uid]);
-  for(const table of ['app_sessions','app_identities','account_drafts','saved_items','content_likes','user_preferences','user_notifications','charity_requests','charity_follows','charity_participations'])await c.query('DELETE FROM '+table+' WHERE user_id=$1',[uid]);
+  for(const table of ['app_sessions','app_identities','account_drafts','saved_items','content_likes','user_preferences','wechat_notice_grants','user_notifications','charity_requests','charity_follows','charity_participations'])await c.query('DELETE FROM '+table+' WHERE user_id=$1',[uid]);
   await c.query("UPDATE privacy_requests SET status='responded',response='账号已注销：登录身份、会话、手机号、个人资料、草稿和收藏已清理，公开内容及联系能力关闭；必要审核、账本、授权与业务档案仍保留。',revision=revision+1,updated_at=now() WHERE id=$1",[id]);
   await c.query('INSERT INTO account_closure_executions(request_id,user_id,actor,reason,retention_version) VALUES($1,$2,$3,$4,$5)',[id,uid,actor,reason,CLOSURE_CONSENT]);
   await c.query("INSERT INTO admin_audit_events(action,target_type,target_id,notes) VALUES('account_closed','account',$1,$2)",[uid,actor+': '+reason]);

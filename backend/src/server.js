@@ -13,11 +13,12 @@ const {hasRole}=adminPolicy;
 const sha256=s=>crypto.createHash('sha256').update(s).digest('hex');
 const enc=body=>JSON.stringify(body);
 const releaseIdentity=require('./release-identity').read();
-function createApp({repo,areas,charityEnabled=false,charityPublicDisclosure=false,charityFundraisingOrigins=null,allowDevLogin=false,adminPassword='',superAdminPassword='',operatorPermissions=[],verifierPermissions=[],wechatAppId='',wechatSecret='',production=false,fetchWechat=global.fetch,privateUploadDir=path.join(__dirname,'../../private-data'),trustedProxyIps=[],tencentMapKey='',tencentMapSigningKey='',fetchGeography=global.fetch,verificationAdminPassword='',phoneEncryptionKey='',platformPublishApproved=false,platformContactApproved=false,legalConfig={},memorialPublicEnabled=false,smsOptions={},adminOrigin='',personalAdminAccounts=production}){
+function createApp({repo,areas,charityEnabled=false,charityPublicDisclosure=false,charityFundraisingOrigins=null,allowDevLogin=false,adminPassword='',superAdminPassword='',operatorPermissions=[],verifierPermissions=[],wechatAppId='',wechatSecret='',production=false,fetchWechat=global.fetch,privateUploadDir=path.join(__dirname,'../../private-data'),trustedProxyIps=[],tencentMapKey='',tencentMapSigningKey='',fetchGeography=global.fetch,verificationAdminPassword='',phoneEncryptionKey='',platformPublishApproved=false,platformContactApproved=false,legalConfig={},memorialPublicEnabled=false,smsOptions={},wechatSubscriptions=null,adminOrigin='',personalAdminAccounts=production}){
  const approvedOrigins=charityFundraisingOrigins!==null||production?
   require('./charity-policy').fundraisingOrigins(charityFundraisingOrigins||[]):null;
  if(!repo)throw Error('repository required');if(!Array.isArray(areas)||!areas.length||!areas.every(validRegionName))throw Error('SERVICE_AREAS must contain valid 2–40 character region names');
  const legalDocs=require('./legal-documents').documents(legalConfig),wechatAuthenticate=require('./wechat-login').provider(wechatAppId,wechatSecret,fetchWechat);
+ const wechatNotices=require('./wechat-notices');
  const phoneVerifier=require('./wechat-phone').createPhoneVerifier(wechatAppId,wechatSecret,fetchWechat);
  const phoneConfigured=!!wechatAppId&&!!wechatSecret&&Buffer.from(phoneEncryptionKey,'base64').length===32;
  const smsAuth=require('./sms-auth').createSmsAuth({repo,enabled:phoneConfigured,phoneKey:phoneEncryptionKey,legalDocs,wechatAuthenticate,...smsOptions});
@@ -339,9 +340,11 @@ function createApp({repo,areas,charityEnabled=false,charityPublicDisclosure=fals
    if(m==='GET')return json(res,200,{saved:!!await repo.isSaved?.(uid,id)});
    if(['PUT','DELETE'].includes(m)){if(!await repo.saveItem?.(uid,id,m==='PUT',testData(req)))fail(404,'NOT_FOUND','内容暂不可用');return json(res,200,{saved:m==='PUT'});}
   }
+  if(await wechatNotices.routes({p,m,req,res,user,body,json,repo,config:wechatSubscriptions,authenticate:wechatAuthenticate,limit:limitLogin}))return;
   if(p==='/api/v1/me/notifications'&&m==='GET'){
    const uid=await user(req),page=Number(url.searchParams.get('page')||1);if(!Number.isInteger(page)||page<1||page>500)fail(400,'INVALID_PAGE','页码无效');
-   return json(res,200,await repo.notifications?.(uid,(page-1)*20)||{items:[],unread:0});
+   const notices=await repo.notifications?.(uid,(page-1)*20)||{items:[],unread:0};
+   return json(res,200,{...notices,...(page===1&&wechatSubscriptions?{wechatSubscriptions:await wechatNotices.available(repo,uid,wechatSubscriptions)}:{})});
   }
   if(p==='/api/v1/me/notifications/read'&&m==='POST'){
    const uid=await user(req),v=await body(req);if(v.id!==null&&!uuid(v.id))fail(400,'INVALID_ID','通知标识无效');
@@ -715,8 +718,10 @@ if(require.main===module){
  const repo=driver==='memory'?createMemoryRepository():require('./pg-repository').createPgRepository(process.env.DATABASE_URL);
  const areas=(process.env.SERVICE_AREAS||'').split(',').map(x=>x.trim()).filter(Boolean);
  const host=process.env.HOST||'127.0.0.1',port=Number(process.env.PORT||3101);
+ const notices=require('./wechat-notices'),wechatSubscriptions=notices.configuration(process.env);
+ if(wechatSubscriptions)repo.deliverWechatNotices=notices.createDeliveryJob(repo,wechatSubscriptions);
  const fundraisingOrigins=process.env.CHARITY_FUNDRAISING_ORIGINS?.split(',').map(value=>value.trim()).filter(Boolean)||null;
- const app=createApp({repo,areas,charityEnabled:process.env.CHARITY_ENABLED==='true',charityPublicDisclosure:process.env.CHARITY_PUBLIC_DISCLOSURE==='true',charityFundraisingOrigins:fundraisingOrigins,memorialPublicEnabled:process.env.MEMORIAL_PUBLIC_ENABLED==='true',allowDevLogin:process.env.ALLOW_DEV_LOGIN==='true',adminPassword:process.env.ADMIN_PASSWORD||'',wechatAppId:process.env.WECHAT_APPID||'',wechatSecret:process.env.WECHAT_SECRET||'',privateUploadDir:process.env.PRIVATE_UPLOAD_DIR||path.resolve(__dirname,'../../private-data'),verificationAdminPassword:process.env.VERIFICATION_ADMIN_PASSWORD||'',superAdminPassword:process.env.SUPER_ADMIN_PASSWORD||'',operatorPermissions:(process.env.OPERATOR_ADMIN_PERMISSIONS||'').split(',').filter(Boolean),verifierPermissions:(process.env.VERIFIER_ADMIN_PERMISSIONS||'').split(',').filter(Boolean),phoneEncryptionKey:process.env.PHONE_ENCRYPTION_KEY||'',platformPublishApproved:process.env.PLATFORM_PUBLISH_APPROVED==='true',platformContactApproved:process.env.PLATFORM_CONTACT_APPROVED==='true',trustedProxyIps:process.env.TRUSTED_PROXY_IPS||'',tencentMapKey:process.env.TENCENT_MAP_KEY?.trim()||'',tencentMapSigningKey:process.env.TENCENT_MAP_SIGNING_KEY?.trim()||'',legalConfig:{operatorName:process.env.PLATFORM_OPERATOR_NAME,contactEmail:process.env.PRIVACY_CONTACT_EMAIL,contactAddress:process.env.PLATFORM_CONTACT_ADDRESS,contactPhone:process.env.PLATFORM_CONTACT_PHONE},adminOrigin:process.env.ADMIN_ORIGIN||'',personalAdminAccounts:production||process.env.PERSONAL_ADMIN_ACCOUNTS==='true',smsOptions,production});
+ const app=createApp({repo,areas,charityEnabled:process.env.CHARITY_ENABLED==='true',charityPublicDisclosure:process.env.CHARITY_PUBLIC_DISCLOSURE==='true',charityFundraisingOrigins:fundraisingOrigins,memorialPublicEnabled:process.env.MEMORIAL_PUBLIC_ENABLED==='true',allowDevLogin:process.env.ALLOW_DEV_LOGIN==='true',adminPassword:process.env.ADMIN_PASSWORD||'',wechatAppId:process.env.WECHAT_APPID||'',wechatSecret:process.env.WECHAT_SECRET||'',privateUploadDir:process.env.PRIVATE_UPLOAD_DIR||path.resolve(__dirname,'../../private-data'),verificationAdminPassword:process.env.VERIFICATION_ADMIN_PASSWORD||'',superAdminPassword:process.env.SUPER_ADMIN_PASSWORD||'',operatorPermissions:(process.env.OPERATOR_ADMIN_PERMISSIONS||'').split(',').filter(Boolean),verifierPermissions:(process.env.VERIFIER_ADMIN_PERMISSIONS||'').split(',').filter(Boolean),phoneEncryptionKey:process.env.PHONE_ENCRYPTION_KEY||'',platformPublishApproved:process.env.PLATFORM_PUBLISH_APPROVED==='true',platformContactApproved:process.env.PLATFORM_CONTACT_APPROVED==='true',trustedProxyIps:process.env.TRUSTED_PROXY_IPS||'',tencentMapKey:process.env.TENCENT_MAP_KEY?.trim()||'',tencentMapSigningKey:process.env.TENCENT_MAP_SIGNING_KEY?.trim()||'',legalConfig:{operatorName:process.env.PLATFORM_OPERATOR_NAME,contactEmail:process.env.PRIVACY_CONTACT_EMAIL,contactAddress:process.env.PLATFORM_CONTACT_ADDRESS,contactPhone:process.env.PLATFORM_CONTACT_PHONE},adminOrigin:process.env.ADMIN_ORIGIN||'',personalAdminAccounts:production||process.env.PERSONAL_ADMIN_ACCOUNTS==='true',smsOptions,wechatSubscriptions,production});
  let stopReminders=async()=>{},stopMaintenance=async()=>{};
  (async()=>{if(driver==='postgres')await repo.verifySchema();await repo.seedRegions(areas);
   app.listen(port,host,()=>{

@@ -109,6 +109,13 @@ module.exports.canUsePreviewLogin=canUsePreviewLogin;
 module.exports.requiresDeviceEndpoint=requiresDeviceEndpoint;
 module.exports.sendSmsCode=input=>smsRequest('send',input);
 module.exports.verifySmsPhone=input=>smsRequest('verify',{...input,purpose:'bind',phoneConsent:true});
+module.exports.grantWechatNotice=async ({topic,templateId},expectedOwner)=>{
+ const started=identity(),version=sessionVersion;
+ if(!hasSession()||started.owner!==expectedOwner)throw authError('SESSION_EXPIRED','请重新登录后订阅通知');
+ const code=await wechatCode(),current=identity();
+ if(version!==sessionVersion||started.owner!==current.owner||started.token!==current.token)throw authError('ACCOUNT_CHANGED','账号已切换，请重新确认订阅');
+ return raw('POST','/api/v1/me/notifications/wechat-subscription',{topic,templateId,accepted:true,wechatCode:code},started.token);
+};
 module.exports.revokeVerifiedPhone=async (reauth)=>{
  const started=identity(),version=sessionVersion;
  if(!hasSession())throw authError('SESSION_EXPIRED','请重新登录后解除手机号验证');

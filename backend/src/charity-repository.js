@@ -46,7 +46,13 @@ const publicationDecision=(column,field)=>`(SELECT ${field} FROM charity_audit
  ORDER BY id DESC LIMIT 1)`;
 const publicationPaused=column=>`coalesce(${publicationDecision(column,'operation')}='project_publication_paused',false)`;
 const publicationRevision=column=>`coalesce(${publicationDecision(column,'id')}::text,'0')`;
-const publicProjectFilter=(column,required)=>`NOT ${publicationPaused(column)} AND (NOT ${required}::boolean OR ${verifiedProject(column)})`;
+const institutionCurrent=column=>`NOT EXISTS (
+ SELECT 1 FROM charity_projects linked JOIN charity_institutions institution ON institution.id=linked.institution_id
+ WHERE linked.id=${column} AND (institution.suspended OR institution.valid_until<=now()))`;
+const publicProjectFilter=(column,required)=>`NOT ${publicationPaused(column)} AND ${institutionCurrent(column)}
+ AND (NOT ${required}::boolean OR ${verifiedProject(column)})`;
+const institutionFields=`id,name,official_origin AS "officialOrigin",valid_until AS "validUntil",
+ suspended,revision,NOT suspended AND valid_until>now() AS current`;
 const projectFilters=new Map([
  ['donate',"WHERE p.status='open' AND p.donation_url IS NOT NULL AND ($8::text[] IS NULL OR 'https://'||split_part(p.donation_url,'/',3)=ANY($8::text[])) "],
  ['vote',"WHERE (p.status='open' OR EXISTS (SELECT 1 FROM charity_votes WHERE project_id=p.id)) "],
@@ -71,6 +77,16 @@ async function project(db,id,lock=''){
  const value=await one(db,'SELECT * FROM charity_projects WHERE id=$1'+lock,[id]);
  if(!value)fail('CHARITY_PROJECT','公益项目不存在',404);
  return value;
+}
+async function requireInstitution(db,id,partnerUrl){
+ const record=await one(db,'SELECT '+institutionFields+' FROM charity_institutions WHERE id=$1 FOR SHARE',[id]);
+ if(!record?.current)fail('CHARITY_INSTITUTION_REQUIRED','合作机构档案不存在、已暂停或资质过期',409);
+ if(record.officialOrigin!==new URL(partnerUrl).origin)fail('CHARITY_INSTITUTION_ORIGIN','项目公示链接须属于该机构登记的官网',409);
+ return record;
+}
+async function intakeReady(db,topic){
+ return !!await one(db,`SELECT 1 FROM charity_projects p WHERE p.status='open' AND p.institution_id IS NOT NULL
+  AND ($1<>'aid' OR p.aid_region IS NOT NULL) AND ${publicProjectFilter('p.id','true')} LIMIT 1`,[topic]);
 }
 function ensureOpen(value){
  if(value.status!=='open')fail('CHARITY_CLOSED','公益项目已结项',409);
@@ -101,7 +117,8 @@ function attachCharity(repo,pool){
   'SELECT 1 FROM app_identities WHERE user_id=$1 AND provider=ANY($2::text[])',
   [uid,localTesting?['wechat_miniapp','dev_local']:['wechat_miniapp']]);
  repo.charityProjects=(offset,section,approvedOrigins=null,{status=null,keyword='',category=null,requireVerification=false,includeVerification=false,projectId=null}={})=>rows(pool,
-  'SELECT '+projects+(includeVerification?`, ${verifiedProject('p.id')} AS verified,
+  'SELECT '+projects+(includeVerification?`, ${verifiedProject('p.id')} AS verified,p.institution_id AS "institutionId",
+   ${institutionCurrent('p.id')} AS "institutionCurrent",
    ${publicationPaused('p.id')} AS "publicationPaused", ${publicationRevision('p.id')} AS "publicationRevision"`:'')+
   ' FROM charity_projects p '+(projectFilters.get(section)||'WHERE true ')+
   'AND ($7::uuid IS NULL OR p.id=$7) AND ($6::boolean OR ('+publicProjectFilter('p.id','$5')+')) '+
@@ -113,6 +130,37 @@ function attachCharity(repo,pool){
   if(!await one(db,`SELECT 1 FROM charity_projects p WHERE p.id=$1 AND ${publicProjectFilter('p.id','$2')}`,[id,requireVerification]))
    fail('CHARITY_PROJECT','公益项目暂不可查看或已停止公示',404);
  }
+ repo.charityIntakeReady=topic=>intakeReady(pool,topic);
+ repo.charityInstitutions=(offset,id)=>rows(pool,'SELECT '+institutionFields+
+  ' FROM charity_institutions WHERE ($2::uuid IS NULL OR id=$2) ORDER BY updated_at DESC,id DESC LIMIT 21 OFFSET $1',[offset,id]);
+ repo.charityCreateInstitution=(v,adminId)=>transaction(pool,async db=>{
+  const item=await one(db,`INSERT INTO charity_institutions(name,official_origin,verification_reference,valid_until)
+   VALUES($1,$2,$3,$4) ON CONFLICT(name,official_origin) DO NOTHING RETURNING id`,
+  [v.name,v.officialOrigin,v.verificationReference,v.validUntil]);
+  if(!item)fail('CHARITY_INSTITUTION_EXISTS','机构档案已登记，请打开原记录复核',409);
+  await audit(db,'institution_registered',item.id,adminId,{verificationReference:v.verificationReference});
+  return item;
+ });
+ repo.charityUpdateInstitution=(id,v,adminId)=>transaction(pool,async db=>{
+  const item=await one(db,`UPDATE charity_institutions SET suspended=$3,
+    verification_reference=coalesce($4,verification_reference),valid_until=coalesce($5,valid_until),
+    revision=revision+1,updated_at=now() WHERE id=$1 AND revision=$2 RETURNING id,revision`,
+  [id,v.revision,v.suspended,v.verificationReference??null,v.validUntil??null]);
+  if(!item)fail('CHARITY_INSTITUTION_CHANGED','机构状态已变化，请刷新后再处理',409);
+  await audit(db,v.suspended?'institution_suspended':'institution_reverified',id,adminId,
+   {note:v.note,verificationReference:v.verificationReference,revision:item.revision});
+  return item;
+ });
+ repo.charityLinkInstitution=(id,institutionId,adminId)=>transaction(pool,async db=>{
+  const item=await project(db,id,' FOR UPDATE');
+  const institution=await requireInstitution(db,institutionId,item.partner_url);
+  if(item.institution_id===institutionId)return {id};
+  if(item.institution_id||item.partner!==institution.name)
+   fail('CHARITY_INSTITUTION_MISMATCH','档案须与既有执行机构一致。已绑定项目请联系运营复核',409);
+  await db.query('UPDATE charity_projects SET institution_id=$2 WHERE id=$1',[id,institutionId]);
+  await audit(db,'project_institution_linked',id,adminId,{institutionId});
+  return {id};
+ });
  repo.charityOverview=(requireVerification=false)=>one(pool,`WITH visible AS (
   SELECT p.id FROM charity_projects p WHERE ${publicProjectFilter('p.id','$1')}
  ) SELECT
@@ -199,6 +247,8 @@ function attachCharity(repo,pool){
   if(state.revision!==v.revision)fail('CHARITY_PUBLICATION_CHANGED','公示状态已变化，请刷新项目后再操作',409);
   if(state.paused===v.paused)return {id,publicationPaused:state.paused,publicationRevision:state.revision};
   if(!v.paused&&requireVerification&&!state.verified)fail('CHARITY_VERIFICATION_REFERENCE','请先登记项目核验工单',409);
+  if(!v.paused&&!(await one(db,`SELECT ${institutionCurrent('$1')} AS current`,[id])).current)
+   fail('CHARITY_INSTITUTION_REQUIRED','请先复核当前合作机构档案',409);
   const {rows:[event]}=await db.query(`INSERT INTO charity_audit(operation,record_id,admin_id,detail)
    VALUES($1,$2,$3,$4) RETURNING id::text AS revision`,
    [v.paused?'project_publication_paused':'project_publication_resumed',id,adminId,
@@ -206,12 +256,13 @@ function attachCharity(repo,pool){
   return {id,publicationPaused:v.paused,publicationRevision:event.revision};
  });
  repo.charityCreate=(v,adminId)=>transaction(pool,async db=>{
-  const item=await one(db,`INSERT INTO charity_projects(title,purpose,partner,source,partner_url,donation_url,aid_region,cover_url,goal_cents,category_code)
-   VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (partner_url,title) DO NOTHING RETURNING id`,
-   [v.title,v.purpose,v.partner,v.source,v.partnerUrl,v.donationUrl,v.aidRegion,v.coverUrl,v.goalCents,v.categoryCode]);
+  const partner=v.institutionId?(await requireInstitution(db,v.institutionId,v.partnerUrl)).name:v.partner;
+  const item=await one(db,`INSERT INTO charity_projects(title,purpose,partner,source,partner_url,donation_url,aid_region,cover_url,goal_cents,category_code,institution_id)
+   VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT (partner_url,title) DO NOTHING RETURNING id`,
+   [v.title,v.purpose,partner,v.source,v.partnerUrl,v.donationUrl,v.aidRegion,v.coverUrl,v.goalCents,v.categoryCode,v.institutionId||null]);
   if(!item){
    const old=await one(db,'SELECT * FROM charity_projects WHERE partner_url=$1 AND title=$2',[v.partnerUrl,v.title]);
-   if(old?.purpose===v.purpose&&old.partner===v.partner&&old.source===v.source&&old.donation_url===v.donationUrl&&old.aid_region===v.aidRegion&&old.cover_url===v.coverUrl&&String(old.goal_cents)===String(v.goalCents)&&old.category_code===v.categoryCode) {
+   if(old?.purpose===v.purpose&&old.partner===partner&&old.institution_id===(v.institutionId||null)&&old.source===v.source&&old.donation_url===v.donationUrl&&old.aid_region===v.aidRegion&&old.cover_url===v.coverUrl&&String(old.goal_cents)===String(v.goalCents)&&old.category_code===v.categoryCode) {
     if(v.verificationReference)return recordProjectVerification(db,old.id,v.verificationReference,adminId);
     return {id:old.id};
    }
@@ -340,6 +391,8 @@ function attachCharity(repo,pool){
   await activeAccount(db,uid);
   const record=id?await project(db,id,' FOR SHARE'):null;
   if(record)await assertPublicProject(db,id,requireVerification);
+  if(!record&&requireVerification&&!await intakeReady(db,'aid'))
+   fail('CHARITY_PREPARING','暂无合作机构开放援助登记',409);
   if(!record&&(v.kind!=='aid'||!v.details?.regionCode))fail('CHARITY_AID_DETAILS','登记待匹配援助时必须填写所在地区');
   if(record&&v.kind==='aid'&&(record.status!=='open'||!record.aid_region))
    fail('CHARITY_AID_UNAVAILABLE','此项目暂无开放的援助受理，请联系当地民政部门',409);
@@ -351,8 +404,9 @@ function attachCharity(repo,pool){
   await audit(db,'request_submitted',item.id,null,{projectId:id,kind:v.kind});
   return item;
  });
- repo.charityPropose=(uid,v)=>transaction(pool,async db=>{
+ repo.charityPropose=(uid,v,requireVerification=false)=>transaction(pool,async db=>{
   await activeAccount(db,uid);
+  if(requireVerification&&!await intakeReady(db,'proposal'))fail('CHARITY_PREPARING','暂无合作机构开放公益提议受理',409);
   const pending=await one(db,`SELECT ${requestFields} FROM charity_requests
    WHERE user_id=$1 AND purpose_code=$2 AND kind='proposal' AND status='submitted'`,[uid,v.purposeCode]);
   if(pending?.reason===v.reason)return pending;

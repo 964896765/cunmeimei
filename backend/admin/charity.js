@@ -9,13 +9,15 @@ const charityBallotStates={counted:'已计入',flagged:'待复核，暂计入',c
 const charityOperations={project_opened:'登记项目',statement_published:'发布机构对账批次',project_verification_recorded:'补录项目核验工单',project_publication_paused:'暂停项目公示',project_publication_resumed:'复核恢复公示',project_closed:'项目结项',ledger_appended:'公示流水',vote_cast:'已投票',
  vote_flagged:'集中投票提示',vote_reviewed:'人工复核选票',request_submitted:'提交申请或反馈',proposal_submitted:'提交用途建议',
  request_reviewed:'处理公益记录',request_withdrawn:'撤回公益记录'};
+Object.assign(charityOperations,{institution_registered:'登记机构',institution_suspended:'暂停机构公示',
+ institution_reverified:'复核机构',project_institution_linked:'关联项目机构'});
 let charityVersion=0;
 let charityOpenBallots=null;
 let openCharityProject='';
 let activeCharitySection='projects';
-const charitySections={projects:'机构、项目与账本',requests:'援助与监督',participations:'捐助与志愿',audit:'审计报表'};
-const charityPages={projects:1,requests:1,participations:1};
-const charityQueries={projects:'',requests:'',participations:''};
+const charitySections={projects:'项目与账本',institutions:'机构档案',requests:'援助与监督',participations:'捐助与志愿',audit:'审计报表'};
+const charityPages={projects:1,institutions:1,requests:1,participations:1};
+const charityQueries={projects:'',institutions:'',requests:'',participations:''};
 
 function charityForm(fields,label,submit){
  const form=cell('form','','card'),inputs={},session=csrf;
@@ -55,6 +57,26 @@ function charityMoney(cents){
  return '¥'+value.slice(0,-2)+'.'+value.slice(-2);
 }
 const charityTime=value=>new Date(value).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
+const charityValidUntil=date=>date+'T23:59:59+08:00';
+function charityInstitutionCard(item){
+ const card=cell('article','','card'),route=charityRoot+'/institutions/'+item.id;
+ card.append(cell('h4',item.name),cell('p','机构编号 '+item.id,'muted'),cell('p',item.officialOrigin),
+  cell('p',(item.current?'有效':item.suspended?'已暂停':'已过期')+' · 有效期至 '+charityTime(item.validUntil)));
+ const renew=cell('details');
+ renew.append(cell('summary','复核有效期'),charityForm([
+  ['verificationReference','新的核验工单号'],['validUntil','资质与合作授权有效期','date'],
+  ['note','复核依据','textarea'],['confirmed','已核实机构资质和合作授权','checkbox']
+ ],'保存复核结果',data=>api(route,'PUT',{...data,validUntil:charityValidUntil(data.validUntil),revision:item.revision,suspended:false})));
+ card.append(renew);
+ if(!item.suspended){
+  const suspend=cell('details');
+  suspend.append(cell('summary','暂停机构公示'),cell('p','机构关联的项目与账本将暂停公开，原记录仍可办理。'),
+   charityForm([['note','暂停原因','textarea'],['confirmed','确认暂停该机构公示','checkbox']],
+    '暂停机构',data=>api(route,'PUT',{...data,revision:item.revision,suspended:true})));
+  card.append(suspend);
+ }
+ return card;
+}
 function charityBallotPanel(project){
  const panel=cell('details'),body=cell('div'),filter=document.createElement('select');
  filter.setAttribute('aria-label','筛选票务状态');
@@ -204,9 +226,17 @@ function charityProjectCard(project,requireVerification){
   else if(openCharityProject===project.id)openCharityProject='';
  });
  card.append(cell('p','项目编号 '+project.id,'muted'));
+ if(project.institutionId)card.append(cell('p','机构编号 '+project.institutionId,'muted'));
+ else{
+  const link=cell('details');
+  link.append(cell('summary','绑定既有项目的合作机构'),charityForm([
+   ['institutionId','已核验机构编号'],['confirmed','已核对项目所载机构名称和官方域名','checkbox']
+  ],'绑定机构档案',data=>api(route+'/institution','POST',data)));
+  card.append(link);
+ }
  const publication=cell('details');
  const paused=project.publicationPaused,action=paused?'恢复公示':'暂停公示';
- const publicationLabel=paused?'已暂停公示':requireVerification&&!project.verified?'待项目核验':'允许公示';
+ const publicationLabel=paused?'已暂停公示':project.institutionCurrent===false?'机构已暂停或过期':requireVerification&&!project.verified?'待项目核验':'允许公示';
  publication.append(cell('summary','项目公示 · '+publicationLabel));
  publication.append(cell('p',paused?'复核合作机构及当前公示资料后，可恢复项目与账本。':'暂停后将隐藏项目与公开账本，已提交记录仍可查看和处理。','muted'));
  if(!paused||project.verified||!requireVerification){
@@ -320,7 +350,7 @@ function charityParticipationCard(item){
 }
 function charityList(root,key,label,items,hasMore,render){
  root.append(cell('h3',label));
- const fieldLabel=key==='projects'?'项目编号':'办理编号';
+ const fieldLabel=key==='institutions'?'机构编号':key==='projects'?'项目编号':'办理编号';
  const form=cell('form','','directory-search'),field=cell('label',fieldLabel),input=cell('input');
  form.dataset.directory=key;
  input.maxLength=36;input.value=charityQueries[key];input.placeholder='输入完整'+fieldLabel;
@@ -347,8 +377,8 @@ function resetCharityConsole(){
  charityOpenBallots=null;
  openCharityProject='';
  activeCharitySection='projects';
- charityPages.projects=charityPages.requests=charityPages.participations=1;
- charityQueries.projects=charityQueries.requests=charityQueries.participations='';
+ charityPages.projects=charityPages.institutions=charityPages.requests=charityPages.participations=1;
+ charityQueries.projects=charityQueries.institutions=charityQueries.requests=charityQueries.participations='';
  charityConsole.hidden=!(currentAdminAccount&&canAdmin('charity'));
  document.getElementById('charity-nav').hidden=charityConsole.hidden;
  charityConsole.open=false;
@@ -389,6 +419,16 @@ async function loadCharityConsole(){
  content.replaceChildren();
  if(key==='requests')return charityList(content,key,'办理记录',data.items,data.hasMore,charityRequestCard);
  if(key==='participations')return charityList(content,key,'参与记录',data.items,data.hasMore,charityParticipationCard);
+ if(key==='institutions'){
+  const create=cell('details');
+  create.append(cell('summary','登记已核验机构'),charityForm([
+   ['name','合作公益机构全称'],['officialOrigin','机构官网 HTTPS 站点地址','url'],
+   ['verificationReference','机构资质及合作授权核验工单号'],['validUntil','资质与合作授权有效期','date'],
+   ['confirmed','已核对机构资质、合作授权及官网归属','checkbox']
+  ],'登记机构',data=>api(charityRoot+'/institutions','POST',{...data,validUntil:charityValidUntil(data.validUntil)})));
+  content.append(create);
+  return charityList(content,key,'合作机构',data.items,data.hasMore,charityInstitutionCard);
+ }
  const projects=data;
  content.append(cell('p',projects.enabled?'小程序公益业务已开启，具体入口以项目状态为准。':
   projects.readOnly?'小程序仅公示已核验项目和账本。援助、捐助及其他参与入口暂停。':
@@ -396,7 +436,8 @@ async function loadCharityConsole(){
  if(projects.fundraisingChannels===0)content.append(cell('p','未配置已核验的募捐渠道，小程序不会展示捐助链接。','muted'));
  const create=cell('details');
  create.append(cell('summary','配置合作机构与公益项目'),charityForm([
-  ['title','项目名称'],['purpose','项目用途和受理条件','textarea'],['partner','合作公益机构全称'],
+  ['title','项目名称'],['purpose','项目用途和受理条件','textarea'],
+  ...(projects.institutionRequired?[['institutionId','机构档案编号（在机构档案页查看）']]:[['partner','合作公益机构全称'],['institutionId?','已登记机构编号']]),
   ['source','资金来源说明'],['partnerUrl','机构官网项目或核验信息地址','url'],['donationUrl?','获准接入的官方捐助地址','url'],
   ['categoryCode?','公益分类','select',{'':'请选择',...charityAid}],['coverUrl?','机构同源公开封面地址','url'],
   [projects.requireVerification?'verificationReference':'verificationReference?','机构资质、合作授权与项目核验工单号（内部留存）'],

@@ -8,7 +8,7 @@
   </view></view>
   <view class="feedback-form-row aid-important"><text>援助分类 <text class="required">*</text></text><picker range="{{aidOptions}}" range-key="label" disabled="{{busy}}" bindchange="aidInput" aria-label="援助分类"><view class="field charity-picker">{{aidKinds[aidChoice]||'请选择援助分类'}}<view class="charity-caret"/></view></picker></view>
   <view class="feedback-form-row"><text>受理项目<text class="field-optional">（选填）</text></text><view>
-   <picker range="{{aidProjectOptions}}" range-key="title" disabled="{{busy||detailLoading}}" bindchange="chooseAidProject" aria-label="选择受理项目"><view class="field charity-picker"><text>{{detail.title||(detailLoading?'正在读取项目…':'由合作机构协助匹配')}}</text><view class="charity-caret"/></view></picker>
+   <picker range="{{aidProjectOptions}}" range-key="title" disabled="{{busy||detailLoading}}" bindchange="chooseAidProject" aria-label="选择受理项目"><view class="field charity-picker"><text>{{detail.title||(detailLoading?'正在读取项目…':aidIntakeOpen?'由合作机构协助匹配':'请选择受理项目')}}</text><view class="charity-caret"/></view></picker>
    <view class="inline-tools"><view class="notice brief-hint">{{detail?(detail.aidRegion?'受理范围：'+detail.aidRegion:'该项目暂未开放援助。'):'可由合作机构协助匹配。'}}</view>
     <button wx:if="{{hasMore}}" class="link" bindtap="moreProjects" disabled="{{loading||busy}}">更多项目</button>
     <button wx:if="{{detail}}" class="link" data-section="projects" data-project="{{detail.id}}" bindtap="selectSection" disabled="{{busy}}">查看项目公示 ›</button>
@@ -36,7 +36,7 @@
  <view class="aid-consent"><checkbox-group bindchange="aidConsentInput"><label><checkbox value="aid" checked="{{aidConsent}}" color="#a33143" disabled="{{busy}}"/><text>我已阅读申请确认及隐私说明，承诺所填信息真实、完整、有效。{{aidFor==='other'?'我已取得对方授权。':''}}</text></label></checkbox-group></view>
  <view class="inline-tools aid-reading"><button class="link" bindtap="openAidConsent">援助申请确认</button><button class="link" bindtap="showPrivacy">隐私说明</button></view>
  <view class="charity-callout inline-disclosure aid-compliance"><charity-symbol name="info"/><text>合规提示</text><view>公益资金由具备资质的合作机构依法管理。证件、病历或收款信息请通过机构官方渠道提交。</view></view>
- <button class="btn reference-submit" data-action="request" bindtap="participate" disabled="{{!enabled||!!error||!!detailError||!aidChoice||!regionCode||supportDetail.length<2||draft.length<8||!aidConsent||busy||detailLoading||participationBusy||!!participationError||(detailId&&(!detail.aidRegion||detail.status!=='open'))}}">{{busy?'正在提交…':'提交援助需求'}}</button>
+ <button class="btn reference-submit" data-action="request" bindtap="participate" disabled="{{!enabled||(!detailId&&!aidIntakeOpen)||!!error||!!detailError||!aidChoice||!regionCode||supportDetail.length<2||draft.length<8||!aidConsent||busy||detailLoading||participationBusy||!!participationError||(detailId&&(!detail.aidRegion||detail.status!=='open'))}}">{{busy?'正在提交…':'提交援助需求'}}</button>
 </block>
 </view>
 <view class="collection-links">

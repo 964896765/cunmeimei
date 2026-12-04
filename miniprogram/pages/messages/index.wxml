@@ -14,6 +14,7 @@
   <view wx:if="{{!hasSession}}" class="state-panel message-login"><brand-scene class="message-art" variant="chat"/><view class="section-title">登录后查看消息</view><text>审核结果、预约动态和联系申请都在这里。</text><button class="btn" bindtap="signin">登录查看</button></view>
   <block wx:else>
    <feedback-state wx:if="{{error}}" kind="error" description="{{error}}" compact="{{true}}" large-text="{{displayPreferences.largeText}}" action-text="重试" bind:action="refresh"/>
+   <feedback-state wx:elif="{{tab==='notices'?noticeLoadError:contactLoadError}}" kind="error" description="{{tab==='notices'?noticeLoadError:contactLoadError}}" compact="{{true}}" large-text="{{displayPreferences.largeText}}" action-text="重试" bind:action="refresh"/>
    <feedback-state wx:if="{{contactError}}" kind="error" description="{{contactError}} 请先核对联系状态；回复内容已保留。" compact="{{true}}" large-text="{{displayPreferences.largeText}}" action-text="刷新联系状态" bind:action="refresh" action-disabled="{{loading||contactBusyId}}"/>
    <feedback-state wx:if="{{loading}}" kind="loading" description="正在更新消息…" compact="{{true}}" large-text="{{displayPreferences.largeText}}"/>
    <block wx:if="{{tab==='contacts'}}">
@@ -40,7 +41,7 @@
      </view>
     </view>
     </view>
-    <view wx:if="{{!loading&&!error&&!visibleContacts.length}}" class="state-panel"><view class="section-title">{{query?'没有找到相关联系':contactFilter==='pending'?'没有待回复申请':'还没有联系记录'}}</view><text>{{query?'试试信息标题或申请中的关键词。':'从信息详情发起联系，收到的申请和回复会显示在这里。'}}</text></view>
+    <view wx:if="{{!loading&&!error&&!contactLoadError&&!visibleContacts.length}}" class="state-panel"><view class="section-title">{{query?'没有找到相关联系':contactFilter==='pending'?'没有待回复申请':'还没有联系记录'}}</view><text>{{query?'试试信息标题或申请中的关键词。':'从信息详情发起联系，收到的申请和回复会显示在这里。'}}</text></view>
     <button wx:if="{{contactsHasMore}}" class="load-notices filter-link" disabled="{{loading||contactsLoading||contactBusyId}}" bindtap="moreContacts">{{contactsLoading?'正在加载…':'加载更早联系记录'}}</button>
     <view class="contact-mode-note">先发送联系申请，对方接受后进入站内文字会话。搜索仅匹配已加载记录。</view>
     <view wx:if="{{!query&&items.length}}" class="system-preview"><view class="notice-section-heading"><text class="section-title">系统通知</text><button class="filter-link" data-tab="notices" bindtap="tab">全部通知 ›</button></view><view wx:for="{{items}}" wx:if="{{index<3}}" wx:key="id" class="message-row notice-row" data-id="{{item.id}}" bindtap="open" role="button" aria-label="{{item.title}}，查看通知"><view class="message-icon"><image src="/assets/icons/message-{{item.icon}}-{{iconPalette||'prism'}}.png"/></view><view class="message-copy"><view class="message-name">{{item.title}}</view><view class="message-preview notice-body">{{item.body}}</view></view><view class="message-meta"><text class="message-time">{{item.dateText}}</text><text wx:if="{{!item.readAt}}" class="unread-dot" aria-label="未读"></text></view></view></view>
@@ -53,13 +54,19 @@
      <button class="notice-shortcut {{noticeFilter==='merchant'?'selected':''}}" data-category="merchant" bindtap="filterNotices" aria-pressed="{{noticeFilter==='merchant'}}"><image src="/assets/icons/message-store-{{iconPalette||displayPreferences.theme||'prism'}}.png"/><text>商家</text></button>
      <button class="notice-shortcut {{noticeFilter==='points'?'selected':''}}" data-category="points" bindtap="filterNotices" aria-pressed="{{noticeFilter==='points'}}"><image src="/assets/icons/message-points-{{iconPalette||displayPreferences.theme||'prism'}}.png"/><text>积分</text></button>
     </view>
+    <view wx:if="{{wechatSubscriptions.length}}" class="section-card">
+     <view class="section-title">微信订阅提醒</view>
+     <view class="notice">每次授权仅用于提醒一次，业务结果可在站内通知查看。</view>
+     <button wx:for="{{wechatSubscriptions}}" wx:key="topic" class="btn light" data-topic="{{item.topic}}" bindtap="changeWechatNotice" disabled="{{!!subscriptionBusy}}" loading="{{subscriptionBusy===item.topic}}">{{item.pending?'取消待发送提醒 · '+item.label:'订阅下一次'+item.label}}</button>
+    </view>
+    <view wx:if="{{subscriptionMessage}}" class="notice" role="status">{{subscriptionMessage}}</view>
     <view class="notice-section-heading"><text class="section-title">{{noticeFilter==='business'?'业务进度':noticeFilter==='review'?'审核通知':noticeFilter==='booking'?'预约动态':noticeFilter==='merchant'?'商家通知':noticeFilter==='points'?'积分动态':'最近通知'}}</text><button wx:if="{{noticeFilter==='points'}}" class="filter-link" bindtap="openPoints">我的积分</button><button wx:elif="{{noticeFilter!=='all'}}" class="filter-link" data-category="all" bindtap="filterNotices">全部通知</button></view>
     <view class="message-row notice-row" wx:for="{{visibleNotices}}" wx:key="id" data-id="{{item.id}}" bindtap="open" role="button" aria-label="{{item.readAt?'':'未读，'}}{{item.title}}，{{item.dateText}}，查看通知">
      <view class="message-icon"><image src="/assets/icons/message-{{item.icon}}-{{iconPalette||displayPreferences.theme||'prism'}}.png"/></view>
      <view class="message-copy"><view class="message-name notice-name"><text>{{item.title}}</text><text wx:if="{{!item.readAt}}" class="unread-dot" aria-label="未读"></text></view><view class="message-preview notice-body">{{item.body}}</view></view>
      <view class="message-meta"><text class="message-time">{{item.dateText}}</text></view>
     </view>
-    <view wx:if="{{!loading&&!error&&!visibleNotices.length}}" class="state-panel"><view class="section-title">暂时没有{{noticeFilter==='all'?'新':'这类'}}通知</view><text>{{hasMore?'当前已加载的记录中没有匹配项，可继续加载更早通知。':'审核、预约和商家事项有变化时，会在这里通知你。'}}</text></view>
+    <view wx:if="{{!loading&&!error&&!noticeLoadError&&!visibleNotices.length}}" class="state-panel"><view class="section-title">暂时没有{{noticeFilter==='all'?'新':'这类'}}通知</view><text>{{hasMore?'当前已加载的记录中没有匹配项，可继续加载更早通知。':'审核、预约和商家事项有变化时，会在这里通知你。'}}</text></view>
     <button wx:if="{{hasMore}}" class="load-notices filter-link" disabled="{{loading}}" bindtap="more">{{loading?'正在加载…':'加载更早通知'}}</button>
    </block>
   </block>

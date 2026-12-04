@@ -28,8 +28,9 @@ function taskPermission(kind) {
 }
 // Every admin route must have an explicit method and path entry. New routes fail closed.
 const routes = [
-  ['GET', /^\/admin\/api\/charity\/(projects|requests|participations|report|projects\/[0-9a-f-]{36}\/ballots)$/i, 'charity'],
-  ['POST', /^\/admin\/api\/charity\/(projects|projects\/[0-9a-f-]{36}\/(ledger|close|volunteer-intake|statement-preview|statement-publish|verification|publication)|(?:requests|ballots|participations)\/[0-9a-f-]{36}\/review)$/i, 'charity'],
+  ['GET', /^\/admin\/api\/charity\/(institutions|projects|requests|participations|report|projects\/[0-9a-f-]{36}\/ballots)$/i, 'charity'],
+  ['POST', /^\/admin\/api\/charity\/(institutions|projects|projects\/[0-9a-f-]{36}\/(institution|ledger|close|volunteer-intake|statement-preview|statement-publish|verification|publication)|(?:requests|ballots|participations)\/[0-9a-f-]{36}\/review)$/i, 'charity'],
+  ['PUT', /^\/admin\/api\/charity\/institutions\/[0-9a-f-]{36}$/i, 'charity'],
   ['GET', /^\/admin\/api\/accounts$/, 'administrator-management'],
   ['GET', /^\/admin\/api\/trust\/classification\/C\d{2}G\d{2}S\d{2}$/, 'session'],
   ['POST', /^\/admin\/api\/accounts$/, 'administrator-management'],

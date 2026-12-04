@@ -5,6 +5,7 @@ const requestKinds=['access','correction','deletion','closure'];
 const requestStates=['pending','reviewing','responded','rejected','cancelled'];
 const defaults={theme:'prism',largeText:false,reduceMotion:false,notificationPreview:true,allowContacts:true,revision:0};
 const themes=['prism','dark','clear','quiet','warm','gentle'];
+const hidePreview=notice=>({...notice,title:'你有一条新的站内通知',body:'内容摘要已隐藏，请进入对应业务查看。'});
 function preferences(input){
  if(!themes.includes(input.theme)||!Number.isSafeInteger(input.revision)||input.revision<0||input.revision>=2147483647)throw new ApiError(400,'INVALID_PREFERENCES','主题或设置版本无效');
  for(const key of ['largeText','reduceMotion','notificationPreview','allowContacts'])if(typeof input[key]!=='boolean')throw new ApiError(400,'INVALID_PREFERENCES','设置项必须为开关值');
@@ -24,8 +25,13 @@ function attachPrivacyRepository(repo,pool){
  const oldNotifications=repo.notifications;
  repo.notifications=async(uid,offset)=>{
   const [r,p]=await Promise.all([oldNotifications(uid,offset),repo.preferences(uid)]);
-  if(!p.notificationPreview)r.items=r.items.map(x=>({...x,title:'你有一条新的站内通知',body:'内容摘要已隐藏，请进入对应业务查看。'}));
+  if(!p.notificationPreview)r.items=r.items.map(hidePreview);
   return r;
+ };
+ const oldOwnNotification=repo.ownNotification;
+ repo.ownNotification=async(uid,id)=>{
+  const [item,p]=await Promise.all([oldOwnNotification(uid,id),repo.preferences(uid)]);
+  return item&&!p.notificationPreview?hidePreview(item):item;
  };
  repo.ownPrivacyRequest=async(uid,id)=>(await pool.query(
   'SELECT id,kind,reason,status,response,revision,created_at AS "createdAt",updated_at AS "updatedAt" FROM privacy_requests WHERE id=$1 AND user_id=$2',[id,uid])).rows[0]||null;

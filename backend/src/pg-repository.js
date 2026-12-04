@@ -225,6 +225,7 @@ function createPgRepository(connectionString, options={}){
  };
  const trusted=require('./trust-repository').attachTrustRepository(require('./geo-repository').attachGeoRepository(require('./product-repository').attachProductRepository(repository,pool),pool),pool);
  require('./sms-repository').attachSmsRepository(trusted,pool);
+ require('./wechat-notices').attach(trusted,pool);
  trusted.smsMatchesPhone=async(uid,number)=>{
   const {hmac}=require('./trust-policy').sealPhone(number,trusted.trustOptions.phoneKey);
   return !!await one('SELECT 1 FROM verified_phones WHERE user_id=$1 AND number_hmac=$2',[uid,hmac]);

@@ -98,13 +98,15 @@ async function main(){
  if(!installed.startsWith('/srv/cunmeimei/releases/'))throw Error('Unexpected deployment');
  const env=parseEnv(fs.readFileSync(config,'utf8'));
  const present=key=>!!env[key]?.trim(),flags=['PLATFORM_PUBLISH_APPROVED','PLATFORM_CONTACT_APPROVED',
-  'SMS_AUTH_ENABLED','CHARITY_ENABLED','CHARITY_PUBLIC_DISCLOSURE','MEMORIAL_PUBLIC_ENABLED','ALLOW_DEV_LOGIN','PERSONAL_ADMIN_ACCOUNTS'];
+  'SMS_AUTH_ENABLED','WECHAT_SUBSCRIBE_ENABLED','CHARITY_ENABLED','CHARITY_PUBLIC_DISCLOSURE','MEMORIAL_PUBLIC_ENABLED','ALLOW_DEV_LOGIN','PERSONAL_ADMIN_ACCOUNTS'];
  const manifest=JSON.parse(fs.readFileSync(path.join(installed,'RELEASE_MANIFEST.json'),'utf8'));
  print('installed',{release:releaseId(manifest.releaseId),commit:commitId(manifest.commit),
   expectedMigration:migrationName(manifest.migrations?.at(-1))});
  print('configuration',{flags:Object.fromEntries(flags.map(name=>[name,env[name]==='true'?'on':env[name]==='false'?'off':'unset'])),
   wechatConfigured:present('WECHAT_APPID')&&present('WECHAT_SECRET'),
   smsProviderConfigured:present('ALIBABA_CLOUD_ACCESS_KEY_ID')&&present('ALIBABA_CLOUD_ACCESS_KEY_SECRET')&&present('SMS_CODE_PEPPER'),
+  wechatReviewTemplateConfigured:present('WECHAT_SUBSCRIBE_REVIEW_TEMPLATE_ID'),
+  wechatBookingTemplateConfigured:present('WECHAT_SUBSCRIBE_BOOKING_TEMPLATE_ID'),
   charityOriginConfigured:present('CHARITY_FUNDRAISING_ORIGINS'),mapConfigured:present('TENCENT_MAP_KEY'),
   mapSigningConfigured:present('TENCENT_MAP_SIGNING_KEY'),privateStoragePathExists:fs.existsSync('/var/lib/cunmeimei/private')});
  const health=data=>({ok:data.ok===true,version:version(data.version),release:releaseId(data.releaseId),commit:commitId(data.commit)});

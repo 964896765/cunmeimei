@@ -34,12 +34,14 @@ function fundraisingOrigins(values){
   return url.origin;
  }))];
 }
-function project(input,approvedOrigins=null,requireVerification=false){
- fields(input,['title','purpose','partner','source','partnerUrl','donationUrl','aidRegion','coverUrl','goalCents','categoryCode','verificationReference','confirmed']);
+function project(input,approvedOrigins=null,requireVerification=false,requireInstitution=false){
+ fields(input,['title','purpose','partner','institutionId','source','partnerUrl','donationUrl','aidRegion','coverUrl','goalCents','categoryCode','verificationReference','confirmed']);
  agreement(input);
  const verificationReference=input.verificationReference?require('./trust-policy').reference(input.verificationReference):null;
  if(requireVerification&&!verificationReference)fail('CHARITY_VERIFICATION_REFERENCE','请填写机构资质、合作授权与项目核验工单编号');
  const partnerUrl=publicUrl(input.partnerUrl),donationUrl=input.donationUrl?publicUrl(input.donationUrl):null;
+ const institutionId=input.institutionId||null;
+ if((requireInstitution||institutionId)&&!require('./rules').uuid(institutionId))fail('CHARITY_INSTITUTION_REQUIRED','请选择已核验的合作机构档案');
  if(donationUrl){
   const origin=new URL(donationUrl).origin;
   if(approvedOrigins?!approvedOrigins.includes(origin):origin!==new URL(partnerUrl).origin)
@@ -50,8 +52,20 @@ function project(input,approvedOrigins=null,requireVerification=false){
  const goalCents=input.goalCents??null,categoryCode=input.categoryCode||null;
  if(goalCents!==null&&(!Number.isSafeInteger(goalCents)||goalCents<1||goalCents>100000000000))fail('CHARITY_GOAL','核对目标金额');
  if(categoryCode&&(typeof categoryCode!=='string'||!Object.hasOwn(aidKinds,categoryCode)))fail('CHARITY_PURPOSE','请选择已定义的公益类型');
- return {coverUrl,goalCents,categoryCode,verificationReference,title:text(input.title,80),purpose:text(input.purpose,500,8),partner:text(input.partner,120),
+ return {coverUrl,goalCents,categoryCode,verificationReference,institutionId,title:text(input.title,80),purpose:text(input.purpose,500,8),partner:institutionId?null:text(input.partner,120),
   source:text(input.source,240,4),partnerUrl,donationUrl,aidRegion:input.aidRegion?text(input.aidRegion,60):null};
+}
+function institution(input,editing=false){
+ fields(input,editing?['revision','verificationReference','validUntil','suspended','note','confirmed']:
+  ['name','officialOrigin','verificationReference','validUntil','confirmed']);
+ agreement(input);
+ const trust=require('./trust-policy'),validUntil=()=>trust.future(input.validUntil,1462);
+ if(!editing)return {name:text(input.name,120,2),officialOrigin:fundraisingOrigins([input.officialOrigin])[0],
+  verificationReference:trust.reference(input.verificationReference),validUntil:validUntil()};
+ if(!Number.isSafeInteger(input.revision)||input.revision<1||typeof input.suspended!=='boolean')
+  fail('CHARITY_INSTITUTION_CHANGED','请核对机构状态与版本');
+ return {revision:input.revision,suspended:input.suspended,note:trust.note(input.note),
+  ...(input.suspended?{}:{verificationReference:trust.reference(input.verificationReference),validUntil:validUntil()})};
 }
 function outcome(input){
  fields(input,['result','resultUrl','confirmed']);
@@ -197,4 +211,4 @@ function ballotReview(input){
   fail('CHARITY_BALLOT_REVIEW','投票复核状态或版本无效');
  return {status:input.status,reason:safeNote(input.reason,320),revision:input.revision};
 }
-module.exports={aidKinds,feedbackKinds,voteChoices,fail,fields,fundraisingOrigins,project,outcome,ledger,statement,request,proposal,review,ballotReview,aidUpdate,participation,participationReview};
+module.exports={aidKinds,feedbackKinds,voteChoices,fail,fields,fundraisingOrigins,project,institution,outcome,ledger,statement,request,proposal,review,ballotReview,aidUpdate,participation,participationReview};

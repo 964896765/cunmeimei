@@ -89,6 +89,20 @@ test('messages ignore unloaded requests and retain actionable retry after networ
  let fail=true;const b=client(async(method,url)=>{if(fail)throw Error('网络中断');return url.includes('notifications')?{items:[notice],unread:1}:{items:[]}});
  await b.page.refresh();assert.equal(b.page.data.error,'网络中断');assert.equal(b.page.data.loading,false);fail=false;await b.page.refresh();assert.equal(b.page.data.error,'');assert.equal(b.page.data.visibleNotices.length,1);
 });
+test('a failed conversation request preserves successfully loaded notifications and their links',async()=>{
+ const id='10000000-0000-4000-8000-000000000001';
+ const {page}=client(async(method,url)=>{
+  if(url.endsWith('/contacts'))throw Error('会话读取失败');
+  if(url.endsWith(id))return {item:{...notice,id}};
+  return {items:[notice],unread:2};
+ });
+ page.onLoad({noticeId:id});
+ await page.refresh();
+ assert.equal(page.data.contactLoadError,'会话读取失败');
+ assert.equal(page.data.error,'');
+ assert.deepEqual([...page.data.visibleNotices].map(item=>item.id),[id,notice.id]);
+ assert.equal(page.data.page,1);
+});
 test('notification pagination keeps category selection, deduplicates overlaps and rejects old refresh results',async()=>{
  const gate=deferred(),{page}=client(async(method,url)=>url.includes('page=2')?gate.promise:url.includes('notifications')?{items:Array.from({length:20},(_,i)=>({...notice,id:'n'+i})),unread:20}:{items:[]});
  await page.refresh();page.filterNotices(event({category:'booking'}));const pending=page.more();gate.resolve({items:[notice,{...notice,id:'later',targetKind:'merchant'}]});await pending;

@@ -63,7 +63,7 @@
   <block wx:elif="{{section==='collect'||section==='aid'}}">
    <feedback-state wx:if="{{error}}" kind="error" description="{{error}}" action-text="重新加载" bind:action="loadProjects"/>
    <feedback-state wx:elif="{{!ready}}" kind="loading" description="正在查询援助登记状态…"/>
-   <view wx:elif="{{!enabled}}" class="section-card charity-detail">
+   <view wx:elif="{{!enabled||(!aidIntakeOpen&&!listed.length&&!detailId)}}" class="section-card charity-detail">
     <view class="section-title">援助登记暂未开放</view>
     <view class="notice">合作机构完成核验后将在这里开放登记。遇到紧急困难，可联系所在地的乡镇、街道或民政部门。</view>
     <view class="collection-links">
@@ -77,7 +77,7 @@
    <view class="notice">{{activeAction.summary}}</view>
    <feedback-state wx:if="{{error}}" kind="error" description="{{error}}" action-text="重新加载" bind:action="loadProjects"/>
    <view wx:elif="{{!ready}}" class="notice" role="status">正在读取公益用途…</view>
-   <view wx:elif="{{!enabled}}" class="charity-callout">爱心传递筹备中，建议提交将在模块开放后提供。</view>
+   <view wx:elif="{{!enabled||!proposalIntakeOpen}}" class="charity-callout">暂无合作机构开放公益提议受理。</view>
    <view wx:elif="{{proposalSent}}" class="charity-callout" role="status">
     <view>用途建议已提交，等待审核。</view>
     <button class="btn light" bindtap="openLatestReceipt">查看本次提议</button>

@@ -27,7 +27,8 @@ function normalize(v,draft=false){
  if(/\b\d{17}[\dXx]\b/.test(detail+' '+JSON.stringify(clean))||require('./trust-policy').signals(title+' '+detail+' '+JSON.stringify(clean)).includes('contact_in_content'))fail('PRIVATE_DATA_IN_CONTENT','正文不要填写手机号、证件号等个人资料',400);
  return {projectId:v.projectId,title,detail,cityCode,districtCode,district,price,fields:clean,imageIds};
 }
-const notify=(c,uid,id,title)=>c.query("INSERT INTO user_notifications(user_id,title,body,target_kind,target_id) VALUES($1,$3,'请到行业业务工作台查看本人记录。','industry',$2)",[uid,id,title]);
+const notify=(c,uid,id,title,body='请到行业业务工作台查看本人记录。')=>c.query(
+ "INSERT INTO user_notifications(user_id,title,body,target_kind,target_id) VALUES($1,$3,$4,'industry',$2)",[uid,id,title,body]);
 const audit=(c,id,action,note)=>c.query("INSERT INTO admin_audit_events(action,target_type,target_id,notes) VALUES($2,'industry',$1,$3)",[id,action,note]);
 async function active(c,uid){if(!(await c.query("SELECT 1 FROM app_users WHERE id=$1 AND status='active' FOR NO KEY UPDATE",[uid])).rows.length)fail('ACCOUNT_INACTIVE','账号已关闭或受限',403);}
 async function qualification(c,uid,projectId){return (await c.query("SELECT id FROM industry_credentials WHERE user_id=$1 AND project_id=$2 AND status='verified' AND valid_until>now() FOR SHARE",[uid,projectId])).rows.length>0;}
@@ -117,7 +118,8 @@ function attachIndustry(repo,pool){
   const moderation=v.status==='published'&&communityScope.isForumProject(row.project_id)?{communityModeration:communityScope.communityModerationVersion}:{};
   await c.query('UPDATE publications SET status=$2,moderation_reason=$3,reviewed_at=now(),revision=revision+1,attributes=attributes||$4::jsonb WHERE id=$1',[id,v.status,response,moderation]);
   if(v.status==='closed')await endIndustryApplications(c,id,'原业务已结束，申请同步结束');
-  await notify(c,row.user_id,id,'行业项目审核状态有更新');await audit(c,id,'industry_review_'+v.status,JSON.stringify({actor,response,revision:row.revision,checks:v,reviewRule:w.reviewRule}));return {ok:true};
+  const notification={published:'审核通过，已公开展示',rejected:'审核未通过，请查看原因',closed:'信息已结束展示'}[v.status];
+  await notify(c,row.user_id,id,'行业项目审核状态有更新',notification);await audit(c,id,'industry_review_'+v.status,JSON.stringify({actor,response,revision:row.revision,checks:v,reviewRule:w.reviewRule}));return {ok:true};
  });
  repo.closeIndustryEntry=(uid,id,v)=>transaction(pool,async c=>{
   await active(c,uid);

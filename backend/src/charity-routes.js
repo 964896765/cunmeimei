@@ -37,7 +37,12 @@ async function charityRoutes({req,res,p,m,url,repo,user,admin,body,json,enabled,
    repo.charityProjects(start,section,approvedOrigins,{status,keyword,category,requireVerification:requirePublicVerification}),
    includeOverview?repo.charityOverview(requirePublicVerification):null
   ]):[[],null];
-  return send({enabled:ready,readOnly,aidKinds:policy.aidKinds,voteChoices:policy.voteChoices,...pageOf(items.map(publicProject)),...(includeOverview?{overview}:{})});
+  const intake=section==='aid'?{
+   intakeOpen:ready&&(!requireVerification||await repo.charityIntakeReady('aid')),
+   proposalIntakeOpen:ready&&(!requireVerification||await repo.charityIntakeReady('proposal')),
+  }:{};
+  return send({enabled:ready,readOnly,aidKinds:policy.aidKinds,voteChoices:policy.voteChoices,...pageOf(items.map(publicProject)),
+   ...intake,...(includeOverview?{overview}:{})});
  }
  if(p===root+'/ledger'&&m==='GET'){
   const projectId=url.searchParams.get('projectId')||null,kind=url.searchParams.get('kind')||null;
@@ -53,12 +58,12 @@ async function charityRoutes({req,res,p,m,url,repo,user,admin,body,json,enabled,
  if(p===root+'/aid-requests'&&m==='POST'){
   checkOpen();const uid=await user(req),value=policy.request(await body(req));
   if(value.kind!=='aid'||!value.details?.regionCode)policy.fail('CHARITY_AID_DETAILS','请填写完整的援助申请');
-  return send({item:await repo.charityRequest(null,uid,value)},201);
+  return send({item:await repo.charityRequest(null,uid,value,requireVerification)},201);
  }
  if(p===root+'/proposals'&&m==='POST'){
   checkOpen();
   const uid=await user(req);
-  return send({item:await repo.charityPropose(uid,policy.proposal(await body(req)))},201);
+  return send({item:await repo.charityPropose(uid,policy.proposal(await body(req)),requireVerification)},201);
  }
  if(p===root+'/my-requests'&&m==='GET'){
   const scope=url.searchParams.get('scope')||'all';
@@ -146,10 +151,20 @@ async function charityRoutes({req,res,p,m,url,repo,user,admin,body,json,enabled,
     const projectId=(url.searchParams.get('q')||'').trim()||null;
     if(projectId&&!uuid(projectId))policy.fail('CHARITY_PROJECT','请输入完整的项目编号');
     return send({...pageOf(await repo.charityProjects(offset(),null,null,{includeVerification:true,projectId})),enabled,
-     fundraisingChannels:approvedOrigins?.length??null,readOnly,requireVerification:requirePublicVerification});
+     fundraisingChannels:approvedOrigins?.length??null,readOnly,requireVerification:requirePublicVerification,institutionRequired:requireVerification});
    }
-   if(m==='POST')return send({item:await repo.charityCreate(policy.project(await body(req),approvedOrigins,requirePublicVerification),session.accountId)},201);
+   if(m==='POST')return send({item:await repo.charityCreate(policy.project(await body(req),approvedOrigins,requirePublicVerification,requireVerification),session.accountId)},201);
   }
+  if(p===adminRoot+'/institutions'){
+   if(m==='GET'){
+    const id=(url.searchParams.get('q')||'').trim()||null;
+    if(id&&!uuid(id))policy.fail('CHARITY_INSTITUTION_REQUIRED','请输入完整机构编号');
+    return send(pageOf(await repo.charityInstitutions(offset(),id)));
+   }
+   if(m==='POST')return send({item:await repo.charityCreateInstitution(policy.institution(await body(req)),session.accountId)},201);
+  }
+  if(parts[4]==='institutions'&&uuid(id)&&parts.length===6&&m==='PUT')
+   return send({item:await repo.charityUpdateInstitution(id,policy.institution(await body(req),true),session.accountId)});
   if(m==='GET'&&[adminRoot+'/requests',adminRoot+'/participations'].includes(p)){
    const recordId=(url.searchParams.get('q')||'').trim()||null;
    if(recordId&&!uuid(recordId))policy.fail('CHARITY_REQUEST','请输入完整的记录编号');
@@ -170,6 +185,12 @@ async function charityRoutes({req,res,p,m,url,repo,user,admin,body,json,enabled,
    return send(pageOf(items.map(item=>({...item,label:policy.voteChoices[item.choice]}))));
   }
   if(uuid(id)&&parts.length===7&&m==='POST'){
+   if(parts[4]==='projects'&&parts[6]==='institution'){
+    const value=await body(req);
+    policy.fields(value,['institutionId','confirmed']);
+    if(value.confirmed!==true||!uuid(value.institutionId))policy.fail('CHARITY_INSTITUTION_REQUIRED','请核对并确认合作机构档案');
+    return send({item:await repo.charityLinkInstitution(id,value.institutionId,session.accountId)});
+   }
    if(parts[4]==='projects'&&parts[6]==='publication'){
     const value=await body(req);
     policy.fields(value,['paused','revision','note','verificationReference','confirmed']);
