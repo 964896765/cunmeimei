@@ -34,7 +34,7 @@ function verify(server,archive,folder){
  for(const name of expected)assert.equal(hash(path.join(extracted,folder,name)),hash(path.join(server,name)),name);
 }
 
-function packageProduction(output,evidenceFile){
+async function packageProduction(output,evidenceFile){
  const commit=run('git',['rev-parse','HEAD']);
  const parent=path.resolve(output);
  const configNames=['DEPLOYMENT_GUIDE.md','ENV_CONFIGURATION.md','ROLLBACK_GUIDE.md','WORKBENCH_UPDATE.md'];
@@ -83,9 +83,9 @@ function packageProduction(output,evidenceFile){
 
   const project=JSON.parse(fs.readFileSync(path.join(source,'project.config.json'),'utf8'));
   const mini=path.join(work,'miniprogram-release');
-  require(path.join(source,'scripts/prepare_wx_release')).prepare({
+  await require(path.join(source,'scripts/prepare_wx_release')).prepare({
    output:mini,appid:project.appid,apiBase:'https://api.dgqfl.xyz'
-  },source);
+  },source,require('../backend/node_modules/sharp'));
   const {checkWxRelease,checkPackageSizes}=require(path.join(source,'scripts/check_wx_release'));
   const miniConfig=JSON.parse(fs.readFileSync(path.join(mini,'project.config.json'),'utf8'));
   assert.equal(checkWxRelease(miniConfig,require(path.join(mini,'miniprogram/utils/runtime'))).ok,true);
@@ -147,5 +147,6 @@ function packageProduction(output,evidenceFile){
 
 try{
  const {values}=parseArgs({options:{output:{type:'string'},evidence:{type:'string'}}});
- packageProduction(values.output||path.join(root,'dist/production'),values.evidence);
+ packageProduction(values.output||path.join(root,'dist/production'),values.evidence)
+  .catch(error=>{console.error(error.message);process.exitCode=1;});
 }catch(error){console.error(error.message);process.exitCode=1;}
