@@ -144,6 +144,12 @@ sudo journalctl -u cunmeimei-api.service --since '10 minutes ago' --no-pager -o 
 
 ## 8. 更新失败及回滚
 
+具有系统状态权限的管理员可从后台查看应用数据盘、证书和最新备份校验时间。由授权运维人员在解压目录执行以下命令生成脱敏快照。命令只读取备份及证书，写入系统状态所需的时间戳和校验状态，无需重启服务。
+
+```bash
+sudo bash infrastructure/production/install.sh operations-snapshot
+```
+
 **数据库迁移仍兼容旧版时**，更新工具会尝试恢复旧程序。手动回滚从备份读取原版本，避免猜测版本号。若迁移已经改变，回滚工具会拒绝不兼容的切换。
 
 ```bash

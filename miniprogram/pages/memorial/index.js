@@ -152,7 +152,7 @@ Page({
             statement: hall.authorization?.statement || "",
             agreed: false,
             publicRequested: !!hall.requested_public,
-            statusText: policy.statusNames[hall.status],
+            statusText: policy.statusLabel(hall),
           });
           this.formLoaded = true;
           this.clean = JSON.stringify(this.data.form);
@@ -206,7 +206,7 @@ Page({
               items: list.items.filter((item) => !memories || item.status !== "deleted").map((item) => ({
                 ...item,
                 name: item.payload?.name || "未命名纪念馆",
-                statusText: policy.statusNames[item.status],
+                statusText: policy.statusLabel(item),
               })),
               reports: reports.items,
               hasMore: list.hasMore,
@@ -270,7 +270,7 @@ Page({
             ...result.items.filter((item) => this.data.mode !== "memories" || item.status !== "deleted").map((item) => ({
               ...item,
               name: item.name || item.payload?.name || "未命名纪念馆",
-              statusText: policy.statusNames[item.status],
+              statusText: policy.statusLabel(item),
             })),
           ],
           page,
@@ -404,7 +404,7 @@ Page({
     this.options = { own: result.hall.id };
     this.setData({
       hall: result.hall,
-      statusText: policy.statusNames[result.hall.status],
+      statusText: policy.statusLabel(result.hall),
     });
     this.clean = JSON.stringify(this.data.form);
     wx.disableAlertBeforeUnload?.();

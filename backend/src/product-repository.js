@@ -155,7 +155,19 @@ function attachProductRepository(repo,pool){
    const x=(await c.query('INSERT INTO content_images(user_id,data,thumbnail,width,height,content_sha256) VALUES($1,$2,$3,$4,$5,$6) RETURNING id,width,height',[uid,image,thumb,info.width,info.height,require('node:crypto').createHash('sha256').update(image).digest('hex')])).rows[0];
    return {...x,url:'/api/v1/media/'+x.id};
  }));
- repo.contentImageForAdmin=async(id,{qualificationOnly=false}={})=>one("SELECT data,thumbnail FROM content_images WHERE id=$1 AND (NOT $2::boolean OR EXISTS(SELECT 1 FROM publications p WHERE content_images.id=ANY(p.image_ids) AND p.type='housing' AND p.status='pending'))",[id,qualificationOnly]);
+ repo.contentImageForAdmin=async(id,{qualificationOnly=false,evidence=false}={})=>one(`
+  SELECT i.data,i.thumbnail FROM content_images i WHERE i.id=$1
+   AND NOT EXISTS(SELECT 1 FROM memorial_halls h WHERE h.portrait_image_id=i.id)
+   AND (EXISTS(SELECT 1 FROM publications p WHERE i.id=ANY(p.image_ids)
+     AND (p.status IN ('pending','published') OR p.reviewed_at IS NOT NULL)
+     AND (NOT $2::boolean OR p.type='housing' AND p.status='pending'))
+    OR (NOT $2::boolean AND (
+     EXISTS(SELECT 1 FROM service_catalog s WHERE i.id=ANY(s.image_ids) AND s.status<>'draft')
+     OR EXISTS(SELECT 1 FROM home_content h WHERE h.payload->>'imageId'=i.id::text)
+     OR EXISTS(SELECT 1 FROM ad_campaigns a WHERE a.image_id=i.id)
+     OR ($3::boolean AND EXISTS(SELECT 1 FROM risk_cases r JOIN publications p ON p.id=r.target_id
+       WHERE r.target_type='publication' AND r.status='pending' AND i.id=ANY(p.image_ids)))
+    )))`,[id,qualificationOnly,evidence]);
  repo.readContentImage=async(id,uid,includeTest=false)=>one(`SELECT i.data,i.thumbnail FROM content_images i WHERE i.id=$1 AND (
   i.user_id=$2 OR EXISTS(SELECT 1 FROM publications p WHERE i.id=ANY(p.image_ids) AND (NOT p.is_test OR $3::boolean) AND ${visible})
   OR EXISTS(SELECT 1 FROM service_catalog s JOIN verified_merchants m ON m.id=s.merchant_id

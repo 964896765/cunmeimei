@@ -69,12 +69,32 @@ test('real PostgreSQL launch foundation: workbench, immutable consent, points co
   });
   await t.test('actual admin script renders the unified queue and opens a review without changing pages',async()=>{
    const fs=require('node:fs'),vm=require('node:vm');
-   class Element{constructor(tag){this.tagName=tag;this.children=[];this.listeners={};this.value='';}set textContent(v){this.text=String(v);this.children=[];}get textContent(){return (this.text||'')+this.children.map(x=>x.textContent||'').join('');}append(...x){this.children.push(...x);}prepend(...x){this.children.unshift(...x);}replaceChildren(...x){this.children=x;}addEventListener(k,f){this.listeners[k]=f;}scrollIntoView(){}reset(){this.value='';}querySelector(){return null;}}
+   class Element{
+    constructor(tag){this.tagName=tag;this.children=[];this.listeners={};this.dataset={};this.value='';}
+    get options(){return this.children;}
+    set textContent(v){this.text=String(v);this.children=[];}
+    get textContent(){return (this.text||'')+this.children.map(x=>x.textContent||'').join('');}
+    append(...x){this.children.push(...x);}
+    prepend(...x){this.children.unshift(...x);}
+    replaceChildren(...x){this.text='';this.children=x;}
+    addEventListener(k,f){this.listeners[k]=f;}
+    setAttribute(){}
+    scrollIntoView(){}
+    reset(){this.value='';}
+    querySelector(){return null;}
+    add(tag){const node=new Element(tag);this.append(node);return node;}
+    createTHead(){return this.add('thead');}
+    createTBody(){return this.add('tbody');}
+    insertRow(){return this.add('tr');}
+    insertCell(){return this.add('td');}
+   }
+   class Option extends Element{constructor(label,value){super('option');this.value=value;this.textContent=label;}}
    const html=fs.readFileSync(require.resolve('../admin/index.html'),'utf8'),elements=new Map([...html.matchAll(/id="([^"]+)"/g)].map(x=>[x[1],new Element('div')]));
    let cookie='';const routes=[],base='http://127.0.0.1:'+app.address().port;
-   const context=vm.createContext({document:{getElementById:id=>{assert.ok(elements.has(id),'real HTML contains '+id);return elements.get(id);},createElement:tag=>new Element(tag),createTextNode:t=>({textContent:t})},fetch:async(route,options={})=>{routes.push(route);const r=await fetch(base+route,{...options,headers:{...options.headers,...(cookie?{Cookie:cookie}:{})}});if(r.headers.get('set-cookie'))cookie=r.headers.get('set-cookie').split(';')[0];return r;},confirm:()=>false,prompt:()=>null,console});
+   const context=vm.createContext({Option,Node:Element,AbortController,URLSearchParams,document:{getElementById:id=>{assert.ok(elements.has(id),'real HTML contains '+id);return elements.get(id);},createElement:tag=>new Element(tag),createTextNode:t=>({textContent:t})},fetch:async(route,options={})=>{routes.push(route);const r=await fetch(base+route,{...options,headers:{...options.headers,...(cookie?{Cookie:cookie}:{})}});if(r.headers.get('set-cookie'))cookie=r.headers.get('set-cookie').split(';')[0];return r;},confirm:()=>false,prompt:()=>null,console});
    vm.runInContext(fs.readFileSync(require.resolve('../admin/charity.js'),'utf8'),context);
    vm.runInContext(fs.readFileSync(require.resolve('../admin/publication-records.js'),'utf8'),context);
+   vm.runInContext(fs.readFileSync(require.resolve('../admin/control-center.js'),'utf8'),context);
    vm.runInContext(fs.readFileSync(require.resolve('../admin/app.js'),'utf8'),context);
    await new Promise(r=>setTimeout(r,50));
    elements.get('password').value='isolated-launch-password';elements.get('admin-role').value='operator';await elements.get('login-form').listeners.submit({preventDefault(){}});

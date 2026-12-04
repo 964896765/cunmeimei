@@ -40,8 +40,12 @@ async function trustRoutes({req,res,p,m,url,repo,user,admin,body,json,phoneVerif
   const catalog=require('../../miniprogram/utils/classification-contract'),{modeFor}=require('./category-contracts');
   const workflows=require('../../miniprogram/utils/industry-workflows'),{state}=require('../../miniprogram/utils/publication-readiness');
   const categories=await repo.listCategories();
+  const paged=url.searchParams.has('page'),page=Number(url.searchParams.get('page')||1),q=text(url.searchParams.get('q')||'',80).toLowerCase();
+  if(!Number.isSafeInteger(page)||page<1||page>100||q&&!paged)fail('INVALID_CATALOG_PAGE','分类查询条件无效');
+  const filtered=q?catalog.projects.filter(x=>[x.id,x.name,x.categoryName,x.group].some(v=>String(v||'').toLowerCase().includes(q))):catalog.projects;
+  const selected=paged?filtered.slice((page-1)*25,page*25):filtered;
   const features={industryWorkflows:!!repo.saveIndustryEntry,forumPublishing:!!repo.saveIndustryEntry,publishingApproved:!production||repo.trustOptions?.publishApproved===true};
-  json(res,200,{version:catalog.source.version,items:catalog.projects.map(x=>({id:x.id,name:x.name,categoryName:x.categoryName,group:x.group,
+  json(res,200,{version:catalog.source.version,...(paged?{page,size:25,total:filtered.length}:{}),items:selected.map(x=>({id:x.id,name:x.name,categoryName:x.categoryName,group:x.group,
    mode:modeFor(x.publication.policy),publication:catalog.publicationFor(x.id),workflow:workflows.workflow(x.id),readiness:state(x.id,categories,features)}))});
   return true;
  }
@@ -51,12 +55,24 @@ async function trustRoutes({req,res,p,m,url,repo,user,admin,body,json,phoneVerif
   return json(res,200,{item}),true;
  }
  if(p==='/admin/api/trust'&&m==='GET'){
-  const s=admin(req),paged=url.searchParams.has('limit')||url.searchParams.has('cursor'),section=url.searchParams.get('section')||'';if(section&&['risks','appeals','audit'].includes(section)&&!s.permissions.includes('operations'))fail('ADMIN_FORBIDDEN','没有读取此管理列表的权限',403);if(paged&&!repo.trustPages)fail('PAGING_UNAVAILABLE','当前存储模式不支持此列表分页',503);const dashboard=paged?await repo.trustPages(require('./cursor-page').options(url),section):await repo.trustDashboard();
+  const s=admin(req),paged=url.searchParams.has('limit')||url.searchParams.has('cursor'),section=url.searchParams.get('section')||'';
+  if(section&&['risks','appeals','audit'].includes(section)&&!s.permissions.includes('operations'))fail('ADMIN_FORBIDDEN','没有读取此管理列表的权限',403);
+  if(paged&&!repo.trustPages)fail('PAGING_UNAVAILABLE','当前存储模式不支持此列表分页',503);
+  const query=text(url.searchParams.get('q')||'',80),status=url.searchParams.get('status')||'';
+  if((query||status)&&(!paged||section!=='users')||status&&!['active','blocked','closed'].includes(status))fail('INVALID_USER_FILTER','用户筛选条件无效');
+  const dashboard=paged?await repo.trustPages({...require('./cursor-page').options(url),query,status},section):await repo.trustDashboard();
   if(!s.permissions.includes('operations')){
    dashboard.users=dashboard.users.map(({riskLevel,riskUntil,restrictPublish,restrictContact,...safe})=>safe);
    dashboard.risks=[];dashboard.appeals=[];dashboard.audit=[];
   }
   return json(res,200,{...dashboard,role:s.role,permissions:s.permissions,imageCheck:'manual_review_required',textCheck:'rule_signals_and_manual_review'}),true;
+ }
+ if(m==='GET'&&/^\/admin\/api\/trust\/users\/[0-9a-f-]{36}$/i.test(p)){
+  const session=admin(req),id=p.split('/').at(-1);
+  if(!repo.adminUserSummary)fail('DATABASE_REQUIRED','用户档案需要持久化数据库',503);
+  const item=await repo.adminUserSummary(id,session.permissions.includes('operations'));
+  if(!item)fail('NOT_FOUND','该用户不存在',404);
+  return json(res,200,{item}),true;
  }
 
  if(/^\/admin\/api\/trust\/users\/[0-9a-f-]{36}\/qualification$/i.test(p)&&m==='GET'){

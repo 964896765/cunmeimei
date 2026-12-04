@@ -348,6 +348,32 @@ backup_status(){
  say "Backup release: $release; manifest modified: $(date -u -r "$slot/SHA256SUMS" +%FT%TZ)"
 }
 
+operations_snapshot(){
+ local candidates=("$backups"/backup-*) slot cert host api_expiry='' admin_expiry='' backup_at='' backup_state=unavailable stage expires
+ slot=${candidates[-1]}
+ if verify_backup "$slot"; then
+  backup_at=$(date -u -r "$slot/SHA256SUMS" +%FT%TZ)
+  backup_state=verified
+ fi
+ for host in "$api_host" "$admin_host"; do
+  cert=/etc/nginx/ssl/$host/${host}_bundle.pem
+  expires=''
+  if regular "$cert" && openssl x509 -in "$cert" -noout -checkhost "$host" >/dev/null 2>&1; then
+   expires=$(openssl x509 -in "$cert" -noout -enddate)
+   expires=$(date -u -d "${expires#notAfter=}" +%FT%TZ)
+  fi
+  if [[ "$host" == "$api_host" ]]; then api_expiry=$expires; else admin_expiry=$expires; fi
+ done
+ stage=$(mktemp "$data/.ops-status.XXXXXX")
+ if ! printf '{"checkedAt":"%s","backupState":"%s","backupAt":"%s","apiCertificateUntil":"%s","adminCertificateUntil":"%s"}\n' \
+  "$(date -u +%FT%TZ)" "$backup_state" "$backup_at" "$api_expiry" "$admin_expiry" > "$stage" ||
+  ! chown root:cunmeimei "$stage" || ! chmod 0640 "$stage" || ! mv -fT -- "$stage" "$data/ops-status.json"; then
+  rm -f -- "$stage"
+  fail 'Could not store sanitized operations checks'
+ fi
+ say 'Updated sanitized backup and certificate checks'
+}
+
 save_backup(){
  local release=$1 slot
  slot=$(mktemp -d "$backups/backup-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")
@@ -490,7 +516,7 @@ test_api_public(){
 
 test_admin_public(){
  local path
- for path in admin admin/app.css admin/accounts.js admin/app.js admin/charity.js admin/home-content.js \
+ for path in admin admin/app.css admin/accounts.js admin/app.js admin/charity.js admin/control-center.js admin/home-content.js \
   admin/memorial.js admin/publication-records.js admin/review-dialog.js admin/workflows.js; do
   curl -fsS --max-time 8 -o /dev/null "https://$admin_host/$path" || return 1
  done
@@ -555,7 +581,7 @@ activate_api(){
 }
 
 deploy_admin(){
- local id previous candidate stage api_release cert key
+ local id previous candidate stage api_release cert key managed_site=$bundle/infrastructure/nginx/dgqfl-admin.conf.example
  api_release=$(current "$base") || fail 'Deploy the API first'
  [[ $(ops "$api_release" admin-origin) == "https://$admin_host" ]] || fail 'Admin origin does not match the deployed host'
  cert=/etc/nginx/ssl/$admin_host/${admin_host}_bundle.pem
@@ -563,8 +589,11 @@ deploy_admin(){
  regular "$cert" && regular "$key" || fail 'Admin hostname certificate and key are required before Nginx activation'
  openssl x509 -in "$cert" -noout -checkend 0 || fail 'Admin certificate is expired'
  openssl x509 -in "$cert" -noout -checkhost "$admin_host" || fail 'Admin certificate has the wrong hostname'
- [[ ! -e "$admin_conf" ]] || { regular "$admin_conf" && cmp -s "$admin_conf" "$bundle/infrastructure/nginx/dgqfl-admin.conf.example"; } ||
-  fail 'An unmanaged admin Nginx configuration exists'
+ if [[ -e "$admin_conf" || -L "$admin_conf" ]]; then
+  regular "$admin_conf" && { cmp -s "$admin_conf" "$managed_site" ||
+   cmp -s "$admin_conf" <(sed 's/|control-center//' "$managed_site"); } ||
+   fail 'An unmanaged admin Nginx configuration exists'
+ fi
  id=$(release_id)
  [[ "${api_release##*/}" == "$id" ]] || fail 'Update the API to this release before deploying its admin assets'
  previous=$(current "$admin_base") || previous=''
@@ -579,7 +608,7 @@ deploy_admin(){
  fi
  [[ -d "$candidate" && ! -L "$candidate" ]] || fail 'Unsafe admin release directory'
  link_release "$admin_base" "$candidate"
- if ! switch_site "$admin_conf" "$bundle/infrastructure/nginx/dgqfl-admin.conf.example" test_admin_public; then
+ if ! switch_site "$admin_conf" "$managed_site" test_admin_public; then
   if [[ -n "$previous" ]]; then link_release "$admin_base" "$previous"; else rm -- "$admin_base/current"; fi
   fail 'Admin site activation failed'
  fi
@@ -646,7 +675,7 @@ uninstall(){
 action=${1:-install}
 case "$action" in
  --help|-h)
-  printf '%s\n' 'Usage: sudo bash install.sh [check|bootstrap|init-db|configure|install|deploy|activate-api|deploy-admin|admin-status|healthcheck|update [--apply-migrations]|configure-sms|sms-status|disable-sms|configure-map|map-status|rollback RELEASE_ID|backup|backup-status [BACKUP_DIR]|restore BACKUP_DIR restore_drill_NAME|uninstall --confirm]'
+  printf '%s\n' 'Usage: sudo bash install.sh [check|bootstrap|init-db|configure|install|deploy|activate-api|deploy-admin|admin-status|healthcheck|update [--apply-migrations]|configure-sms|sms-status|disable-sms|configure-map|map-status|rollback RELEASE_ID|backup|backup-status [BACKUP_DIR]|operations-snapshot|restore BACKUP_DIR restore_drill_NAME|uninstall --confirm]'
   exit 0;;
 esac
 ((EUID==0)) || fail 'Use sudo to run the production installer'
@@ -674,6 +703,7 @@ case "$action" in
  rollback) rollback "${2:?Supply a release ID}";;
  backup) backup;;
  backup-status) backup_status "${2:-}";;
+ operations-snapshot) operations_snapshot;;
  restore) restore "${2:?Supply a backup directory}" "${3:?Supply a new restore database name}";;
  uninstall) [[ ${2:-} == --confirm ]] || fail 'Use uninstall --confirm to stop and remove managed services'; uninstall;;
  *) fail 'Unknown action. Run install.sh --help.';;

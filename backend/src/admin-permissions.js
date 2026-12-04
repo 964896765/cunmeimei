@@ -2,11 +2,11 @@
 
 const { ApiError } = require('./rules');
 const roles = Object.freeze({
-  superadmin: ['operations', 'qualification', 'privacy', 'evidence', 'charity'],
-  operator: ['operations'],
+  superadmin: ['operations', 'qualification', 'privacy', 'evidence', 'charity', 'analytics', 'system'],
+  operator: ['operations','analytics'],
   verifier: ['qualification']
 });
-const optionalPermissions = ['privacy', 'evidence', 'charity'];
+const optionalPermissions = ['privacy', 'evidence', 'charity','analytics','system'];
 function permissionsFor(role, grants = []) {
   if (!Object.hasOwn(roles, role)) return [];
   if (!Array.isArray(grants) || grants.some((x) => !optionalPermissions.includes(x)))
@@ -20,10 +20,11 @@ function requirePermission(session, permission) {
   if (!session.permissions.includes(permission))
     throw new ApiError(403, 'ADMIN_FORBIDDEN', '当前管理账号未获此项权限');
 }
-const credentialKinds = ['qualification', 'merchant', 'advertiser', 'industrycredential'];
+const credentialKinds = ['qualification', 'merchant', 'advertiser', 'industrycredential', 'memorialauth'];
 function taskPermission(kind) {
   if (credentialKinds.includes(kind)) return 'qualification';
   if (kind === 'privacy') return 'privacy';
+  if (['charityrequest','charityparticipation'].includes(kind)) return 'charity';
   return 'operations';
 }
 // Every admin route must have an explicit method and path entry. New routes fail closed.
@@ -36,10 +37,13 @@ const routes = [
   ['POST', /^\/admin\/api\/accounts$/, 'administrator-management'],
   ['PUT', /^\/admin\/api\/accounts\/[0-9a-f-]{36}$/i, 'administrator-management'],
   ['GET', /^\/admin\/api\/trust\/users\/[0-9a-f-]{36}\/qualification$/i, 'qualification'],
+  ['GET', /^\/admin\/api\/trust\/users\/[0-9a-f-]{36}$/i, 'qualification-or-operations'],
   ['GET', /^\/admin\/api\/memorial\/queue$/, 'qualification-or-operations'],
   ['GET', /^\/admin\/api\/memorial\/(?:authorizations|proofs)\/[0-9a-f-]{36}$/i, 'qualification'],
   ['POST', /^\/admin\/api\/memorial\/authorizations\/[0-9a-f-]{36}$/i, 'qualification'],
   ['GET', /^\/admin\/api\/memorial\/halls\/[0-9a-f-]{36}$/i, 'operations'],
+  ['GET', /^\/admin\/api\/memorial\/halls\/[0-9a-f-]{36}\/portrait$/i, 'operations'],
+  ['POST', /^\/admin\/api\/memorial\/halls\/[0-9a-f-]{36}\/public-review$/i, 'operations'],
   ['POST', /^\/admin\/api\/memorial\/(?:halls|reports)\/[0-9a-f-]{36}$/i, 'operations'],
   ['GET', /^\/admin\/api\/publication-records\/[0-9a-f-]{36}$/i, 'operations'],
   [
@@ -50,6 +54,10 @@ const routes = [
   ['POST', /^\/admin\/api\/logout$/, 'session'],
   ['GET', /^\/admin\/api\/report-records(?:\/[0-9a-f-]{36})?$/i, 'operations'],
   ['GET', /^\/admin\/api\/workbench\/[a-z]+\/[0-9a-f-]{36}$/i, 'task'],
+  ['POST', /^\/admin\/api\/workbench\/[a-z]+\/[0-9a-f-]{36}\/assignment$/i, 'task'],
+  ['GET', /^\/admin\/api\/analytics$/, 'analytics'],
+  ['GET', /^\/admin\/api\/system\/status$/, 'system'],
+  ['GET', /^\/admin\/api\/workbench\/history$/, 'session'],
   ['GET', /^\/admin\/api\/privacy-requests(?:\/[0-9a-f-]{36})?$/i, 'privacy'],
   ['POST', /^\/admin\/api\/privacy-requests\/[0-9a-f-]{36}(?:\/execute-closure)?$/i, 'privacy'],
   ['GET', /^\/admin\/api\/(?:reports|trust\/risks)\/[0-9a-f-]{36}\/evidence$/i, 'evidence'],

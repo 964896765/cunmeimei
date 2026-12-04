@@ -63,13 +63,14 @@ function attachPrivacyRepository(repo,pool){
   if(row)await c.query("INSERT INTO admin_audit_events(action,target_type,target_id,notes,admin_account_id) VALUES('privacy_request_read','privacy_request',$1,'管理员读取用户请求详情',$2)",[id,accountId]);
   return row;
  });
- repo.reviewPrivacyRequest=async(id,status,response,revision)=>tx(async c=>{
+ repo.reviewPrivacyRequest=async(id,status,response,revision,{accountId=null,scope='',internalNote=''}={})=>tx(async c=>{
   const request=(await c.query('SELECT user_id,kind FROM privacy_requests WHERE id=$1',[id])).rows[0];
   if(request?.kind==='closure'&&status==='responded')throw new ApiError(409,'CLOSURE_EXECUTION_REQUIRED','账号注销必须使用执行入口；未执行时请标记处理中或说明不予受理原因');
   const row=(await c.query(`UPDATE privacy_requests SET status=$2,response=$3,revision=revision+1,updated_at=now()
    WHERE id=$1 AND revision=$4 AND (status='pending' OR (status='reviewing' AND $2<>'reviewing')) RETURNING user_id`,[id,status,response,revision])).rows[0];
   if(!row)return false;
-  await c.query("INSERT INTO admin_audit_events(action,target_type,target_id,notes) VALUES('privacy_request_'||$2::text,'privacy_request',$1,'后台处理请求；答复不代表已执行数据删除')",[id,status]);
+  await c.query("INSERT INTO admin_audit_events(action,target_type,target_id,notes,admin_account_id) VALUES('privacy_request_'||$2::text,'privacy_request',$1,$3,$4)",
+   [id,status,JSON.stringify({previousRevision:revision,scope,internalNote}),accountId]);
   await c.query("INSERT INTO user_notifications(user_id,title,body,target_kind,target_id) VALUES($1,'隐私请求有新进展','请查看本条个人数据请求的状态及答复。','privacy',$2)",[row.user_id,id]);return true;
  });
  return repo;

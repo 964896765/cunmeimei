@@ -13,4 +13,13 @@ const statusNames = {
   rejected: "待修改",
   deleted: "已删除",
 };
-module.exports = { noticeVersion, blessings, statusNames };
+function statusLabel(hall){
+  if(hall.status==='published'){
+    if(hall.public_allowed)return '已通过公开审核';
+    if(hall.public_review_state==='pending')return '内容通过 · 公开审核中';
+    if(hall.public_review_state==='rejected')return '公开未通过 · 本人管理';
+    return '内容通过 · 本人管理';
+  }
+  return statusNames[hall.status];
+}
+module.exports = { noticeVersion, blessings, statusNames, statusLabel };

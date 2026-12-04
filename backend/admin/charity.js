@@ -19,7 +19,7 @@ const charitySections={projects:'项目与账本',institutions:'机构档案',re
 const charityPages={projects:1,institutions:1,requests:1,participations:1};
 const charityQueries={projects:'',institutions:'',requests:'',participations:''};
 
-function charityForm(fields,label,submit){
+function charityForm(fields,label,submit,after=loadCharityConsole){
  const form=cell('form','','card'),inputs={},session=csrf;
  for(const [name,title,type='text',options] of fields){
   const row=cell('label',title),input=document.createElement(type==='select'?'select':type==='textarea'?'textarea':'input');
@@ -42,11 +42,11 @@ function charityForm(fields,label,submit){
   try{
    const data=Object.fromEntries(Object.entries(inputs).map(([name,input])=>[name,input.type==='checkbox'?input.checked:input.value.trim()]));
    await submit(data);
-   if(session===csrf){notify('已保存');await loadCharityConsole();}
+   if(session===csrf){notify('已保存');await after();}
   }catch(error){
    if(session===csrf){
     notify(error.message);
-    if(error.status===409)await loadCharityConsole().catch(()=>{});
+    if(error.status===409)await after().catch(()=>{});
    }
   }finally{save.disabled=false;}
  });
@@ -294,7 +294,7 @@ function charityProjectCard(project,requireVerification){
  card.append(ledger,charityStatementPanel(route),close);
  return article;
 }
-function charityRequestCard(item){
+function charityRequestCard(item,after=loadCharityConsole){
  const card=cell('article','','card'),aid=item.kind==='aid';
  const subject=item.kind==='proposal'?charityAid[item.purposeCode]:item.projectTitle||'待匹配受理项目';
  card.append(cell('h3',charityRequestKinds[item.kind]+' · '+subject),
@@ -323,11 +323,11 @@ function charityRequestCard(item){
   if(aid&&!item.projectId&&item.status==='submitted')fields.push(['matchedProjectId?','匹配的受理项目编号（办理转介时填写）']);
   if(mayLink)fields.push([item.status==='accepted'?'relatedProjectId':'relatedProjectId?','已核验的项目编号。仅在采纳并落实项目时填写']);
   if(aid&&status.fulfilled)fields.push(['confirmed?','我已核对机构实际交付的时间与内容','checkbox']);
-  card.append(charityForm(fields,'保存处理结果',data=>api(charityRoot+'/requests/'+item.id+'/review','POST',{...data,revision:item.revision})));
+  card.append(charityForm(fields,'保存处理结果',data=>api(charityRoot+'/requests/'+item.id+'/review','POST',{...data,revision:item.revision}),after));
  }
  return card;
 }
-function charityParticipationCard(item){
+function charityParticipationCard(item,after=loadCharityConsole){
  const donation=item.kind==='donation',card=cell('article','','card');
  card.append(cell('h3',(donation?'捐助凭证':'志愿服务')+' · '+item.projectTitle),
   cell('p',item.partner+' · '+participationStatus[item.status]),cell('p','办理编号 '+item.id,'muted'),cell('p',item.note));
@@ -344,7 +344,7 @@ function charityParticipationCard(item){
    if(data.status==='verified'&&!donation&&!/^\d{1,6}$/.test(minutes||''))throw Error('请填写实际服务分钟数');
    return api(charityRoot+'/participations/'+item.id+'/review','POST',{...data,revision:item.revision,
     ...(data.status==='verified'?{occurredOn,...(donation?{amountCents:Math.round(Number(amount)*100)}:{minutes:Number(minutes)})}:{})});
-  }));
+  },after));
  }
  return card;
 }

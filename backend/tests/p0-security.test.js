@@ -247,7 +247,7 @@ test('P0 admin HTTP rejects verifier operations and independent private-data acc
 });
 
 test('P0 optional grants are explicit server configuration and absent from ordinary role defaults', async (t) => {
-  assert.deepEqual(policy.permissionsFor('operator'), ['operations']);
+  assert.deepEqual(policy.permissionsFor('operator'), ['operations','analytics']);
   assert.deepEqual(policy.permissionsFor('verifier'), ['qualification']);
   assert.throws(() => policy.permissionsFor('operator', ['*']));
   const repo = createMemoryRepository();

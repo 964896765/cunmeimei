@@ -223,6 +223,16 @@ test(
         );
         assert.equal(result.status, 200, JSON.stringify(result.data));
         await readOwn();
+        assert.equal(hall.public_allowed,false);
+        if(hall.requested_public){
+          assert.equal(hall.public_review_state,'pending');
+          assert.equal((await request(publicRoute())).status,404);
+          const decision={status:'approved',revision:hall.revision,response:'隔离复核公开授权及展示字段',confirmed:true};
+          const approvals=await Promise.all([1,2].map(()=>request('/admin/api/memorial/halls/'+hall.id+'/public-review','POST',decision,operator)));
+          assert.deepEqual(approvals.map(r=>r.status).sort(),[200,409]);
+          await readOwn();
+          assert.equal(hall.public_review_state,'approved');
+        }
       };
       await t.test(
         "default public entry, search, portraits and interactions remain closed",
@@ -409,8 +419,7 @@ test(
             undefined,
             verifier,
           );
-          assert.equal(privateRead.status, 200);
-          assert.ok(privateRead.cache.includes("no-store"));
+          assert.equal(privateRead.status, 404);
           assert.equal(
             (await request("/api/v1/media/" + proof.id)).status,
             404,
@@ -429,6 +438,9 @@ test(
           );
           assert.equal(response.status, 200);
           authorization = response.data;
+          const linkedProof=await request('/admin/api/memorial/proofs/'+proof.id,'GET',undefined,verifier);
+          assert.equal(linkedProof.status,200);
+          assert.ok(linkedProof.cache.includes('no-store'));
           await readOwn();
         },
       );

@@ -186,6 +186,7 @@ Page({
     wx.navigateTo({url:'/pages/commerce/index?tab='+tab+'&focusId='+encodeURIComponent(n.targetId)+(n.targetKind==='promotion-advertiser'?'&focusKind=advertiser':'')});return;
    }
    if(n.targetKind==='businesscase'){wx.navigateTo({url:'/pages/business/index?id='+encodeURIComponent(n.targetId)});return;}
+   if(n.targetKind==='memorial-record'){wx.navigateTo({url:'/pages/memorial/index?own='+encodeURIComponent(n.targetId)});return;}
    if(['charity','charity-donation','charity-volunteer'].includes(n.targetKind)){
     const tab=n.targetKind==='charity-donation'?'donations':n.targetKind==='charity-volunteer'?'volunteer':'requests';
     wx.navigateTo({url:'/charity/index?tab='+tab+'&recordId='+encodeURIComponent(n.targetId)});return;

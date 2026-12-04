@@ -3,6 +3,14 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const policy = require("./memorial-policy");
 const files = require("./private-license");
+async function proofBytes(base,file){
+  let bytes;
+  try{bytes=await files.readPrivate(path.join(base,'memorial'),file.id);}
+  catch(error){if(error.code==='ENOENT')policy.fail('MEMORIAL_NOT_FOUND','材料文件暂不可读',404);throw error;}
+  if(crypto.createHash('sha256').update(bytes).digest('hex')!==file.sha256)
+    policy.fail('MEMORIAL_FILE_INTEGRITY','材料文件校验失败',409);
+  return bytes;
+}
 
 async function memorialRoutes({
   req,
@@ -150,10 +158,7 @@ async function memorialRoutes({
   ) {
     const file = await repo.memorialProof(match[1], await user(req));
     if (!file) policy.fail("MEMORIAL_NOT_FOUND", "材料不存在或无权读取", 404);
-    const bytes = await files.readPrivate(
-      path.join(privateUploadDir, "memorial"),
-      file.id,
-    );
+    const bytes = await proofBytes(privateUploadDir,file);
     res.writeHead(200, {
       "Content-Type": file.content_type,
       "Cache-Control": "private, no-store",
@@ -171,6 +176,17 @@ async function memorialRoutes({
     );
     return send(200, await repo.memorialAdminQueue(qualification, offset()));
   }
+  if((match=/^\/admin\/api\/memorial\/halls\/([0-9a-f-]{36})\/(public-review|portrait)$/i.exec(p))){
+    const [,id,action]=match,session=admin(req,m==='POST');
+    if(action==='public-review'&&m==='POST')
+      return send(200,await repo.memorialReviewPublic(id,await body(req),session.accountId||session.role,enabled));
+    if(action==='portrait'&&m==='GET'){
+      const portrait=await repo.memorialAdminPortrait(id);
+      if(!portrait)policy.fail('MEMORIAL_NOT_FOUND','没有可查阅的待审纪念照片',404);
+      res.writeHead(200,{'Content-Type':'image/jpeg','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'});
+      res.end(portrait.data);return true;
+    }
+  }
   if (
     (match =
       /^\/admin\/api\/memorial\/(halls|authorizations|proofs|reports)\/([0-9a-f-]{36})$/i.exec(
@@ -180,12 +196,9 @@ async function memorialRoutes({
     const [full, kind, id] = match,
       session = admin(req, m === "POST");
     if (kind === "proofs" && m === "GET") {
-      const file = await repo.memorialProof(id);
+      const file = await repo.memorialAdminProof(id);
       if (!file) policy.fail("MEMORIAL_NOT_FOUND", "核验材料不存在", 404);
-      const bytes = await files.readPrivate(
-        path.join(privateUploadDir, "memorial"),
-        id,
-      );
+      const bytes = await proofBytes(privateUploadDir,file);
       res.writeHead(200, {
         "Content-Type": file.content_type,
         "Cache-Control": "private, no-store",
@@ -205,10 +218,10 @@ async function memorialRoutes({
     if (m === "POST") {
       const input = await body(req),
         handlers = {
-          halls: () => repo.memorialReview(id, input, session.role),
+          halls: () => repo.memorialReview(id, input, session.accountId||session.role),
           authorizations: () =>
-            repo.memorialReviewAuthorization(id, input, session.role),
-          reports: () => repo.memorialResolveReport(id, input, session.role),
+            repo.memorialReviewAuthorization(id, input, session.accountId||session.role),
+          reports: () => repo.memorialResolveReport(id, input, session.accountId||session.role),
         };
       if (handlers[kind]) return send(200, await handlers[kind]());
     }
