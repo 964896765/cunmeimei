@@ -32,7 +32,7 @@ pwd -P
 )
 ```
 
-检查 `installed`、`database`、`configuration`、`public_ready`。如现网不是预期基线，先核对版本及迁移历史。定位 502 可以记录下来随第 4 步处理。诊断输出只包含公开接口和脱敏状态。
+检查 `installed`、`database`、`configuration` 和 `public_ready`。如现网版本不同，先核对版本及迁移历史。可执行 `sudo bash infrastructure/production/install.sh backup-status` 获取最近备份的完整性和时间。第 3 节更新会另建并验证升级前备份，独立恢复演练见第 8 节。定位异常按第 4 节处理。诊断输出包含公开接口和脱敏状态。
 
 ## 3. 备份、增量迁移与 API 更新
 
@@ -94,28 +94,27 @@ sudo bash infrastructure/production/diagnose.sh
 
 在浏览器打开 `https://admin.dgqfl.xyz/admin`，用既有个人管理员登录；核对运营工作台、内容审核、商家与资质、公开地图、举报、爱心传递及审计日志。用普通审核账号验证未授权菜单和数据不可见。缺少管理域名或证书时保留 API 升级结果，配置管理站后再执行本步骤；需要人工审核的入口继续保持关闭。
 
-## 6. 安全录入短信 AccessKey 并验收
+## 6. 验收既有短信接入
 
-先在阿里云控制台核对现有资质 `3076000`、签名「东莞市石排青方睐软件中心」、模板 `SMS_512583575` 的状态和用途。核对变量 `code`、RAM 用户 `qfl-sms-api` 的发送权限及 ECS 出口授权。用自有测试手机号在小程序请求验证码，AccessKey 只在下面命令的 Workbench 隐藏提示输入。
+生产短信已配置。先在阿里云控制台核对现有资质 `3076000`、签名「东莞市石排青方睐软件中心」、模板 `SMS_512583575` 的状态和用途。核对变量 `code`、RAM 用户 `qfl-sms-api` 的发送权限及 ECS 出口授权。在现有配置下执行只读检查：
 
 ```bash
 (
   set -euo pipefail
   cd "$HOME/cunmeimei-update/@RELEASE_ID@/@ARCHIVE_FOLDER@"
-  sudo bash infrastructure/production/install.sh configure-sms
   sudo bash infrastructure/production/install.sh sms-status
   sudo bash infrastructure/production/install.sh healthcheck https://api.dgqfl.xyz
 )
 ```
 
-选择可立即执行真机测试的维护窗口再启用短信。`sms-status` 应显示短信和微信可用。安卓版和 iOS 版均须扫码，在「手机注册登录」验证收到六位验证码、五分钟过期、一次性使用及手机号冲突处理。同一微信身份用两种方式登录应进入同一账号。
+`sms-status` 应显示短信和微信可用。安卓版和 iOS 版均须扫码，在「手机注册登录」用本人号码验证收到六位验证码、五分钟过期、一次性使用及手机号冲突处理。同一微信身份用两种方式登录应进入同一账号。确需轮换 AccessKey 时，另行安排维护窗口，执行 `sudo bash infrastructure/production/install.sh configure-sms` 并仅在 Workbench 隐藏提示输入。
 
 ```bash
 sudo journalctl -u cunmeimei-api.service --since '10 minutes ago' --no-pager -o cat |
   awk '/^\{"event":"aliyun_sms_send"/'
 ```
 
-按时间和 RequestId 或 BizId 核对阿里云受理、运营商回执、手机实际收码三项。现场测试中断或未通过时立即关闭短信，已有绑定记录和账户保留。 [阿里云短信发送记录](https://help.aliyun.com/zh/sms/user-guide/query-sms-sending-records)
+按时间和 RequestId 或 BizId 核对阿里云受理、运营商回执、手机实际收码三项。若确认短信存在持续故障且需暂停入口，可以执行以下命令，已有绑定记录和账户保留。 [阿里云短信发送记录](https://help.aliyun.com/zh/sms/user-guide/query-sms-sending-records)
 
 ```bash
 (

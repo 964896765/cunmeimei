@@ -20,7 +20,13 @@ sudo bash infrastructure/production/install.sh update --apply-migrations
 sudo bash infrastructure/production/install.sh rollback 版本清单中的旧版本ID
 ```
 
-旧程序的迁移历史必须与现有数据库一致。迁移失败后，从日志、当前迁移状态及备份路径确认已应用的版本，再选择继续修复或进行恢复。可信备份始终先恢复到独立的空库中：
+旧程序的迁移历史必须与现有数据库一致。迁移失败后，从日志、当前迁移状态及备份路径确认已应用的版本，再选择继续修复或进行恢复。可从更新包目录只读校验最近备份，查看其目录、版本和时间：
+
+```bash
+sudo bash infrastructure/production/install.sh backup-status
+```
+
+使用选定的可信备份在独立空库恢复演练：
 
 ```bash
 sudo bash infrastructure/production/install.sh backup

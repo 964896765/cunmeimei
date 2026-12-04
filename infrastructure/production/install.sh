@@ -325,6 +325,29 @@ wait_ready(){
  return 1
 }
 
+backup_files=(database.dump database.dump.sha256 api.env db-passwords private.tar.gz release.txt)
+
+verify_backup(){
+ local slot=$1 file
+ [[ "${slot%/*}" == "$backups" && "${slot##*/}" =~ ^backup-[A-Za-z0-9-]+$ && -d "$slot" && ! -L "$slot" ]] || return 1
+ for file in "${backup_files[@]}" SHA256SUMS; do regular "$slot/$file" || return 1; done
+ (cd "$slot" && sha256sum -- "${backup_files[@]}" | cmp -s -- SHA256SUMS -)
+}
+
+backup_status(){
+ local requested=${1:-} slot release
+ if [[ -n "$requested" ]]; then slot=$requested
+ else
+  local candidates=("$backups"/backup-*)
+  slot=${candidates[-1]}
+ fi
+ verify_backup "$slot" || fail 'Backup missing, incomplete or inconsistent. Check the latest backup before proceeding.'
+ read -r release < "$slot/release.txt"
+ [[ "$release" =~ ^[0-9]+\.[0-9]+\.[0-9]+-g[0-9a-f]{12}$ ]] || fail 'Backup release ID is invalid'
+ say "Verified backup: $slot"
+ say "Backup release: $release; manifest modified: $(date -u -r "$slot/SHA256SUMS" +%FT%TZ)"
+}
+
 save_backup(){
  local release=$1 slot
  slot=$(mktemp -d "$backups/backup-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")
@@ -333,8 +356,8 @@ save_backup(){
  install -m 0600 "$db_secrets" "$slot/db-passwords" || return 1
  tar -C "$data" -czf "$slot/private.tar.gz" private || return 1
  printf '%s\n' "${release##*/}" > "$slot/release.txt" || return 1
- (cd "$slot" && sha256sum database.dump database.dump.sha256 api.env db-passwords private.tar.gz release.txt > SHA256SUMS) || return 1
- (cd "$slot" && sha256sum --strict -c SHA256SUMS >/dev/null) || return 1
+ (cd "$slot" && sha256sum -- "${backup_files[@]}" > SHA256SUMS) || return 1
+ verify_backup "$slot" || return 1
  printf '%s\n' "$slot"
 }
 
@@ -580,12 +603,11 @@ rollback(){
 
 restore(){
  local file target stage release
- file=$(realpath -e -- "$1")
+ file=$1
  target=$2
- [[ "$file" == "$backups"/backup-* && -d "$file" ]] || fail 'Choose a managed backup directory'
  [[ "$target" =~ ^restore_drill_[a-z0-9_]{1,40}$ ]] || fail 'Restore into a new database named restore_drill_<name>'
+ verify_backup "$file" || fail 'Choose a complete managed backup with verified checksums'
  release=$(current "$base") || release=$bundle
- (cd "$file" && sha256sum --strict -c SHA256SUMS)
  admin_psql -c "CREATE DATABASE \"$target\" OWNER cunmeimei_migrate" >/dev/null
  ops "$release" restore-db "$file/database.dump" "$target"
  stage=$(mktemp -d "$backups/restored-files.XXXXXX")
@@ -624,11 +646,11 @@ uninstall(){
 action=${1:-install}
 case "$action" in
  --help|-h)
-  printf '%s\n' 'Usage: sudo bash install.sh [check|bootstrap|init-db|configure|install|deploy|activate-api|deploy-admin|admin-status|healthcheck|update [--apply-migrations]|configure-sms|sms-status|disable-sms|configure-map|map-status|rollback RELEASE_ID|backup|restore BACKUP_DIR restore_drill_NAME|uninstall --confirm]'
+  printf '%s\n' 'Usage: sudo bash install.sh [check|bootstrap|init-db|configure|install|deploy|activate-api|deploy-admin|admin-status|healthcheck|update [--apply-migrations]|configure-sms|sms-status|disable-sms|configure-map|map-status|rollback RELEASE_ID|backup|backup-status [BACKUP_DIR]|restore BACKUP_DIR restore_drill_NAME|uninstall --confirm]'
   exit 0;;
 esac
 ((EUID==0)) || fail 'Use sudo to run the production installer'
-if [[ "$action" != check && "$action" != healthcheck && "$action" != sms-status && "$action" != map-status && "$action" != admin-status ]]; then
+if [[ "$action" != check && "$action" != healthcheck && "$action" != sms-status && "$action" != map-status && "$action" != admin-status && "$action" != backup-status ]]; then
  exec 9>/run/lock/cunmeimei-deploy.lock
  flock -n 9 || fail 'Another Cunmeimei deployment action is active'
 fi
@@ -651,6 +673,7 @@ case "$action" in
  map-status) map_status;;
  rollback) rollback "${2:?Supply a release ID}";;
  backup) backup;;
+ backup-status) backup_status "${2:-}";;
  restore) restore "${2:?Supply a backup directory}" "${3:?Supply a new restore database name}";;
  uninstall) [[ ${2:-} == --confirm ]] || fail 'Use uninstall --confirm to stop and remove managed services'; uninstall;;
  *) fail 'Unknown action. Run install.sh --help.';;
