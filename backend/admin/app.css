@@ -428,3 +428,37 @@ button.metric-card:hover { border-color:#b58599; background:#fcf7fa; }
  #task-list .admin-table td:last-child { width:70px; }
  #task-list .admin-table td:last-child button { white-space:nowrap; font-size:12px; padding-inline:2px; }
 }
+
+.platform-metrics { grid-template-columns:repeat(6,minmax(0,1fr)); }
+.platform-summary { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.platform-summary .card { margin:0; }
+.queue-target { min-width:0; }
+.queue-target small { max-width:min(36vw,450px); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.queue-mobile { display:none; }
+.review-context { padding:8px 0 12px; border-bottom:1px solid var(--border); }
+.review-context p { overflow-wrap:anywhere; }
+.mini-review { margin-top:12px; }
+.mini-review-frame { width:min(100%,390px); padding:14px; margin-top:8px; border:1px solid var(--border); border-radius:6px; }
+.mini-review-frame .mini-review-header { margin:0 0 12px; padding-bottom:8px; border-bottom:1px solid var(--border); color:var(--brand-dark); font-weight:650; }
+.mini-review-frame img { display:block; max-width:100%; max-height:240px; object-fit:contain; border-radius:5px; margin-top:8px; }
+.mini-review-text { color:var(--ink); white-space:pre-wrap; }
+@media (max-width:1000px) {
+ .platform-metrics { grid-template-columns:repeat(3,minmax(0,1fr)); }
+ .platform-metrics > .metric-item:nth-child(n+4) { border-top:1px solid var(--border); }
+ .platform-metrics > .metric-item:nth-child(4) { border-left:0; }
+}
+@media (max-width:620px) {
+ .platform-summary { grid-template-columns:1fr; }
+ .queue-desktop { display:none; }
+ .queue-mobile { margin:0; padding:0; display:block; list-style:none; }
+ .queue-mobile li {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:4px 8px;
+  padding:8px 10px; border-top:1px solid var(--border);
+ }
+ .queue-mobile-body { grid-row:span 2; min-width:0; }
+ .queue-mobile-body strong { display:block; overflow-wrap:anywhere; }
+ .queue-mobile-body small { display:block; max-width:100%; }
+ .queue-mobile-flags { display:flex; justify-content:flex-end; gap:4px; }
+ .queue-mobile .secondary { min-height:30px; justify-self:end; border-color:transparent; color:var(--brand-dark); padding:3px 5px; }
+ .queue-mobile .priority-tag,.queue-mobile .queue-status { padding:1px 4px; font-size:11px; }
+}

@@ -30,9 +30,9 @@ function attachTrustPagination(repo,pool){repo.trustPages=async(opts,section)=>{
  repo.adminUserSummary=async(id,operations)=>{
   const {rows:[item]}=await pool.query(`SELECT id,name,status,"createdAt","wechatLinked","phoneVerified","maskedPhone",
     CASE WHEN $2::boolean THEN "riskLevel" END AS "riskLevel",
-    (SELECT count(*)::int FROM publications p WHERE p.user_id=u.id AND NOT p.is_test) AS publications,
+    CASE WHEN $2::boolean THEN (SELECT count(*)::int FROM publications p WHERE p.user_id=u.id AND NOT p.is_test) END AS publications,
     (SELECT count(*)::int FROM merchant_applications a WHERE a.user_id=u.id AND NOT a.is_test) AS applications,
-    (SELECT count(*)::int FROM booking_requests b WHERE b.user_id=u.id) AS bookings
+    CASE WHEN $2::boolean THEN (SELECT count(*)::int FROM booking_requests b JOIN service_catalog s ON s.id=b.service_id WHERE b.user_id=u.id AND NOT s.is_test) END AS bookings
    FROM (${queries.users}) u WHERE id=$1`,[id,operations]);
   return item?{...item,name:redact(item.name)}:null;
  };

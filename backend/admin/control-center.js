@@ -51,17 +51,39 @@ function waiting(seconds){
  return Math.max(0,Math.floor(Number(seconds)/60))+' 分钟';
 }
 function queueRows(root,items){
- table(root,['优先级','事项','区县','提交时间','等待','责任人','状态','操作'],items,item=>{
-  const rank=cell('span',item.priority<=1?'高':item.priority===2?'中':'低','priority-tag');
-  rank.dataset.level=item.priority<=1?'high':item.priority===2?'medium':'low';
-  const target=cell('div');
-  target.append(cell('strong',item.title||taskNames[item.kind]),cell('small',taskNames[item.kind],'muted'));
-  const current={needs_documents:'待补材料',delivery_issue:'履行异常',in_review:'初审中'}[item.metadata?.status];
-  const state=cell('span',item.overdue?'已逾期':current||'待处理','queue-status');
-  state.dataset.late=String(item.overdue);
-  return [rank,target,item.metadata?.district||'—',clock.format(new Date(item.createdAt)),waiting(item.waitingSeconds),item.assignee||'未认领',
-   state,button(actionLabels[item.kind]||'审核',()=>openTask(item.kind,item.id))];
- });
+ const stateNames={needs_documents:'待补材料',delivery_issue:'履行异常',in_review:'初审中',reviewing:'正在办理'};
+ const priority=item=>item.priority<=1?['高','high']:item.priority===2?['中','medium']:['低','low'];
+ const rank=item=>{
+  const [value,level]=priority(item),badge=cell('span',value,'priority-tag');
+  badge.dataset.level=level;return badge;
+ };
+ const state=item=>{
+  const badge=cell('span',stateNames[item.metadata?.status]||'待处理','queue-status');
+  badge.dataset.late=String(item.overdue);
+  if(item.overdue)badge.textContent+=' · 逾期';
+  return badge;
+ };
+ const action=item=>button(actionLabels[item.kind]||'审核',()=>openTask(item.kind,item.id));
+ function target(item){
+  const node=cell('div','','queue-target');
+  node.append(cell('strong',item.title||taskNames[item.kind]));
+  const source=taskNames[item.kind]+' · '+item.id.slice(-8);
+  const line=cell('small',source+(item.metadata?.summary?' · '+item.metadata.summary:''),'muted');
+  line.title=item.id;node.append(line);
+  return node;
+ }
+ const desktop=cell('div','','queue-desktop');
+ table(desktop,['优先级','事项 / 来源','区县','提交时间','等待','责任人','状态','操作'],items,item=>[
+  rank(item),target(item),item.metadata?.district||'—',clock.format(new Date(item.createdAt)),waiting(item.waitingSeconds),
+  item.assignee||'未认领',state(item),action(item)
+ ]);
+ const mobile=cell('ul','','queue-mobile');
+ for(const item of items){
+  const row=cell('li'),body=cell('div','','queue-mobile-body'),flags=cell('div','','queue-mobile-flags');
+  body.append(target(item),cell('small',[item.metadata?.district,item.assignee||'未认领',waiting(item.waitingSeconds)].filter(Boolean).join(' · '),'muted'));
+  flags.append(rank(item),state(item));row.append(body,flags,action(item));mobile.append(row);
+ }
+ root.append(desktop,mobile);
 }
 const queueViews={all:['',''],mine:['','mine'],high:['high',''],overdue:['overdue','']};
 function selectQueueView(focus,owner='',reset=false){
@@ -130,8 +152,13 @@ async function loadProjectCatalog(){
   if(session!==csrf||request.signal.aborted)return;
   root.replaceChildren();
   if(!data.items.length){workspaceNotice(root,'未找到匹配分类。');return;}
-  table(root,['编号','项目','行业 / 分组','开放状态','审核要求'],data.items,x=>[
-   x.id,x.name,x.categoryName+' / '+x.group,x.readiness?.label,x.publication?.reviewPolicy||x.readiness?.reason]);
+  table(root,['编号','项目','行业 / 分组','开放状态','审核要求','业务记录'],data.items,x=>[
+   x.id,x.name,x.categoryName+' / '+x.group,x.readiness?.label,x.publication?.reviewPolicy||x.readiness?.reason,
+   button('查看记录',()=>{
+    const workspace=x.community?'community-records':'information-records';
+    platformRecordProject=x.id;
+    activateWorkspace(workspace,true);
+   })]);
   paging.append(cell('span','共 '+data.total+' 项 · 第 '+data.page+' 页'));
   if(projectPage>1)paging.append(button('上一页',()=>{projectPage--;return loadProjectCatalog();}));
   if(projectPage*data.size<data.total)paging.append(button('下一页',()=>{projectPage++;return loadProjectCatalog();}));
@@ -143,14 +170,19 @@ async function openAdminUser(id){
  root.dataset.userId=id;
  workspaceNotice(root,'正在读取用户档案…');
  try{
-  const {item}=await api('/admin/api/trust/users/'+encodeURIComponent(id));
+  const {item,related=[]}=await api('/admin/api/trust/users/'+encodeURIComponent(id));
   if(session!==csrf||root.dataset.userId!==id)return;
   const card=cell('section','','card');
   card.append(cell('h3',item.name||'未设置昵称'),cell('p',item.id,'muted'));
   table(card,['项目','状态'],[['账号状态',userStates[item.status]],['注册时间',clock.format(new Date(item.createdAt))],
    ['微信',item.wechatLinked?'已关联':'未关联'],['手机号',item.phoneVerified?item.maskedPhone:'未验证'],
-   ['发布记录',item.publications],['商家申请',item.applications],['本人预约',item.bookings]],row=>row);
-  card.append(button('关闭档案',()=>{root.dataset.userId='';root.replaceChildren();}));
+   ['发布记录',item.publications],['商家申请',item.applications],['本人预约',item.bookings]].filter(([,value])=>value!=null),row=>row);
+  const tabs=cell('div','','workspace-tabs'),records=cell('div');
+  for(const kind of related)tabs.append(button(platformLabels[kind],()=>{
+   for(const control of tabs.children)control.setAttribute('aria-pressed',String(control.textContent===platformLabels[kind]));
+   return showPlatformRecords(records,kind,id);
+  }));
+  card.append(tabs,records,button('关闭档案',()=>{root.dataset.userId='';root.replaceChildren();}));
   root.replaceChildren(card);root.focus({preventScroll:true});root.scrollIntoView({block:'nearest'});
  }catch(error){if(session===csrf&&root.dataset.userId===id)workspaceNotice(root,error.message,()=>openAdminUser(id));}
 }
@@ -170,6 +202,9 @@ async function loadAnalytics(){
    ['期内社区与内容举报',data.reports],['期内提交且已办结的处置申诉',data.district?null:data.resolvedAppeals],
    ['发布审核通过率',data.decisions.reviewed?Math.round(data.decisions.approved/data.decisions.reviewed*100)+'%':'—'],
    ['发布至审核平均时长',data.decisions.averageHours==null?'—':data.decisions.averageHours+' 小时']];
+  if(data.charity)metrics.push(['公益项目',data.charity.projects],['期内公益办理',data.charity.requests],['期内公益参与',data.charity.participation]);
+  if(data.memorial)metrics.push(['有提交记录的纪念馆',data.memorial.submitted],['通过公开条件的纪念馆',data.memorial.publicApproved],['期内追思留言',data.memorial.comments]);
+  metrics.push(['期内登录会话',data.sessions],['期内预约',data.bookings]);
   for(const [label,value] of metrics){
    const card=cell('div','','card metric-card');
    card.append(cell('div',label,'muted'),cell('div',value??'未按地区归集','value'));grid.append(card);
@@ -198,7 +233,7 @@ async function loadSystemStatus(){
  try{
   const data=await api('/admin/api/system/status','GET',null,request.signal);
   if(request.signal.aborted||session!==csrf)return;
-  const checks=cell('section','','card'),features=cell('section','','card'),jobs=cell('section','','card');
+  const checks=cell('section','','card'),features=cell('section','','card'),jobs=cell('section','','card'),alerts=cell('section','','card');
   checks.append(cell('h2','第三方服务与系统状态'));
   const state=data.database==='ready'?'就绪':data.database==='unsupported'?'未接入':'检查失败';
   const services={wechat:'微信登录',sms:'阿里云短信',map:'腾讯地图',subscription:'微信订阅'};
@@ -223,6 +258,10 @@ async function loadSystemStatus(){
   if(data.maintenance?.jobs.length)table(jobs,['任务','最近成功','连续失败','最近异常'],data.maintenance.jobs,
    x=>[x.name,x.last_success_at?clock.format(new Date(x.last_success_at)):'—',x.failures,x.last_error_code||'—']);
   else jobs.append(cell('p',data.maintenance?'暂无运行记录':'无法读取维护记录','muted'));
+  alerts.append(cell('h2','待处理运行异常'));
+  if(data.maintenance?.alerts?.length)table(alerts,['任务','错误码','首次出现','最近更新'],data.maintenance.alerts,x=>[
+   x.job_name,x.code,shortDate(x.created_at),shortDate(x.updated_at)]);
+  else alerts.append(cell('p',data.maintenance?'暂无待处理运行异常':'异常记录暂不可读','muted'));
   const infrastructure=data.infrastructure,host=cell('section','','card');
   host.append(cell('h2','服务器维护'));
   const snapshot=infrastructure.operatorChecks;
@@ -231,7 +270,7 @@ async function loadSystemStatus(){
    ['运维快照',format(snapshot?.checkedAt)],['最近已校验备份',format(snapshot?.backupAt)],
    ['API 证书有效期至',format(snapshot?.apiCertificateUntil)],['管理站证书有效期至',format(snapshot?.adminCertificateUntil)]],x=>x);
   jobs.append(cell('p','真实服务送达与独立恢复演练在发布验收中单独记录。','muted'));
-  root.replaceChildren(cell('p','检查于 '+clock.format(new Date(data.asOf)),'muted'),checks,features,jobs,host);
+  root.replaceChildren(cell('p','检查于 '+clock.format(new Date(data.asOf)),'muted'),checks,features,jobs,alerts,host);
   el('workspace-environment').textContent=data.environment==='production'?'生产':'本地';
  }catch(error){if(session===csrf&&!request.signal.aborted)workspaceNotice(root,error.message,loadSystemStatus);}
 }
@@ -425,4 +464,274 @@ function setupAdminFollowups(){
  el('memorial-comment-filters').addEventListener('submit',event=>{
   event.preventDefault();loadMemorialComments(1);
  });
+}
+
+const platformDirectories={
+ 'information-records':'information','community-records':'community','merchant-register':'merchants',
+ 'service-records':'services','booking-records':'bookings','case-records':'cases','memorial-register':'memorials'
+};
+const platformLabels={information:'发布信息',community:'社区内容',merchants:'认证门店',services:'服务项目',
+ bookings:'预约记录',cases:'业务办理',reports:'举报记录',qualifications:'资质记录',memorials:'纪念馆'};
+const recordStates={active:'在用',suspended:'已暂停',draft:'草稿',pending:'待审核',published:'已发布',rejected:'未通过',closed:'已关闭',
+ pending_review:'待审核',disabled:'已停用',pending_confirm:'待确认',confirmed:'已确认',declined:'未受理',completed:'已完成',
+ cancelled:'已取消',expired:'已过期',open:'办理中',scheduled:'已约定',completion_pending:'待确认完成',cancel_pending:'待确认取消',
+ disputed:'争议中',resolved:'已处理',revoked:'已撤销',verified:'已核验',dismissed:'未采纳',removed:'已下架',
+ hidden:'已隐藏',none:'未申请',approved:'已通过',};
+const statuses={
+ information:['draft','pending','published','rejected','closed'],community:['draft','pending','published','rejected','closed'],
+ merchants:['active','suspended'],services:['draft','pending_review','published','disabled'],
+ bookings:['pending_confirm','confirmed','completed','declined','cancelled','expired'],
+ cases:['open','scheduled','completion_pending','cancel_pending','completed','cancelled','disputed','resolved'],
+ reports:['pending','rejected','resolved','dismissed','removed'],qualifications:['pending','verified','rejected','revoked'],
+ memorials:['draft','pending_review','published','rejected','hidden']
+};
+const shortDate=value=>value?clock.format(new Date(value)):'—';
+function destination(label,key){
+ return button(label,()=>activateWorkspace(key,true));
+}
+function showUserProfile(id){
+ activateWorkspace('trust-users',true);
+ return openAdminUser(id);
+}
+function showPublicationArchive(root,id){
+ const session=csrf,block=cell('div');
+ root.append(block);
+ return api('/admin/api/publication-records/'+encodeURIComponent(id)).then(records=>{
+  if(session===csrf&&block.isConnected)renderPublicationRecords(block,records);
+ }).catch(error=>{if(session===csrf&&block.isConnected)workspaceNotice(block,error.message);});
+}
+function renderTaskContext(root,task){
+ const x=task.context;
+ if(!x)return;
+ const context=cell('div','','review-context'),facts=[
+  ['事项编号',task.id],['来源',taskNames[task.kind]],['区县',x.district],
+  ['行业项目',x.project?[x.project.category,x.project.name,x.project.id].join(' · '):null],
+  [x.publisher?.role||'发布人',x.publisher?x.publisher.name||x.publisher.id:null],['关联商家',x.merchant?.name]
+ ];
+ for(const [label,value] of facts)if(value)context.append(cell('p',label+' · '+value,'muted'));
+ const actions=cell('div','','actions');
+ if(x.publisher)actions.append(button('查看用户档案',()=>showUserProfile(x.publisher.id)));
+ if(x.merchant?.applicationId)actions.append(button('查看入驻档案',()=>openMerchantIntake(x.merchant.applicationId)));
+ actions.append(button('审核历史',()=>{
+  el('workbench-history').open=true;el('history-kind').value=task.kind;el('history-id').value=task.id;
+  el('history-filters').requestSubmit();el('workbench-history').scrollIntoView({block:'center'});
+ }));
+ context.append(actions);
+ const p=x.preview;
+ if(p){
+  const preview=cell('details','','mini-review'),frame=cell('section','','mini-review-frame');
+  frame.append(cell('p','村美美', 'mini-review-header'),cell('h3',p.title));
+  const meta=[p.placement==='ad'?'广告':null,p.district,p.price,p.source].filter(Boolean);
+  if(meta.length)frame.append(cell('p',meta.join(' · '),'muted'));
+  if(p.text)frame.append(cell('p',p.text,'mini-review-text'));
+  for(const id of p.imageIds){
+   const image=cell('img');image.src='/admin/api/media/'+encodeURIComponent(id);image.alt='待审内容图片';image.loading='lazy';
+   frame.append(image);
+  }
+  preview.append(cell('summary','小程序内容预览'),frame);
+  context.append(preview);
+ }
+ root.append(context);
+}
+
+function viewPlatformRecord(root,item,kind,refresh){
+ const session=csrf,m=item.metadata,actions=cell('div','','actions');
+ root.replaceChildren(cell('h3',item.title||platformLabels[kind]),cell('p','编号 · '+item.id,'muted'));
+ const facts=[
+  ['办理状态',recordStates[item.status]||item.status],['区县',item.district],['分类编号',item.project],
+  ['商家',m.merchant],['预约时间',m.requestedAt?shortDate(m.requestedAt):null],
+  ['取消原因',m.cancellation==='industry_source_unavailable'?'原服务暂停':m.cancellation],
+  ['资质状态',m.current===undefined?null:m.current?'有效':'暂停或待补核'],
+  ['有效期至',m.validUntil?shortDate(m.validUntil):null],
+  ['展示状态',m.public===undefined?null:m.public?'可展示':'未展示'],
+  ['成员授权',m.members],['待审留言',m.comments],['待处理争议',m.reports],
+  ['公开审核',m.publicState===undefined?null:recordStates[m.publicState]||m.publicState]
+ ].filter(([,value])=>value!==null&&value!==undefined&&value!=='');
+ table(root,['项目','当前记录'],facts,row=>row);
+ if(item.userId)actions.append(button(kind==='reports'?'查看提交人档案':'查看用户档案',()=>showUserProfile(item.userId)));
+ if(m.applicationId)actions.append(button('入驻与资质档案',()=>openMerchantIntake(m.applicationId)));
+ if(['information','community','services'].includes(kind))actions.append(button('发布及处理档案',()=>showPublicationArchive(root,item.id)));
+ if(item.status==='pending'&&['publication','industry'].includes(item.source)||item.status==='pending_review'&&item.source==='service')
+  actions.append(button('进入审核管理',()=>openTask(item.source,item.id)));
+ if(['information','community'].includes(kind)&&item.status==='published')actions.append(button('下架信息',async()=>{
+  const reason=await adminPrompt('填写已核实的下架原因，至少8字，勿填写证件号码或手机号');
+  if(!reason||csrf!==session||!root.isConnected||!await adminConfirm('确认下架当前版本，并通知发布人查看办理结果？'))return;
+  await api('/admin/api/emergency-remove','POST',{id:item.id,reason,revision:item.revision});
+  notify('已下架信息');
+  await refresh();
+ },true));
+ if(kind==='services'&&m.entryId)actions.append(button('关联行业原单',async()=>{
+  activateWorkspace('workflow-console',true);await openWorkflowRecord('industry',m.entryId);
+ }));
+ if(kind==='services'&&item.status==='published'&&m.merchantId&&!m.entryId&&currentAdminAccount)actions.append(button('暂停服务展示',async()=>{
+  const reason=await adminPrompt('填写暂停展示原因，至少8字，勿填写证件或手机号');
+  if(!reason||csrf!==session||!root.isConnected||!await adminConfirm('暂停后取消公开展示；恢复展示需要按原流程重新提交和审核。确认暂停？'))return;
+  await api('/admin/api/platform/services/'+encodeURIComponent(item.id)+'/pause','POST',{reason,revision:item.revision});
+  notify('服务已暂停展示');
+  await refresh();
+ },true));
+ if(kind==='bookings'){
+  if(m.serviceId)actions.append(button('预约对应服务档案',()=>showPublicationArchive(root,m.serviceId)));
+  const timeline=cell('details'),history=cell('div');
+  timeline.append(cell('summary','预约通知记录'),history);
+  timeline.addEventListener('toggle',async()=>{
+   if(!timeline.open)return;
+   workspaceNotice(history,'正在读取通知…');
+   try{
+    const data=await api('/admin/api/platform/bookings/'+encodeURIComponent(item.id)+'/history');
+    if(csrf!==session||!history.isConnected)return;
+    history.replaceChildren();
+    if(data.items.length)table(history,['时间','通知','内容'],data.items,x=>[shortDate(x.createdAt),x.title,x.body]);
+    else workspaceNotice(history,'此预约尚无保留的通知记录。');
+   }catch(error){if(csrf===session&&history.isConnected)workspaceNotice(history,error.message);}
+  });
+  root.append(timeline);
+ }
+ if(kind==='cases'||m.caseId)actions.append(button('查看办理过程',async()=>{
+  activateWorkspace('workflow-console',true);await openWorkflowRecord('businesscase',m.caseId||item.id);
+ }));
+ if(kind==='reports')actions.append(button('打开举报原单',()=>reportDirectory.open(item.id)));
+ if(kind==='qualifications'&&item.source==='industrycredential')actions.append(button('核验档案',async()=>{
+  activateWorkspace('workflow-console',true);await openWorkflowRecord('industrycredential',item.id);
+ }));
+ if(kind==='memorials'){
+  const detail=cell('div');
+  actions.append(button('查看提交资料与审核记录',()=>memorialDetail(detail,item.id,false,refresh)));
+  root.append(detail);
+ }
+ root.append(actions);
+}
+function showPlatformRecords(root,kind,userId='',initialProject=''){
+ const session=csrf,path='/admin/api/platform/records/'+kind;
+ const form=cell('form','','task-filters'),output=cell('div'),detail=cell('div','','directory-detail');
+ const qField=accountField(form,'搜索',cell('input'));qField.type='search';qField.placeholder='名称或完整编号';qField.maxLength=80;
+ const state=accountField(form,'状态',cell('select'));
+ state.append(new Option('全部状态',''));
+ for(const key of statuses[kind])state.append(new Option(recordStates[key],key));
+ const hasClassification=['information','community','services','cases','qualifications'].includes(kind);
+ let project;
+ if(hasClassification){
+  project=accountField(form,'分类编号',cell('input'));project.maxLength=16;project.placeholder='全部分类';project.value=initialProject;
+ }
+ const submit=cell('button','查询');submit.type='submit';form.append(submit);
+ root.replaceChildren(form,output,detail);
+ let generation=0;
+ async function load(page){
+  const version=++generation,live=()=>csrf===session&&root.isConnected&&version===generation;
+  const params=new URLSearchParams({q:qField.value.trim(),status:state.value,page});
+  if(project?.value.trim())params.set('project',project.value.trim().toUpperCase());
+  if(userId)params.set('userId',userId);
+  detail.replaceChildren();workspaceNotice(output,'正在查询…');
+  try{
+   const data=await api(path+'?'+params);
+   if(!live())return;
+   if(page>1&&!data.items.length)return load(page-1);
+   output.replaceChildren();
+   if(data.items.length)table(output,['名称','编号','区县 / 分类','状态','创建时间','操作'],data.items,x=>[
+    x.title||platformLabels[kind],x.id,[x.district,x.project].filter(Boolean).join(' · '),
+    (recordStates[x.status]||x.status)+(x.metadata.expired&&x.status==='published'?' · 已到期':''),
+    shortDate(x.createdAt),button('详情',()=>{
+     viewPlatformRecord(detail,x,kind,()=>load(page));detail.scrollIntoView({block:'nearest'});
+    })
+   ]);
+   else workspaceNotice(output,'暂无符合条件的'+platformLabels[kind]+'。');
+   followupPages(output,page,data.hasMore,load);
+  }catch(error){if(live())workspaceNotice(output,error.message,()=>load(page));}
+ }
+ form.addEventListener('submit',event=>{event.preventDefault();load(1);});
+ return load(1);
+}
+
+let overviewGeneration=0;
+async function loadPlatformOverview(){
+ const root=el('platform-overview'),session=csrf,version=++overviewGeneration;
+ workspaceNotice(root,'正在读取平台数据…');
+ const [analytics,queue,system]=await Promise.allSettled([
+  canAdmin('analytics')?api('/admin/api/analytics?days=7'):null,api('/admin/api/workbench?size=1'),
+  canAdmin('system')?api('/admin/api/system/status'):null
+ ]);
+ if(csrf!==session||version!==overviewGeneration)return;
+ const cards=cell('section','','metric-strip platform-metrics'),stats=analytics.value;
+ const values=stats?[
+  ['累计注册用户',stats.registeredUsers],['有效入驻商家',stats.verifiedMerchants],
+  ['已发布信息',stats.publishedPublications],['近7日登录会话',stats.sessions],
+  ['近7日预约',stats.bookings],['近7日发布审核结论',stats.decisions.reviewed]
+ ]:[];
+ if(values.length)for(const [label,value] of values){
+  const item=cell('div',label,'metric-item');item.append(cell('span',value,'value'));cards.append(item);
+ }
+ root.replaceChildren();
+ if(values.length)root.append(cards);
+ if(analytics.status==='rejected')root.append(cell('p','平台统计读取失败，请刷新后重试。','muted'));
+ if(stats){
+  const trend=cell('section','','card');trend.append(cell('h2','近7日业务趋势'));
+  table(trend,['日期','登录会话','发布信息','商家申请','预约'],stats.daily,row=>[row.date,row.sessions,row.publications,row.applications,row.bookings]);
+  trend.append(cell('p','登录会话按留存记录统计。当前未采集独立页面访问量。','muted'),destination('查看数据统计','data-center'));
+  root.append(trend);
+ }
+ const summary=cell('div','','platform-summary');
+ const review=cell('section','','card'),health=cell('section','','card');
+ review.append(cell('h2','待审核事项'));
+ if(queue.value){
+  const q=queue.value.summary;
+  review.append(cell('p','待处理 '+q.count+' · 高风险 '+q.high+' · 已逾期 '+q.overdue));
+ }else review.append(cell('p','暂时无法读取当前待办。'));
+ review.append(destination('进入审核管理','audit-center'));
+ health.append(cell('h2','平台运行'));
+ if(system.value){
+  const x=system.value;
+  health.append(cell('p','数据库 '+(x.database==='ready'?'就绪':'待核对')+' · '+(x.migration?.slice(0,3)||'迁移未知')+' · 待处理运行告警 '+(x.maintenance?.alerts?.length??'待核对')));
+  health.append(destination('查看系统状态','system-status'));
+ }else health.append(cell('p',system.status==='rejected'?'运行状态读取失败。':'已连接管理后台。'));
+ summary.append(review,health);root.append(summary);
+}
+async function loadMessageOverview(){
+ const root=el('message-overview-body'),session=csrf;
+ workspaceNotice(root,'正在读取消息统计…');
+ try{
+  const data=await api('/admin/api/platform/messages');
+  if(session!==csrf)return;
+  const note=cell('p','最近 '+data.days+' 日 · 微信订阅 '+(data.integrations.wechat?'已配置':'未配置')+' · 阿里云短信 '+(data.integrations.sms?'已配置':'未配置'),'muted');
+  root.replaceChildren(note);
+  if(data.items.length)table(root,['消息来源','站内记录','已读','微信接口接受','微信接口拒绝','发送中或未知'],data.items,
+   x=>[x.kind,x.inbox,x.read,x.sent,x.rejected,x.pending]);
+  else root.append(cell('p','统计周期内暂无消息记录。','muted'));
+  root.append(cell('p','微信接口接受表示服务已受理。手机端实际收到的结果以真机验收为准。','muted'),cell('h2','短信验证码办理记录'));
+  const purposes={signin:'登录验证',bind:'绑定验证',change_old:'换号前验证'};
+  const delivery={sending:'请求中',sent:'供应商接受',unknown:'结果未知',failed:'请求失败',superseded:'已替换',consumed:'已核销',locked:'校验次数已满'};
+  if(data.sms.length)table(root,['用途','目前状态','数量'],data.sms,x=>[purposes[x.purpose]||x.purpose,delivery[x.state]||x.state,x.total]);
+  else root.append(cell('p','统计周期内暂无短信验证记录。','muted'));
+ }catch(error){if(session===csrf)workspaceNotice(root,error.message,loadMessageOverview);}
+}
+function loadPlatformAudit(){
+ const session=csrf,root=el('system-audit-body'),form=cell('form','','task-filters'),output=cell('div');
+ const q=accountField(form,'检索操作',cell('input'));q.type='search';q.placeholder='动作或完整对象编号';q.maxLength=80;
+ const submit=cell('button','查询');submit.type='submit';form.append(submit);root.replaceChildren(form,output);
+ let generation=0;
+ async function load(page){
+  const version=++generation;
+  workspaceNotice(output,'正在读取操作记录…');
+  try{
+   const data=await api('/admin/api/platform/audit?'+new URLSearchParams({q:q.value.trim(),page}));
+   if(session!==csrf||version!==generation||!output.isConnected)return;
+   output.replaceChildren();
+   if(data.items.length)table(output,['时间','事件','对象','编号','管理员'],data.items,x=>[
+    shortDate(x.createdAt),x.action,x.kind,x.targetId,x.actor||'系统或历史记录']);
+   else workspaceNotice(output,'当前没有符合条件的操作记录。');
+   followupPages(output,page,data.hasMore,load);
+  }catch(error){if(session===csrf&&version===generation)workspaceNotice(output,error.message,()=>load(page));}
+ }
+ form.addEventListener('submit',event=>{event.preventDefault();load(1);});
+ return load(1);
+}
+let platformRecordProject='';
+function loadPlatformWorkspace(key){
+ if(key==='platform-home')return loadPlatformOverview();
+ if(key==='message-overview')return loadMessageOverview();
+ if(key==='system-audit')return loadPlatformAudit();
+ if(Object.hasOwn(platformDirectories,key)){
+  const project=platformRecordProject;
+  platformRecordProject='';
+  return showPlatformRecords(el(key+'-body'),platformDirectories[key],'',project);
+ }
 }

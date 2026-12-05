@@ -243,6 +243,7 @@ function createPgRepository(connectionString, options={}){
  require('./review-workbench').attachWorkbench(trusted,pool);
  require('./admin-followups').attachAdminFollowups(trusted,pool);
  require('./admin-insights').attach(trusted,pool);
+ require('./admin-platform').attach(trusted,pool);
  require('./report-records').attach(trusted,pool);
  require('./admin-merchant-intake').attach(trusted,pool);
  require('./points-repository').attachPoints(trusted,pool);

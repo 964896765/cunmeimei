@@ -50,7 +50,7 @@ async function openTask(kind,id){
  const session=csrf,generation=++taskDetailGeneration;
  const task=await api('/admin/api/workbench/'+kind+'/'+id),root=el('task-detail');
  if(session!==csrf||generation!==taskDetailGeneration)return;
- if(!['review-workbench','audit-center'].includes(activeWorkspace))activateWorkspace('audit-center',true);
+ if(activeWorkspace!=='audit-center')activateWorkspace('audit-center',true);
  root.replaceChildren();
  const heading=cell('div','','task-detail-heading');
  heading.append(cell('h3',taskNames[kind]+' · '+task.title),button('关闭',()=>root.replaceChildren()));
@@ -65,6 +65,7 @@ async function openTask(kind,id){
  }
  if(currentAdminAccount&&canRole('superadmin'))coordination.append(button('转交待办',()=>transferReviewTask(coordination,task)));
  root.append(heading,coordination);
+ renderTaskContext(root,task);
  root.focus?.({preventScroll:true});
  root.scrollIntoView({block:'start'});
  const d=task.detail||{};
@@ -189,10 +190,10 @@ function cell(tag,t,cls){const e=document.createElement(tag);e.textContent=t==nu
 function button(label,callback,danger=false){const b=cell('button',label,danger?'danger':'secondary');b.type='button';b.addEventListener('click',async()=>{b.disabled=true;try{await callback();}catch(e){notify(e.message);}finally{b.disabled=false;}});return b;}
 function row(root,title,subtitle,details){const card=cell('div','','item');card.append(cell('strong',title));card.append(cell('p',subtitle,'muted'));if(details)card.append(cell('p',details));root.append(card);return card;}
 function renderItems(rootId,entries,render){const root=el(rootId);root.replaceChildren();if(!entries.length){root.append(cell('p','暂无待处理记录','muted'));return;}entries.forEach(x=>render(root,x));}
-const defaultWorkspace='review-workbench';
+const defaultWorkspace='platform-home';
 let activeWorkspace='';
 const workspaceAliases={
- 'charity':'charity-console','publication-record-search':'publications','services':'publications',
+ 'review-workbench':'audit-center','charity':'charity-console','publication-record-search':'publications','services':'publications',
  'merchant-renewals':'trust-qualifications','trust-appeals':'report-directory','points-rules':'workflow-console'
 };
 function toggleWorkspaceMenu(open,explicit=false){
@@ -230,7 +231,7 @@ function activateWorkspace(requested,navigate=false){
  }
  const panels=[...document.querySelectorAll('[data-workspace]')];
  for(const panel of panels)panel.hidden=panel.dataset.workspace!==panelKey;
- el('workbench-title').textContent=target==='audit-center'?'审核中心':'工作台';
+ el('workbench-title').textContent='审核管理';
  el('workbench-history').hidden=target!=='audit-center';
  if(changed&&target==='data-center')loadAnalytics();
  if(changed&&target==='system-status')loadSystemStatus();
@@ -241,6 +242,7 @@ function activateWorkspace(requested,navigate=false){
  if(changed&&target==='memorial-comments')loadMemorialComments();
  if(changed&&target==='review-rechecks')loadRechecks();
  if(changed&&target==='admin-inbox')loadAdminInbox();
+ if(changed)loadPlatformWorkspace(target);
  el('workspace-name').textContent=document.querySelector('[data-workspace-group][aria-current]')?.getAttribute('aria-label')||selected.textContent.trim();
  const primary=el(target);
  if(primary?.tagName==='DETAILS'&&!primary.hidden)primary.open=true;
@@ -657,7 +659,7 @@ async function reload(){
   'home-console':()=>loadHomeConsole(), 'workflow-console':()=>loadWorkflowConsole(), 'memorial-console':()=>loadMemorialConsole(),
   'memorial-comments':()=>loadMemorialComments(), 'review-rechecks':()=>loadRechecks(), 'admin-inbox':()=>loadAdminInbox()};
  refreshAdminInboxCount();
- const results=await Promise.allSettled([loadTasks(),reloadBusinessSections(),specialty[activeWorkspace]?.()]);
+ const results=await Promise.allSettled([loadTasks(),reloadBusinessSections(),specialty[activeWorkspace]?.(),loadPlatformWorkspace(activeWorkspace)]);
  if(results[1].status==='rejected')notify(results[1].reason.message);
 }
 async function reloadBusinessSections(){

@@ -614,12 +614,28 @@ function createApp({repo,areas,charityEnabled=false,charityPublicDisclosure=fals
    if(!repo.reviewHistory)fail(503,'DATABASE_REQUIRED','审核档案需要持久化数据库');
    return json(res,200,{items:await repo.reviewHistory(url.searchParams.get('kind'),url.searchParams.get('id'),session)});
   }
+  if(m==='POST'&&/^\/admin\/api\/platform\/services\/[0-9a-f-]{36}\/pause$/i.test(p)){
+   const session=admin(req,true),id=p.split('/')[5],v=await body(req);
+   if(!session.accountId)fail(403,'ADMIN_ACCOUNT_REQUIRED','请使用个人管理员账号');
+   if(!repo.pausePlatformService)fail(503,'DATABASE_REQUIRED','服务运营需要持久化数据库');
+   if(!Number.isSafeInteger(v.revision)||v.revision<0)fail(400,'REVIEW_VERSION_REQUIRED','请读取服务最新版本');
+   return json(res,200,await repo.pausePlatformService(id,v.revision,require('./trust-policy').note(v.reason),session));
+  }
+  if(m==='GET'&&p.startsWith('/admin/api/platform/')){
+   const session=admin(req);
+   if(!repo.adminPlatformRecords)fail(503,'DATABASE_REQUIRED','管理记录需要持久化数据库');
+   if(p.endsWith('/messages'))return json(res,200,{...await repo.adminMessageSummary(),
+    integrations:{wechat:!!wechatSubscriptions,sms:!!smsAuth}});
+   if(p.endsWith('/audit'))return json(res,200,await repo.adminPlatformAudit(url.searchParams,session));
+   if(p.endsWith('/history'))return json(res,200,await repo.adminBookingHistory(p.split('/')[5]));
+   return json(res,200,await repo.adminPlatformRecords(p.split('/').at(-1),url.searchParams,session));
+  }
   if(m==='GET'&&p==='/admin/api/analytics'){
    const session=admin(req);
    if(!repo.adminAnalytics)fail(503,'DATABASE_REQUIRED','数据中心需要持久化数据库');
    const insights=require('./admin-insights'),options=insights.options(url.searchParams);
    if(options.format==='csv'&&!session.accountId)fail(403,'ADMIN_FORBIDDEN','导出需要个人管理员账号');
-   const data=await repo.adminAnalytics({...options,production});
+   const data=await repo.adminAnalytics({...options,production,permissions:session.permissions});
    if(options.format==='csv'){
     await repo.recordAnalyticsExport(session.accountId,data.days,data.daily.length);
     res.writeHead(200,{'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="cunmeimei-daily-operations.csv"',
@@ -643,7 +659,9 @@ function createApp({repo,areas,charityEnabled=false,charityPublicDisclosure=fals
      charityDisclosure:charityPublicDisclosure,memorialPublic:memorialPublicEnabled,devLogin:!production&&allowDevLogin}});
   }
   if(m==='GET'&&p==='/admin/api/workbench'){const session=admin(req);if(!repo.reviewWorkbench)fail(503,'DATABASE_REQUIRED','统一待办需要持久化数据库');return json(res,200,await repo.reviewWorkbench({...require('./review-workbench').queryOptions(url.searchParams),role:session.role,permissions:session.permissions,accountId:session.accountId}));}
-  if(m==='POST'&&p==='/admin/api/emergency-remove'){const session=admin(req,true),v=await body(req);if(!uuid(v.id))fail(400,'INVALID_ID','信息编号无效');const reason=require('./trust-policy').note(v.reason);return json(res,200,await repo.emergencyRemove(v.id,reason,session.role));}
+  if(m==='POST'&&p==='/admin/api/emergency-remove'){const session=admin(req,true),v=await body(req);if(!uuid(v.id))fail(400,'INVALID_ID','信息编号无效');const reason=require('./trust-policy').note(v.reason);
+   if(v.revision!==undefined&&(!Number.isSafeInteger(v.revision)||v.revision<1))fail(400,'REVIEW_VERSION_REQUIRED','请读取信息最新版本');
+   return json(res,200,await repo.emergencyRemove(v.id,reason,session.role,{revision:v.revision,accountId:session.accountId||null}));}
   if(m==='GET'&&p==='/admin/api/queue'){
    const session=admin(req),options={excludeTest:production},r=await repo.queue(options),operator=session.permissions.includes('operations');
    if(repo.maskMerchantQueue)r.merchantApplications=await repo.maskMerchantQueue(r.merchantApplications||[],session.role);

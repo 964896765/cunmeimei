@@ -35,16 +35,18 @@ async function infrastructureStatus(production){
 }
 
 function attach(repo,pool){
- repo.adminAnalytics=async({days,district,production})=>{
+ repo.adminAnalytics=async({days,district,production,permissions=[]})=>{
   const {rows:[result]}=await pool.query(`
    WITH period AS (
     SELECT (now() AT TIME ZONE 'Asia/Shanghai')::date AS last_day,
      ((now() AT TIME ZONE 'Asia/Shanghai')::date-($1::int-1))::timestamp AT TIME ZONE 'Asia/Shanghai' AS start
-   ), active_users AS (
-    SELECT u.id,u.created_at FROM app_users u WHERE u.status='active'
-     AND (NOT $3::boolean OR EXISTS(SELECT 1 FROM app_identities i WHERE i.user_id=u.id AND i.provider='wechat_miniapp'))
-   ), events AS (
+   ), registered_users AS (
+    SELECT u.id,u.created_at,u.status FROM app_users u WHERE
+     NOT $3::boolean OR EXISTS(SELECT 1 FROM app_identities i WHERE i.user_id=u.id AND i.provider='wechat_miniapp')
+   ), active_users AS (SELECT id,created_at FROM registered_users WHERE status='active'), events AS (
     SELECT 'users' AS metric,u.created_at FROM active_users u,period WHERE $2='' AND u.created_at>=period.start
+    UNION ALL SELECT 'sessions',s.created_at FROM app_sessions s JOIN registered_users u ON u.id=s.user_id,period
+      WHERE $2='' AND s.created_at>=period.start
     UNION ALL SELECT 'publications',p.created_at FROM publications p,period
      WHERE NOT p.is_test AND p.created_at>=period.start AND ($2='' OR p.district=$2)
     UNION ALL SELECT 'applications',a.created_at FROM merchant_applications a,period
@@ -60,7 +62,8 @@ function attach(repo,pool){
      count(*) FILTER(WHERE metric='publications')::int AS publications,
      count(*) FILTER(WHERE metric='applications')::int AS applications,
      count(*) FILTER(WHERE metric='services')::int AS services,
-     count(*) FILTER(WHERE metric='bookings')::int AS bookings
+     count(*) FILTER(WHERE metric='bookings')::int AS bookings,
+     count(*) FILTER(WHERE metric='sessions')::int AS sessions
     FROM events GROUP BY 1
    ), decisions AS (
     SELECT count(*)::int AS reviewed,count(*) FILTER(WHERE a.action='published')::int AS approved,
@@ -71,6 +74,22 @@ function attach(repo,pool){
    )
    SELECT now() AS "asOf",
     (SELECT CASE WHEN $2='' THEN count(*)::int END FROM active_users) AS users,
+    (SELECT CASE WHEN $2='' THEN count(*)::int END FROM registered_users) AS "registeredUsers",
+    (SELECT CASE WHEN $2='' THEN coalesce(sum(sessions),0)::int END FROM daily) AS sessions,
+    (SELECT coalesce(sum(publications),0)::int FROM daily) AS "newPublications",
+    (SELECT coalesce(sum(applications),0)::int FROM daily) AS "newMerchantApplications",
+    (SELECT coalesce(sum(bookings),0)::int FROM daily) AS bookings,
+    CASE WHEN $4::boolean AND $2='' THEN jsonb_build_object(
+      'projects',(SELECT count(*)::int FROM charity_projects),
+      'requests',(SELECT count(*)::int FROM charity_requests r,period WHERE r.created_at>=period.start),
+      'participation',(SELECT count(*)::int FROM charity_participations c,period WHERE c.created_at>=period.start)
+    ) END AS charity,
+    CASE WHEN $5::boolean AND $2='' THEN jsonb_build_object(
+      'submitted',(SELECT count(*)::int FROM memorial_halls h WHERE h.status<>'deleted'
+       AND EXISTS(SELECT 1 FROM memorial_submissions a WHERE a.hall_id=h.id)),
+      'publicApproved',(SELECT count(*)::int FROM public_memorial_eligibility),
+      'comments',(SELECT count(*)::int FROM memorial_comments c,period WHERE c.created_at>=period.start)
+    ) END AS memorial,
     (SELECT CASE WHEN $2='' THEN count(DISTINCT s.user_id)::int END FROM app_sessions s
      JOIN active_users u ON u.id=s.user_id,period WHERE s.created_at>=period.start) AS "signedInUsers",
     (SELECT count(*)::int FROM publications p WHERE NOT p.is_test AND p.status='published'
@@ -86,9 +105,10 @@ function attach(repo,pool){
     (SELECT row_to_json(decisions) FROM decisions) AS decisions,
     (SELECT jsonb_agg(jsonb_build_object('date',to_char(p.last_day-d.n,'YYYY-MM-DD'),
       'users',CASE WHEN $2='' THEN coalesce(x.users,0) END,'publications',coalesce(x.publications,0),
-      'applications',coalesce(x.applications,0),'services',coalesce(x.services,0),'bookings',coalesce(x.bookings,0))
+      'applications',coalesce(x.applications,0),'services',coalesce(x.services,0),'bookings',coalesce(x.bookings,0),
+      'sessions',CASE WHEN $2='' THEN coalesce(x.sessions,0) END)
       ORDER BY d.n DESC) FROM period p CROSS JOIN generate_series(0,$1::int-1) d(n)
-      LEFT JOIN daily x ON x.day=p.last_day-d.n) AS daily`,[days,district,production]);
+      LEFT JOIN daily x ON x.day=p.last_day-d.n) AS daily`,[days,district,production,permissions.includes('charity'),permissions.includes('operations')]);
   return {days,district,timeZone:'Asia/Shanghai',...result};
  };
  repo.recordAnalyticsExport=(accountId,days,rows)=>pool.query(`INSERT INTO admin_audit_events(action,target_type,target_id,notes,admin_account_id)

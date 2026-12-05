@@ -39,6 +39,7 @@ async function trustRoutes({req,res,p,m,url,repo,user,admin,body,json,phoneVerif
   admin(req);
   const catalog=require('../../miniprogram/utils/classification-contract'),{modeFor}=require('./category-contracts');
   const workflows=require('../../miniprogram/utils/industry-workflows'),{state}=require('../../miniprogram/utils/publication-readiness');
+  const {isForumProject,practicalInformationProjectIds}=require('../../miniprogram/utils/product-scope');
   const categories=await repo.listCategories();
   const paged=url.searchParams.has('page'),page=Number(url.searchParams.get('page')||1),q=text(url.searchParams.get('q')||'',80).toLowerCase();
   if(!Number.isSafeInteger(page)||page<1||page>100||q&&!paged)fail('INVALID_CATALOG_PAGE','分类查询条件无效');
@@ -46,7 +47,7 @@ async function trustRoutes({req,res,p,m,url,repo,user,admin,body,json,phoneVerif
   const selected=paged?filtered.slice((page-1)*25,page*25):filtered;
   const features={industryWorkflows:!!repo.saveIndustryEntry,forumPublishing:!!repo.saveIndustryEntry,publishingApproved:!production||repo.trustOptions?.publishApproved===true};
   json(res,200,{version:catalog.source.version,...(paged?{page,size:25,total:filtered.length}:{}),items:selected.map(x=>({id:x.id,name:x.name,categoryName:x.categoryName,group:x.group,
-   mode:modeFor(x.publication.policy),publication:catalog.publicationFor(x.id),workflow:workflows.workflow(x.id),readiness:state(x.id,categories,features)}))});
+   mode:modeFor(x.publication.policy),community:isForumProject(x.id)||practicalInformationProjectIds.includes(x.id),publication:catalog.publicationFor(x.id),workflow:workflows.workflow(x.id),readiness:state(x.id,categories,features)}))});
   return true;
  }
  if(m==='GET'&&/^\/admin\/api\/trust\/classification\/C\d{2}G\d{2}S\d{2}$/.test(p)){
@@ -72,7 +73,7 @@ async function trustRoutes({req,res,p,m,url,repo,user,admin,body,json,phoneVerif
   if(!repo.adminUserSummary)fail('DATABASE_REQUIRED','用户档案需要持久化数据库',503);
   const item=await repo.adminUserSummary(id,session.permissions.includes('operations'));
   if(!item)fail('NOT_FOUND','该用户不存在',404);
-  return json(res,200,{item}),true;
+  return json(res,200,{item,related:require('./admin-platform').typesFor(session.permissions).filter(x=>!['memorials','services'].includes(x))}),true;
  }
 
  if(/^\/admin\/api\/trust\/users\/[0-9a-f-]{36}\/qualification$/i.test(p)&&m==='GET'){
