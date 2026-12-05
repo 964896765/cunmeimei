@@ -27,6 +27,11 @@ function attachMaintenance(repo,pool){
     await c.query('INSERT INTO maintenance_jobs(name,started_at) VALUES($1,now()) ON CONFLICT(name) DO UPDATE SET started_at=now(),finished_at=NULL',[name]);
     try{
      const detail=await execute();
+     if(detail?.deferResolution){
+      await c.query('UPDATE maintenance_jobs SET finished_at=now() WHERE name=$1',[name]);
+      results[name]={skipped:true,reason:'awaiting_recovery_samples'};
+      continue;
+     }
      await c.query("UPDATE maintenance_jobs SET finished_at=now(),last_success_at=now(),failures=0,last_error_code='' WHERE name=$1",[name]);
      await c.query("UPDATE operational_alerts SET status='resolved',updated_at=now() WHERE job_name=$1 AND status='pending'",[name]);
      results[name]={ok:true,...detail};

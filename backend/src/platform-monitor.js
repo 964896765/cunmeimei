@@ -20,8 +20,9 @@ function requestMonitor(now=Date.now){
   trim(minute);
   const rows=minutes.get(minute)||new Map();
   const key=event.scope||event.surface;
-  const row=rows.get(key)||{requests:0,errors:0,aborted:0,slow:0,ms:0};
+  const row=rows.get(key)||{requests:0,successful:0,errors:0,aborted:0,slow:0,ms:0};
   row.requests++;
+  if(event.status>=200&&event.status<400&&event.outcome==='finished')row.successful++;
   if(event.status>=500)row.errors++;
   if(event.outcome==='aborted')row.aborted++;
   if(event.durationMs>=1000)row.slow++;
@@ -32,7 +33,7 @@ function requestMonitor(now=Date.now){
   trim(Math.floor(now()/60000));
   const totals=new Map();
   for(const minute of minutes.values())for(const [key,row] of minute){
-   const aggregate=totals.get(key)||{requests:0,errors:0,aborted:0,slow:0,ms:0};
+   const aggregate=totals.get(key)||{requests:0,successful:0,errors:0,aborted:0,slow:0,ms:0};
    for(const k of Object.keys(aggregate))aggregate[k]+=row[k];
    totals.set(key,aggregate);
   }
@@ -87,13 +88,21 @@ function assertSnapshotHealth(snapshot){
   date=>date&&Date.parse(date)-Date.now()<certificateWarning))fail('OPS_CERTIFICATE_DUE','SSL 证书缺失或临近到期');
  return {};
 }
-function assertRequestHealth(traffic){
+const rateCode=scope=>'API_ERROR_RATE_HIGH_'+scope.toUpperCase();
+function assertRequestHealth(traffic,previousCode){
  const rows=traffic.items.filter(row=>row.scope!=='admin_api');
- const failed=rows.some(row=>row.requests>=20&&row.errors>=5&&row.errors/row.requests>=0.1);
- if(failed)throw new (require('./rules').ApiError)(503,'API_ERROR_RATE_HIGH','近15分钟 API 错误率达到告警阈值');
- return {observedRequests:rows.reduce((sum,row)=>sum+row.requests,0)};
+ const enough=row=>row.requests-row.aborted>=20;
+ const failed=rows.find(row=>enough(row)&&row.errors>=5&&row.errors/(row.requests-row.aborted)>=0.1);
+ if(failed)throw new (require('./rules').ApiError)(503,rateCode(failed.scope),'近15分钟 API 错误率达到告警阈值');
+ const observedRequests=rows.reduce((sum,row)=>sum+row.requests,0);
+ if(previousCode&&!rows.some(row=>rateCode(row.scope)===previousCode&&enough(row)&&row.successful>=10&&row.errors/(row.requests-row.aborted)<0.1))
+  return {observedRequests,deferResolution:true};
+ return {observedRequests};
 }
 function attach(repo,pool){
+ repo.pendingRequestHealthCode=async()=>(
+  (await pool.query("SELECT code FROM operational_alerts WHERE job_name='api_request_health' AND status='pending'")).rows[0]?.code
+ );
  repo.databaseMonitor=async()=>{
   const start=performance.now();
   const {rows:[row]}=await pool.query(`SELECT pg_database_size(current_database())::float8 AS bytes,

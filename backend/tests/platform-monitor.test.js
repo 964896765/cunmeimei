@@ -13,9 +13,13 @@ test('the health window records actual error rates and stops alerting on expired
  assert.equal(x.items[0].requests,25);
  assert.equal(x.items[0].errors,5);
  assert.equal(x.items[0].slow,2);
- assert.throws(()=>assertRequestHealth(x),e=>e.code==='API_ERROR_RATE_HIGH');
+ assert.throws(()=>assertRequestHealth(x),e=>e.code==='API_ERROR_RATE_HIGH_MAP');
  now+=15*60000;
- assert.equal(assertRequestHealth(monitor.summary()).observedRequests,0);
+ assert.deepEqual(assertRequestHealth(monitor.summary(),'API_ERROR_RATE_HIGH_MAP'),{observedRequests:0,deferResolution:true});
+ for(let i=0;i<20;i++)monitor.record({surface:'public_api',scope:'map',status:429,durationMs:27,outcome:'finished'});
+ assert.equal(assertRequestHealth(monitor.summary(),'API_ERROR_RATE_HIGH_MAP').deferResolution,true);
+ for(let i=0;i<20;i++)monitor.record({surface:'public_api',scope:'map',status:200,durationMs:27,outcome:'finished'});
+ assert.deepEqual(assertRequestHealth(monitor.summary(),'API_ERROR_RATE_HIGH_MAP'),{observedRequests:40});
 });
 
 test('only fresh measured proxy, backup and certificate evidence satisfies the snapshot monitor',()=>{

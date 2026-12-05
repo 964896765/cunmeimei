@@ -53,7 +53,7 @@ function createApp({repo,areas,charityEnabled=false,charityPublicDisclosure=fals
  }
  const platformMonitor=require('./platform-monitor'),monitor=platformMonitor.requestMonitor();
  if(production){
-  repo.checkPlatformRequestHealth=async()=>platformMonitor.assertRequestHealth(monitor.summary());
+  repo.checkPlatformRequestHealth=async()=>platformMonitor.assertRequestHealth(monitor.summary(),await repo.pendingRequestHealthCode?.());
   repo.checkPlatformSnapshot=async()=>platformMonitor.assertSnapshotHealth(await platformMonitor.operationsSnapshot('/var/lib/cunmeimei/ops-status.json'));
  }
  const geography=require('./geography'),geoProvider=require('./tencent-geography').provider(tencentMapKey,fetchGeography,tencentMapSigningKey);
