@@ -27,9 +27,6 @@ Page({
   },
   onShow() {require('../../utils/visit-tracking').record('pages/home/index');
     this.visible = true;
-    if(api.online())api.request('GET','/api/v1/brand').then(brand=>{
-     if(this.visible&&brand.name)this.setData({brandName:brand.name,brandLogo:brand.customLogo?api.brandLogo(brand.revision):'/assets/brand-butterfly-transparent.png'});
-    }).catch(()=>{});
     pageLayout.show(this,{tabBar:true,threshold:8,dock:'.feed-tabs'});
     require('../../utils/theme').apply(this);
     const list = shortcuts.items(shortcuts.load().slice(0,shortcuts.max));
@@ -95,6 +92,7 @@ Page({
     ]);
     if (version !== this.version || context !== this.context()) return;
     const home = results[1].status === 'fulfilled' ? results[1].value : {banners:this.data.banners, news:this.data.news};
+    const brand=results[0].status==='fulfilled'?results[0].value.brand:null;
     const banners = bannersFrom(home.banners);
     const news = newsFrom(home.news);
     const feedResponse = results[2];
@@ -105,6 +103,7 @@ Page({
     if (results[1].status === 'fulfilled') cache.write('home:' + context, {banners:home.banners || [], news:home.news || []}, wx);
     if (feedResponse.status === 'fulfilled') cache.write('home-feed:' + context, {items:feedResponse.value.items || []}, wx);
     this.setData({
+      ...(brand?.name?{brandName:brand.name,brandLogo:brand.customLogo?api.brandLogo(brand.revision):'/assets/brand-butterfly-transparent.png'}:{}),
       platformNotice:results[0].status === 'fulfilled' ? results[0].value.platform?.homeNotice || '' : '',
       areas:results[0].status === 'fulfilled' ? results[0].value.areas || [] : [],
       region:city.label, ...this.bannerState(banners), news, feed, featured:feed, loading:false,

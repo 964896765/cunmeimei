@@ -41,6 +41,7 @@ function client(name, request, session = true) {
    if (name.endsWith('/route-query')) return require('../../miniprogram/utils/route-query');
    if (name.endsWith('/search-history')) return require('../../miniprogram/utils/search-history');
    if (name.endsWith('/geography')) return require('../../miniprogram/utils/geography');
+   if (name.endsWith('/visit-tracking')) return {record(){}};
    if (name.endsWith('/recent')) return {record(){}};
    if (name.endsWith('/classification')) return require('../../miniprogram/utils/classification');
    if (name.endsWith('/catalog')) return require('../../miniprogram/utils/catalog');

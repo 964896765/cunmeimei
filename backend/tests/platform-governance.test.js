@@ -3,6 +3,35 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const {randomBytes,randomUUID}=require('node:crypto');
 const dsn=process.env.PG_TEST_DATABASE_URL;
 
+test('mini-program telemetry is opt-in, discards raw location, and covers registered routes',async()=>{
+ const config=require('../../miniprogram/app.json'),{pages}=require('../../miniprogram/utils/visit-pages');
+ const expected=[...config.pages,...config.subPackages.flatMap(x=>x.pages.map(p=>x.root+'/'+p))];
+ assert.deepEqual(pages,expected);
+ const storage=new Map(),received=[];
+ const api={online:()=>true,recordVisit:async value=>received.push(value)};
+ const wx={getRandomValues:event=>event.success({randomValues:Uint8Array.from(randomBytes(event.length)).buffer}),
+  getStorageSync:key=>storage.get(key),setStorageSync:(key,value)=>storage.set(key,value),removeStorageSync:key=>storage.delete(key)};
+ const fs=require('node:fs'),vm=require('node:vm'),box={wx,module:{exports:{}},
+  require:module=>module==='./api'?api:{current:()=>({districtCode:'420602',latitude:32.01,longitude:112.12})}};
+ vm.runInNewContext(fs.readFileSync(require.resolve('../../miniprogram/utils/visit-tracking'),'utf8'),box);
+ const sdk=box.module.exports;
+ await sdk.record('pages/home/index');
+ assert.equal(received.length,0);
+ await sdk.setEnabled(true);
+ await sdk.record('pages/home/index');
+ await sdk.record('pages/discover/index');
+ assert.equal(received.length,2);
+ assert.equal(received[0].visitor,received[1].visitor);
+ assert.notEqual(received[0].id,received[1].id);
+ assert.deepEqual(Object.keys(received[0]),['id','visitor','page','region']);
+ assert.equal(received[0].region,'420602');
+ await sdk.setEnabled(false);
+ await sdk.record('pages/home/index');
+ assert.equal(received.length,2);
+ assert.equal(storage.size,0);
+});
+
+
 test('platform governance connects authorized admin actions to live mini-program contracts and delivery records',
  {skip:!dsn&&'isolated PostgreSQL required'},async t=>{
  require('../src/test-database-guard').assertIsolatedDatabase(dsn);
