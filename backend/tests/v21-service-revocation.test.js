@@ -10,6 +10,7 @@ function fakePool({authorized=true,hasService=true,auditFailure=false}={}){
  const calls=[];
  const client={async query(sql,args){
   calls.push({sql,args});
+  if(sql.includes('FROM platform_settings'))return {rows:[{revision:1,settings:{}}]};
   if(sql.includes('SELECT mm.role'))return {rows:authorized?[{role:'owner'}]:[]};
   if(sql.includes('SELECT lock_merchant_subject'))return {rows:[{current:true}]};
   if(sql.includes('coalesce(max(content_revision)'))return {rows:[{revision:1}]};

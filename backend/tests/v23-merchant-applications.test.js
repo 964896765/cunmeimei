@@ -10,6 +10,7 @@ function fakePool({existing=null,insertError=false}={}){
  const client={
   async query(sql,args){
    calls.push({sql,args});
+   if(sql.includes('FROM platform_settings'))return {rows:[{revision:1,settings:{}}]};
    if(sql.startsWith('SELECT * FROM merchant_applications'))return {rows:existing?[existing]:[]};
    if(sql.startsWith('INSERT INTO merchant_applications')){
     if(insertError)throw Error('database insert failed');
@@ -31,7 +32,8 @@ test('V0.23 PostgreSQL transaction: locks user before searching/inserting',async
  assert.match(calls[1].sql,/pg_advisory_xact_lock/);
  assert.deepEqual(calls[1].args,['city-life-merchant-application:resident-one']);
  assert.match(calls[2].sql,/SELECT \* FROM merchant_applications/);
- assert.match(calls[3].sql,/INSERT INTO merchant_applications/);
+ assert.match(calls[3].sql,/FROM platform_settings.*FOR SHARE/);
+ assert.match(calls[4].sql,/INSERT INTO merchant_applications/);
  assert.equal(calls.at(-2).sql,'COMMIT');
  assert.equal(calls.at(-1).sql,'RELEASE');
 });
