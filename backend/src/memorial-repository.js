@@ -279,6 +279,7 @@ function attachMemorial(repo, pool) {
       if (hall.revision !== policy.revision(input.revision))
         policy.fail("MEMORIAL_CHANGED", "纪念馆内容已变化，请重新读取", 409);
       policy.payload(hall.payload);
+      await require("./platform-settings").submissionSettings(client,"pauseMemorialSubmissions");
       await require("./trust-repository").guard(
         client,
         uid,

@@ -95,6 +95,15 @@ function attach(repo,pool){
     WHERE m.merchant_id=$2 AND m.role='owner' AND m.status='active' AND u.status='active'`,[id,service.merchant_id,reason]);
   return {ok:true};
  });
+ repo.searchPlatform=async(query,session)=>{
+  const q=text(query,80,2),known=typesFor(session.permissions).filter(kind=>!['reports','qualifications'].includes(kind));
+  const params=new URLSearchParams({q});
+  const groups=await Promise.all(known.map(async kind=>{
+   const {items}=await repo.adminPlatformRecords(kind,params,session);
+   return {kind,items:items.slice(0,5).map(({id,title,status,district,project})=>({id,title,status,district,project}))};
+  }));
+  return {groups:groups.filter(group=>group.items.length)};
+ };
  repo.adminMessageSummary=async()=>{
   const {rows}=await pool.query(`SELECT n.target_kind AS "kind", count(*)::int AS inbox,
    count(*) FILTER(WHERE n.read_at IS NOT NULL)::int AS read,

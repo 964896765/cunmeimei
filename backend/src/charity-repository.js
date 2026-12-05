@@ -389,6 +389,7 @@ function attachCharity(repo,pool){
  };
  repo.charityRequest=(id,uid,v,requireVerification=false)=>transaction(pool,async db=>{
   await activeAccount(db,uid);
+  if(v.kind==='aid')await require('./platform-settings').submissionSettings(db,'pauseCharityAid');
   const record=id?await project(db,id,' FOR SHARE'):null;
   if(record)await assertPublicProject(db,id,requireVerification);
   if(!record&&requireVerification&&!await intakeReady(db,'aid'))

@@ -13,9 +13,12 @@ function traceRequest(req, res, log) {
   const surface = requestPath.startsWith('/admin/api/')?'admin_api':
     requestPath.startsWith('/admin')?'admin_web':requestPath.startsWith('/api/')?'public_api':'other';
   const method = methods.has(req.method)?req.method:'OTHER';
+  const scope=/^\/api\/(?:v1\/)?auth\/sms\//.test(requestPath)?'sms':
+    requestPath.startsWith('/api/v1/geo/')?'map':requestPath==='/api/v1/home'?'home':
+    requestPath==='/api/v1/auth/wechat'?'wechat':undefined;
   const record = outcome => log({
     event:'http_request',requestId:id,surface,method,
-    status:res.headersSent?res.statusCode:null,durationMs:Math.round(performance.now()-started),outcome
+    ...(scope?{scope}:{}),status:res.headersSent?res.statusCode:null,durationMs:Math.round(performance.now()-started),outcome
   });
   res.once('finish',()=>record('finished'));
   res.once('close',()=>{if(!res.writableFinished)record('aborted');});

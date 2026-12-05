@@ -71,7 +71,7 @@ const tasks=`
 const kinds=['publication','risk','qualification','merchant','report','appeal','privacy','contact','service','operations','points','rewardappeal','homecontent','homereport','benefit','promotion','advertiser','industry','industrycredential','industryreport','businesscase','charityrequest','charityparticipation','memorialauth','memorialhall','memorialpublic','memorialreport','memorialcomment'];
 const reports=['report','homereport','industryreport','memorialreport'];
 const versionOf=alias=>`coalesce(${alias}.metadata->>'revision',${alias}.metadata->>'version',extract(epoch FROM ${alias}.created_at)::text)`;
-const deadline=`t.created_at+make_interval(hours=>CASE WHEN t.priority<=1 THEN 24 WHEN t.priority=2 THEN 72 ELSE 120 END)`;
+const deadline=`t.created_at+make_interval(hours=>CASE WHEN t.priority<=1 THEN $11::int WHEN t.priority=2 THEN $12::int ELSE $13::int END)`;
 const invalidFilter=()=>new ApiError(400,'INVALID_QUEUE_FILTER','待办筛选或分页无效');
 function queryOptions(params){
  const kind=params.get('kind')||'',page=Number(params.get('page')||1),size=Number(params.get('size')||20);
@@ -178,12 +178,13 @@ function attachWorkbench(repo,pool){
       AND ($7='' OR t.id::text=$7 OR t.title ILIKE $8)
       AND ($10='' OR t.metadata->>'district'=$10)
    )`;
-   const params=[allowedKinds,kind,focus,owner,accountId,days,q,literalSearchPattern(q),reports,district];
+   const {settings}=await require('./platform-settings').current(c);
+   const params=[allowedKinds,kind,focus,owner,accountId,days,q,literalSearchPattern(q),reports,district,settings.reviewHighHours,settings.reviewMediumHours,settings.reviewLowHours];
    const counts=(await c.query(base+` SELECT kind,count(*)::int count,
     count(*) FILTER(WHERE priority<=1)::int high,count(*) FILTER(WHERE overdue)::int overdue,
     count(*) FILTER(WHERE kind=ANY($9::text[]))::int reports FROM filtered GROUP BY kind`,params)).rows;
    const order={due:'"dueAt",priority',recent:'"createdAt" DESC',default:'priority,"createdAt"'}[sort||'default'];
-   const rows=(await c.query(base+` SELECT * FROM filtered ORDER BY ${order},kind,id LIMIT $11 OFFSET $12`,[...params,size,(page-1)*size])).rows;
+   const rows=(await c.query(base+` SELECT * FROM filtered ORDER BY ${order},kind,id LIMIT $14 OFFSET $15`,[...params,size,(page-1)*size])).rows;
    await c.query('COMMIT');
    const summary={};
    for(const key of ['count','high','overdue','reports'])summary[key]=counts.reduce((sum,row)=>sum+row[key],0);

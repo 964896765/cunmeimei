@@ -61,8 +61,9 @@ function attachProductRepository(repo,pool){
   require('./publication-notice').validate(v.publicationConsent);
   await c.query('SELECT pg_advisory_xact_lock(hashtext($1))',['draft:'+uid]);
   if(v.clientKey){await c.query('SELECT pg_advisory_xact_lock(hashtext($1))',['publication:'+uid+':'+v.clientKey]);const replay=(await c.query('SELECT * FROM publications WHERE user_id=$1 AND client_key=$2',[uid,v.clientKey])).rows[0];if(replay){if(replay.title!==v.title||replay.description!==v.description||replay.type!==v.type||replay.price!==v.price||replay.district!==v.district||!require('node:util').isDeepStrictEqual(replay.attributes,v.attributes||{})||!require('node:util').isDeepStrictEqual(replay.image_ids,v.imageIds||[]))throw new ApiError(409,'REQUEST_KEY_REUSED','提交标识已用于其他内容，请重新打开表单');return {...replay,userId:replay.user_id,detail:replay.description,imageIds:replay.image_ids};}}
+  const settings=await require('./platform-settings').submissionSettings(c,'pausePublications',v.attributes?.categoryId);
   const trust=await require('./trust-repository').guard(c,uid,'publish',{...v,newSubmission:true},repo.trustOptions||{});
-  if(!trust.localTest){const count=(await c.query("SELECT count(*)::int n FROM publications WHERE user_id=$1 AND created_at>now()-interval '1 day'",[uid])).rows[0].n;if(count>=(trust.risk==='suspicious'?1:trust.newUser?3:10))throw new ApiError(429,'PUBLICATION_LIMIT','今日发布数量已达上限');}
+  if(!trust.localTest){const count=(await c.query("SELECT count(*)::int n FROM publications WHERE user_id=$1 AND created_at>now()-interval '1 day'",[uid])).rows[0].n;if(count>=Math.min(trust.risk==='suspicious'?1:trust.newUser?3:10,settings.dailyPublicationLimit))throw new ApiError(429,'PUBLICATION_LIMIT','今日发布数量已达上限');}
   if(require('./trust-policy').signals(v.title+' '+v.description+' '+JSON.stringify(v.attributes||{})).includes('contact_in_content'))throw new ApiError(400,'CONTACT_IN_CONTENT','请勿将手机号写入正文；公开电话请使用单独联系设置');
   const source=(await c.query('SELECT revision,payload FROM account_drafts WHERE user_id=$1 FOR UPDATE',[uid])).rows[0];
   if(v.sourceDraftRevision!==undefined&&(source?.revision!==v.sourceDraftRevision||source?.payload?.clientKey!==v.clientKey))throw new ApiError(409,'DRAFT_CONFLICT','账号草稿已被更新，请保留当前内容并重新读取草稿后再提交');
@@ -70,7 +71,7 @@ function attachProductRepository(repo,pool){
   const photos=await c.query('SELECT id FROM content_images WHERE user_id=$1 AND id=ANY($2::uuid[]) FOR SHARE',[uid,ids]);
   if(photos.rows.length!==ids.length)throw new ApiError(400,'IMAGE_NOT_OWNED','图片无效或不属于当前用户');
   const x=(await c.query(`INSERT INTO publications(user_id,type,title,description,district,price,attributes,image_ids,expires_at,is_test,client_key)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,now()+interval '60 days',$9,$10) RETURNING *`,[uid,v.type,v.title,v.description,v.district,v.price,v.attributes||{},ids,!!v.isTest,v.clientKey||null])).rows[0];
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,now()+make_interval(days=>$11),$9,$10) RETURNING *`,[uid,v.type,v.title,v.description,v.district,v.price,v.attributes||{},ids,!!v.isTest,v.clientKey||null,settings.publicationDays])).rows[0];
   await require('./trust-repository').persistContact(c,uid,x.id,v.contactSettings||{});
   await require('./publication-records').persist(c,uid,x,v.publicationConsent,{contactSettings:require('./trust-policy').contactSettings(v.contactSettings||{})});
   const signals=require('./trust-policy').signals(v.title+' '+v.description);
@@ -93,11 +94,12 @@ function attachProductRepository(repo,pool){
   if(!current||!['pending','published','rejected'].includes(current.status)||current.type!==v.type)return false;
   if(current.revision!==revision)return {error:'revision_conflict'};
   const extras=publicationEditExtras(current,v),ids=extras.imageIds;
+  const settings=await require('./platform-settings').submissionSettings(c,'pausePublications',extras.attributes?.categoryId);
   await require('./trust-repository').guard(c,uid,'publish',{...v,attributes:extras.attributes},repo.trustOptions||{});
   if(require('./trust-policy').signals(v.title+' '+v.description+' '+JSON.stringify(extras.attributes)).includes('contact_in_content'))throw new ApiError(400,'CONTACT_IN_CONTENT','公开正文不能填写手机号');
   const photos=await c.query('SELECT id FROM content_images WHERE user_id=$1 AND id=ANY($2::uuid[]) FOR SHARE',[uid,ids]);
   if(photos.rows.length!==ids.length)throw new ApiError(400,'IMAGE_NOT_OWNED','图片无效或不属于当前用户');
-  const row=(await c.query(`UPDATE publications SET title=$3,description=$4,district=$5,price=$6,attributes=$7,image_ids=$8,status='pending',moderation_reason='',reviewed_at=NULL,revision=revision+1,updated_at=now(),expires_at=now()+interval '60 days' WHERE id=$1 AND user_id=$2 RETURNING *`,[id,uid,v.title,v.description,v.district,v.price,extras.attributes,ids])).rows[0];
+  const row=(await c.query(`UPDATE publications SET title=$3,description=$4,district=$5,price=$6,attributes=$7,image_ids=$8,status='pending',moderation_reason='',reviewed_at=NULL,revision=revision+1,updated_at=now(),expires_at=now()+make_interval(days=>$9) WHERE id=$1 AND user_id=$2 RETURNING *`,[id,uid,v.title,v.description,v.district,v.price,extras.attributes,ids,settings.publicationDays])).rows[0];
   const contacts=(await c.query('SELECT public_phone AS "publicPhone",allow_messages AS "allowMessages" FROM publication_contact_settings WHERE publication_id=$1',[id])).rows[0]||{};
   await require('./publication-records').persist(c,uid,row,v.publicationConsent,{contactSettings:contacts});
   const signals=require('./trust-policy').signals(v.title+' '+v.description+' '+JSON.stringify(extras.attributes));

@@ -51,6 +51,11 @@ function createApp({repo,areas,charityEnabled=false,charityPublicDisclosure=fals
   if(!state||state.until<=now)loginAttempts.set(key,{count:1,until:now+60000});
   else state.count+=1;
  }
+ const platformMonitor=require('./platform-monitor'),monitor=platformMonitor.requestMonitor();
+ if(production){
+  repo.checkPlatformRequestHealth=async()=>platformMonitor.assertRequestHealth(monitor.summary());
+  repo.checkPlatformSnapshot=async()=>platformMonitor.assertSnapshotHealth(await platformMonitor.operationsSnapshot('/var/lib/cunmeimei/ops-status.json'));
+ }
  const geography=require('./geography'),geoProvider=require('./tencent-geography').provider(tencentMapKey,fetchGeography,tencentMapSigningKey);
  const geoAttempts=new Map();function limitGeo(req){const now=Date.now(),ip=clientAddress(req);pruneExpired(geoAttempts,'until',now,2000);const item=geoAttempts.get(ip);if(item?.until>now&&item.count>=40||!item&&geoAttempts.size>=2000)fail(429,'GEO_RATE_LIMIT','定位请求过多，请稍后重试');if(!item||item.until<=now)geoAttempts.set(ip,{until:now+60000,count:1});else item.count++;}
  const allRegions=()=>repo.listRegions(areas);
@@ -86,7 +91,10 @@ function createApp({repo,areas,charityEnabled=false,charityPublicDisclosure=fals
  function adminHtml(res){const file=path.join(__dirname,'../admin/index.html');res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'"});res.end(fs.readFileSync(file));}
  function adminScript(res){res.writeHead(200,{'Content-Type':'application/javascript; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(fs.readFileSync(path.join(__dirname,'../admin/app.js')));}
  async function handler(req,res){
- const requestId=traceRequest(req,res,production?event=>console.info(JSON.stringify(event)):null);
+ const requestId=traceRequest(req,res,event=>{
+  monitor.record(event);
+  if(production)console.info(JSON.stringify(event));
+ });
  try{
   const url=new URL(req.url||'/',`http://${req.headers.host||'localhost'}`),p=url.pathname,m=req.method;
   if((p==='/admin'||p.startsWith('/admin/'))&&adminHost){
@@ -144,7 +152,10 @@ function createApp({repo,areas,charityEnabled=false,charityPublicDisclosure=fals
   if(await require('./business-case-routes').businessCaseRoutes({req,res,p,m,url,repo,user,admin,body,json}))return;
   if(m==='GET'&&p==='/api/v1/health'){return json(res,200,{ok:true,...releaseIdentity});}
   if(m==='GET'&&p==='/api/v1/ready'){try{await repo.ping();if(typeof repo.verifySchema==='function'){await repo.verifySchema();}return json(res,200,{ready:true,...(repo.verifySchema&&releaseIdentity.expectedMigration?{migration:releaseIdentity.expectedMigration}:{})});}catch{return json(res,503,{ready:false,error:'DEPENDENCY_UNAVAILABLE'});}}
-  if(m==='GET'&&p==='/api/v1/config'){const regions=await allRegions();const categories=await repo.listCategories();return json(res,200,{areas:regions.filter(r=>r.enabled).map(r=>r.name),categories,features:{memorialParticipation:!!repo.memorialIssueInvite,memorialPublic:memorialPublicEnabled&&!!repo.memorialSave,forumPublishing:!!repo.saveIndustryEntry,publicInteractions:false,practicalInformation:true,benefitMode:'points_only',bookingPurpose:'service_request',businessProgressPurpose:'mutual_progress_record',publishingApproved:!production||platformPublishApproved,industryWorkflows:!!repo.saveIndustryEntry,businessProgress:!!repo.createBusinessCase,industryServiceBooking:!!repo.connectIndustryService,benefitRedemption:!!repo.redeemBenefit,selfPromotion:!!repo.applyPromotion,jobs:!!repo.saveIndustryEntry,payments:false,realtimeChat:false,textContactChat:!!repo.sendChat,phoneVerification:phoneConfigured,smsVerification:!!smsAuth,identityVerification:'manual_external_evidence',machineImageReview:'not_configured_manual_required',merchantCertification:'manual_review',merchantOperations:true,reports:true,licenseUpload:production?'disabled_pending_security_review':'private_development',bookingSlots:'single_capacity_30min_hold'}});}
+  if(m==='GET'&&p==='/api/v1/config'){const regions=await allRegions();const categories=await repo.listCategories();
+   const settings=require('./platform-settings');
+   const active=await repo.platformSettings?.();
+   return json(res,200,{platform:settings.publicSettings(active?.settings||settings.defaults),areas:regions.filter(r=>r.enabled).map(r=>r.name),categories,features:{publicationPaused:active?.settings.pausePublications===true,industryPaused:active?.settings.pauseIndustry===true,pausedProjects:active?.settings.pausedProjects||[],memorialParticipation:!!repo.memorialIssueInvite,memorialPublic:memorialPublicEnabled&&!!repo.memorialSave,forumPublishing:!!repo.saveIndustryEntry,publicInteractions:false,practicalInformation:true,benefitMode:'points_only',bookingPurpose:'service_request',businessProgressPurpose:'mutual_progress_record',publishingApproved:!production||platformPublishApproved,industryWorkflows:!!repo.saveIndustryEntry,businessProgress:!!repo.createBusinessCase,industryServiceBooking:!!repo.connectIndustryService,benefitRedemption:!!repo.redeemBenefit,selfPromotion:!!repo.applyPromotion,jobs:!!repo.saveIndustryEntry,payments:false,realtimeChat:false,textContactChat:!!repo.sendChat,phoneVerification:phoneConfigured,smsVerification:!!smsAuth,identityVerification:'manual_external_evidence',machineImageReview:'not_configured_manual_required',merchantCertification:'manual_review',merchantOperations:true,reports:true,licenseUpload:production?'disabled_pending_security_review':'private_development',bookingSlots:'single_capacity_30min_hold'}});}
   if(m==='GET'&&p==='/api/v1/publication-notice')return json(res,200,require('./publication-notice').document());
   if(m==='GET'&&/^\/admin\/api\/publication-records\/[0-9a-f-]{36}$/i.test(p)){admin(req);const records=await repo.publicationRecords(p.split('/').at(-1));if(!records)fail(404,'NOT_FOUND','发布信息不存在');return json(res,200,records);}
   if(m==='GET'&&p==='/api/v1/legal')return json(res,200,{...legalDocs,wechatAvailable:!!wechatAppId&&!!wechatSecret,smsAvailable:!!smsAuth,localPreviewAvailable:localPreviewLogin(req)});
@@ -516,7 +527,8 @@ function createApp({repo,areas,charityEnabled=false,charityPublicDisclosure=fals
    if(!validCalendarDate(date))fail(400,'INVALID_DATE','日期无效');
    const slots=await repo.availableSlots(serviceId,date);
    if(!slots)fail(404,'SERVICE_NOT_AVAILABLE','服务不存在或不可预约');
-   return json(res,200,{serviceId,date,timezone:'Asia/Shanghai',slots});
+   const paused=(await repo.platformSettings?.())?.settings.pauseBookings===true;
+   return json(res,200,{serviceId,date,timezone:'Asia/Shanghai',slots:paused?[]:slots,...(paused?{intakePaused:true}:{})});
   }
   if(m==='GET'&&p.startsWith('/api/v1/me/booking-submissions/')){
    const uid=await user(req);if(!repo.readBookingSubmission)fail(503,'NOT_AVAILABLE','预约核对暂不可用');
@@ -627,8 +639,22 @@ function createApp({repo,areas,charityEnabled=false,charityPublicDisclosure=fals
    if(p.endsWith('/messages'))return json(res,200,{...await repo.adminMessageSummary(),
     integrations:{wechat:!!wechatSubscriptions,sms:!!smsAuth}});
    if(p.endsWith('/audit'))return json(res,200,await repo.adminPlatformAudit(url.searchParams,session));
+   if(p.endsWith('/search'))return json(res,200,await repo.searchPlatform(url.searchParams.get('q'),session));
    if(p.endsWith('/history'))return json(res,200,await repo.adminBookingHistory(p.split('/')[5]));
    return json(res,200,await repo.adminPlatformRecords(p.split('/').at(-1),url.searchParams,session));
+  }
+  if(p==='/admin/api/settings'&&['GET','POST'].includes(m)){
+   const session=admin(req,m==='POST');
+   if(!repo.platformSettings)fail(503,'DATABASE_REQUIRED','平台配置需要持久化数据库');
+   const current=m==='POST'?await repo.changePlatformSettings(await body(req),session):await repo.platformSettings();
+   return json(res,200,{...current,limits:require('./platform-settings').limits});
+  }
+  if(p==='/admin/api/settings/history'&&m==='GET'){
+   admin(req);
+   if(!repo.platformSettingsHistory)fail(503,'DATABASE_REQUIRED','平台配置需要持久化数据库');
+   const page=Number(url.searchParams.get('page')||1);
+   if(!Number.isSafeInteger(page)||page<1||page>500)fail(400,'INVALID_PAGE','页码无效');
+   return json(res,200,await repo.platformSettingsHistory(page));
   }
   if(m==='GET'&&p==='/admin/api/analytics'){
    const session=admin(req);
@@ -645,15 +671,18 @@ function createApp({repo,areas,charityEnabled=false,charityPublicDisclosure=fals
    return json(res,200,data);
   }
   if(m==='GET'&&p==='/admin/api/system/status'){
-   const [results,infrastructure]=await Promise.all([
-    Promise.allSettled([Promise.resolve().then(()=>repo.verifySchema?.()),Promise.resolve().then(()=>repo.operationsHealth?.())]),
+   const [results,infrastructure,runtime]=await Promise.all([
+    Promise.allSettled([Promise.resolve().then(()=>repo.verifySchema?.()),Promise.resolve().then(()=>repo.operationsHealth?.()),
+     Promise.resolve().then(()=>repo.databaseMonitor?.())]),
     require('./admin-insights').infrastructureStatus(production),
+    platformMonitor.runtimeStatus(privateUploadDir)
    ]);
    const schema=results[0].status==='fulfilled'&&!!repo.verifySchema;
    const maintenance=results[1].status==='fulfilled'?results[1].value??null:null;
    return json(res,200,{environment:production?'production':'local',asOf:new Date().toISOString(),api:'ready',
     database:schema?'ready':repo.verifySchema?'unavailable':'unsupported',...releaseIdentity,
-    ...(schema?{migration:require('./schema-migrations').manifest().at(-1)?.name}:{}),maintenance,infrastructure,
+    ...(schema?{migration:require('./schema-migrations').manifest().at(-1)?.name}:{}),maintenance,infrastructure,runtime,
+    databaseMetrics:results[2].value||null,traffic:monitor.summary(),
     integrations:{wechat:!!(wechatAppId&&wechatSecret),sms:!!smsAuth,map:!!tencentMapKey,subscription:!!wechatSubscriptions},
     gates:{publishing:!production||platformPublishApproved,contact:platformContactApproved,charity:charityEnabled,
      charityDisclosure:charityPublicDisclosure,memorialPublic:memorialPublicEnabled,devLogin:!production&&allowDevLogin}});

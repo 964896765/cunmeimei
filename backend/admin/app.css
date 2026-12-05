@@ -462,3 +462,22 @@ button.metric-card:hover { border-color:#b58599; background:#fcf7fa; }
  .queue-mobile .secondary { min-height:30px; justify-self:end; border-color:transparent; color:var(--brand-dark); padding:3px 5px; }
  .queue-mobile .priority-tag,.queue-mobile .queue-status { padding:1px 4px; font-size:11px; }
 }
+
+.platform-metrics { grid-template-columns:repeat(4,minmax(0,1fr)); }
+.platform-metrics .metric-item:nth-child(n+5) { border-top:1px solid var(--border); }
+.platform-metrics .metric-item:nth-child(5) { border-left:0; }
+.platform-trend { display:block; width:100%; height:172px; margin:8px 0; }
+.platform-legend { display:flex; gap:16px; flex-wrap:wrap; font-size:12px; }
+.platform-legend span::before { content:""; display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:5px; background:#81364d; }
+.platform-legend [data-series=bookings]::before { background:#327374; }
+.platform-legend [data-series=applications]::before { background:#af7b37; }
+.platform-summary { margin-bottom:12px; }
+.platform-shortcuts { display:flex; flex-wrap:wrap; gap:8px; }
+.settings-history-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:4px 12px; padding-block:8px; }
+@media (max-width:620px) {
+ .platform-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }
+ .platform-metrics .metric-item:nth-child(n+3) { border-top:1px solid var(--border); }
+ .platform-metrics .metric-item:nth-child(odd) { border-left:0; }
+}
+
+@media (max-width:475px) { .header-actions .environment-tag { display:none; } }

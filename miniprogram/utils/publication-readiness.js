@@ -9,15 +9,15 @@ function state(id,categories,features={}){
   if(w){
    const category=definition.policy==='COMMUNITY'?'community':definition.channel;
    const paused=categories?.some(c=>c.id===category&&['merchant','service','housing','community'].includes(category)&&!c.enabled);
-   if(paused||features.publishingApproved===false)
-    return {...w,canStart:false,canDraft:true,label:'可存草稿',reason:paused?'该分类暂停提交，可先保存草稿。':'正式发布暂未开放，可先保存草稿。'};
+   if(paused||features.industryPaused||features.pausedProjects?.includes(id)||features.publishingApproved===false)
+    return {...w,canStart:false,canDraft:true,label:'可存草稿',reason:paused||features.industryPaused||features.pausedProjects?.includes(id)?'该项目暂停提交，可先保存草稿。':'正式发布暂未开放，可先保存草稿。'};
    return w;
   }
  }
  if(!kinds.length)return {canStart:false,label:policy?.startsWith('LICENSED')?'待资质接入':policy==='CURATED_INFO'||policy==='OFFICIAL_DIRECTORY'?'平台指引':'暂未开放',reason:reasons[policy]||'此项目的业务模板、审核规则或准入条件尚未接通。',kinds:[]};
  const enabled=categories===undefined?kinds:kinds.filter(kind=>(categories||[]).some(c=>c.id===kind&&c.enabled&&!c.restricted));
- if(!enabled.length||features.publishingApproved===false)
-  return {canStart:false,canDraft:true,label:'可存草稿',reason:!enabled.length?'该分类暂停提交，可先保存草稿。':'正式发布暂未开放，可先保存草稿。',kinds:[]};
+ if(!enabled.length||features.publicationPaused||features.pausedProjects?.includes(id)||features.publishingApproved===false)
+  return {canStart:false,canDraft:true,label:'可存草稿',reason:!enabled.length||features.publicationPaused||features.pausedProjects?.includes(id)?'该分类暂停提交，可先保存草稿。':'正式发布暂未开放，可先保存草稿。',kinds:[]};
  return {canStart:true,label:enabled.includes('service')?'发布需求':enabled.includes('housing')?'需材料核验':'可发布',reason:enabled.includes('service')?'这里发布的是寻找服务的需求，不是商家提供的可预约服务。':enabled.includes('housing')?'发布房源须完成对应材料核验，提交后仍需审核。':'填写并提交后进入审核，通过后才会公开。',kinds:enabled,policy:config.reviewPolicy};
 }
 function decorate(items,categories,features){return items.map(item=>({...item,readiness:state(item.id,categories,features)}));}

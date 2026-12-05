@@ -1,13 +1,13 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>青方睐村美美 · 管理后台</title><link rel="stylesheet" href="/admin/app.css"></head>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>青方睐村美美 · 综合管理平台</title><link rel="stylesheet" href="/admin/app.css"></head>
 <body>
-<main id="login" class="login-shell"><div class="login-brand"><div class="brand"><span class="brand-mark" aria-hidden="true">村</span><div><strong>青方睐村美美</strong><span>管理后台</span></div></div><div class="login-brand-copy"><h1>村美美管理后台</h1><p>襄阳市平台管理</p></div></div><section class="login-panel" aria-labelledby="login-heading"><h2 id="login-heading">管理员登录</h2><form id="login-form">
+<main id="login" class="login-shell"><div class="login-brand"><div class="brand"><span class="brand-mark" aria-hidden="true">村</span><div><strong>青方睐村美美</strong><span>综合管理平台</span></div></div><div class="login-brand-copy"><h1>村美美综合管理平台</h1><p>襄阳市平台管理</p></div></div><section class="login-panel" aria-labelledby="login-heading"><h2 id="login-heading">管理员登录</h2><form id="login-form">
   <div id="personal-login"><label for="admin-username">管理员账号</label><input id="admin-username" autocomplete="username" maxlength="48" required></div>
   <div id="legacy-login" hidden><label for="admin-role">本地开发角色</label><select id="admin-role"><option value="operator">运营审核</option><option value="superadmin">平台超级管理员</option><option value="verifier">业务资质核验</option></select></div>
   <label for="password">密码</label><input id="password" type="password" autocomplete="current-password" maxlength="128" required><button id="login-submit" type="submit">登录后台</button>
  </form></section></main>
 <div id="dashboard" class="admin-layout" hidden>
- <aside id="workspace-sidebar" class="sidebar"><div class="brand"><span class="brand-mark" aria-hidden="true">村</span><div><strong>青方睐村美美</strong><span>管理后台</span></div></div><nav class="admin-nav" aria-label="后台功能">
+ <aside id="workspace-sidebar" class="sidebar"><div class="brand"><span class="brand-mark" aria-hidden="true">村</span><div><strong>青方睐村美美</strong><span>综合管理平台</span></div></div><nav class="admin-nav" aria-label="后台功能">
   <a href="#platform-home" data-workspace-group="desk" aria-label="首页" title="首页" hidden><span class="nav-icon" data-icon="dashboard" aria-hidden="true"></span><span class="nav-link-label">首页</span></a>
   <a href="#trust-users" data-workspace-group="users" aria-label="用户管理" title="用户管理" hidden><span class="nav-icon" data-icon="person" aria-hidden="true"></span><span class="nav-link-label">用户管理</span></a>
   <a href="#merchant-intake" data-workspace-group="merchants" aria-label="商家管理" title="商家管理" hidden><span class="nav-icon" data-icon="store" aria-hidden="true"></span><span class="nav-link-label">商家管理</span></a>
@@ -25,7 +25,7 @@
   <a href="#system-status" data-workspace-group="system" aria-label="系统管理" title="系统管理" hidden><span class="nav-icon" data-icon="settings" aria-hidden="true"></span><span class="nav-link-label">系统管理</span></a>
  </nav></aside>
  <button id="nav-scrim" class="nav-scrim" type="button" aria-label="关闭导航" hidden></button>
- <main class="workspace-main"><header class="workspace-bar"><div class="workspace-location"><button class="menu-button secondary" id="nav-toggle" type="button" aria-label="打开导航" aria-controls="workspace-sidebar" aria-expanded="false"><span aria-hidden="true"></span></button><span class="workspace-root">管理后台</span><span class="breadcrumb-divider" aria-hidden="true">/</span><strong id="workspace-name">首页</strong></div><div class="header-actions"><label class="workspace-search"><span class="sr-only">筛选导航</span><input id="workspace-search" type="search" placeholder="搜索菜单" maxlength="40"></label><span id="workspace-environment" class="environment-tag" hidden></span><span id="current-admin" class="account-name" hidden></span><button id="admin-inbox-button" type="button" class="secondary" hidden>通知<span id="admin-inbox-count"></span></button><button id="refresh" type="button" class="secondary" hidden>刷新</button><button id="logout" type="button" class="logout-button" hidden>退出</button></div></header>
+ <main class="workspace-main"><header class="workspace-bar"><div class="workspace-location"><button class="menu-button secondary" id="nav-toggle" type="button" aria-label="打开导航" aria-controls="workspace-sidebar" aria-expanded="false"><span aria-hidden="true"></span></button><span class="workspace-root">综合管理平台</span><span class="breadcrumb-divider" aria-hidden="true">/</span><strong id="workspace-name">首页</strong></div><div class="header-actions"><label class="workspace-search"><span class="sr-only">筛选导航</span><input id="workspace-search" type="search" placeholder="搜索菜单" maxlength="40"></label><button id="platform-search-button" class="secondary" type="button" hidden>搜业务</button><span id="workspace-environment" class="environment-tag" hidden></span><span id="current-admin" class="account-name" hidden></span><button id="admin-inbox-button" type="button" class="secondary" hidden>通知<span id="admin-inbox-count"></span></button><button id="refresh" type="button" class="secondary" hidden>刷新</button><button id="logout" type="button" class="logout-button" hidden>退出</button></div></header>
  <div class="workspace-content">
  <nav id="workspace-subnav" class="workspace-subnav" aria-label="当前模块功能" hidden>
   <a href="#platform-home" data-workspace-parent="desk" data-workspace-link="platform-home">首页</a>
@@ -46,6 +46,7 @@
   <a id="map-directory-nav" href="#map-directory" data-workspace-parent="places" data-workspace-link="map-directory" data-permissions="operations" hidden><span class="nav-link-label">公开地图点位</span></a>
   <a id="categories-nav" href="#categories" data-workspace-parent="places" data-workspace-link="categories" data-permissions="operations" hidden><span class="nav-link-label">地区与分类</span></a>
   <a id="home-console-nav" href="#home-console" data-workspace-parent="business" data-workspace-link="home-console" data-permissions="operations" hidden><span class="nav-link-label">首页与资讯</span></a>
+  <a href="#platform-settings" data-workspace-parent="business" data-workspace-link="platform-settings" data-permissions="accounts" hidden>平台配置</a>
   <a id="workflow-console-nav" href="#workflow-console" data-workspace-parent="business" data-workspace-link="workflow-console" data-permissions="operations qualification" hidden><span class="nav-link-label">权益与行业业务</span></a>
   <a id="audit-center-nav" href="#audit-center" data-workspace-parent="review" data-workspace-link="audit-center" data-shared-workspace="review-workbench"><span class="nav-link-label">统一待办</span></a>
   <a href="#review-rechecks" data-workspace-parent="review" data-workspace-link="review-rechecks" data-permissions="personal" hidden>复核工单</a>
@@ -136,6 +137,10 @@
 <section class="workspace-panel" data-workspace="publications" hidden>
  <header class="page-intro"><h1 tabindex="-1">发布与服务审核</h1></header>
  <section class="card"><h2>信息审核</h2><div id="publications"></div></section><section class="card"><h2>待审核服务</h2><div id="services"></div></section><section class="card" data-section-permissions="operations"><h2>发布确认与处理档案</h2><form id="publication-record-search" class="actions"><label for="publication-record-id">信息 ID</label><input id="publication-record-id" required maxlength="36" placeholder="输入完整的信息 ID"><button type="submit">查询档案</button></form><div id="publication-record-result" aria-live="polite"></div></section><section class="card" data-section-permissions="operations"><h2>历史留言处理</h2><div id="comments"></div></section>
+</section>
+<section class="workspace-panel" data-workspace="platform-settings" hidden>
+ <header class="page-intro"><h1 tabindex="-1">平台配置</h1><p>保存后应用于新的业务提交。历史记录和既有受控业务的审批条件继续有效。</p></header>
+ <div id="platform-settings-body" aria-live="polite"></div>
 </section>
 <section class="workspace-panel" data-workspace="home-console" hidden>
  <header class="page-intro"><h1 tabindex="-1">首页与资讯</h1><p>审核小程序轮播、同城资讯与推广素材。</p></header>

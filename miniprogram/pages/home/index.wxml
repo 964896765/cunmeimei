@@ -9,6 +9,7 @@
     <search-bar id="home-search" readonly="{{true}}" framed="{{!pageCompact}}" placeholder="搜索本地信息、服务、商家" bind:search="goSearch"/>
    </view>
   </view>
+  <view wx:if="{{platformNotice}}" class="home-platform-notice" role="status">{{platformNotice}}</view>
   <swiper wx:if="{{banners.length}}" class="home-banners" current="{{bannerIndex}}" bindchange="changeBanner" indicator-dots="{{banners.length>1}}" indicator-active-color="#FFFFFF" autoplay="{{banners.length>1&&!displayPreferences.reduceMotion}}" interval="6000" circular="{{banners.length>1}}" duration="{{displayPreferences.reduceMotion?0:250}}">
    <swiper-item wx:for="{{banners}}" wx:key="id"><view class="home-banner {{item.cover?'with-photo':''}}" data-id="{{item.id}}" bindtap="openBanner" role="button" aria-label="{{item.label}} {{item.title}}"><image wx:if="{{item.cover}}" class="banner-cover" src="{{item.cover}}" mode="aspectFill" data-id="{{item.id}}" binderror="bannerImageError"/><view class="banner-caption"><text class="banner-label">{{item.label}}</text><view class="banner-title">{{item.title}}</view><text class="banner-summary">{{item.summary}}</text></view></view></swiper-item>
   </swiper>

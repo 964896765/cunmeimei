@@ -350,6 +350,7 @@ backup_status(){
 
 operations_snapshot(){
  local candidates=("$backups"/backup-*) slot cert host api_expiry='' admin_expiry='' backup_at='' backup_state=unavailable stage expires
+ local nginx=fail api_proxy=fail admin_proxy=fail restored_at=''
  slot=${candidates[-1]}
  if verify_backup "$slot"; then
   backup_at=$(date -u -r "$slot/SHA256SUMS" +%FT%TZ)
@@ -364,9 +365,18 @@ operations_snapshot(){
   fi
   if [[ "$host" == "$api_host" ]]; then api_expiry=$expires; else admin_expiry=$expires; fi
  done
+ if systemctl is-active --quiet nginx && nginx -t >/dev/null 2>&1; then nginx=pass; fi
+ if curl --silent --fail --max-time 8 --resolve "$api_host:443:127.0.0.1" "https://$api_host/api/v1/ready" |
+  "$node" -e 'const d=JSON.parse(require("node:fs").readFileSync(0,"utf8")); if(d.ready!==true)process.exit(1)' 2>/dev/null; then api_proxy=pass; fi
+ if curl --silent --fail --max-time 8 --resolve "$admin_host:443:127.0.0.1" "https://$admin_host/admin/api/login-mode" |
+  "$node" -e 'const d=JSON.parse(require("node:fs").readFileSync(0,"utf8")); if(d.personalAccounts!==true)process.exit(1)' 2>/dev/null; then admin_proxy=pass; fi
+ if regular "$backups/last-restore-check"; then
+  read -r restored_at < "$backups/last-restore-check" || restored_at=''
+  [[ "$restored_at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || restored_at=''
+ fi
  stage=$(mktemp "$data/.ops-status.XXXXXX")
- if ! printf '{"checkedAt":"%s","backupState":"%s","backupAt":"%s","apiCertificateUntil":"%s","adminCertificateUntil":"%s"}\n' \
-  "$(date -u +%FT%TZ)" "$backup_state" "$backup_at" "$api_expiry" "$admin_expiry" > "$stage" ||
+ if ! printf '{"checkedAt":"%s","backupState":"%s","backupAt":"%s","apiCertificateUntil":"%s","adminCertificateUntil":"%s","nginx":"%s","apiProxy":"%s","adminProxy":"%s","restoredAt":"%s"}\n' \
+  "$(date -u +%FT%TZ)" "$backup_state" "$backup_at" "$api_expiry" "$admin_expiry" "$nginx" "$api_proxy" "$admin_proxy" "$restored_at" > "$stage" ||
   ! chown root:cunmeimei "$stage" || ! chmod 0640 "$stage" || ! mv -fT -- "$stage" "$data/ops-status.json"; then
   rm -f -- "$stage"
   fail 'Could not store sanitized operations checks'
@@ -631,7 +641,7 @@ rollback(){
 }
 
 restore(){
- local file target stage release
+ local file target stage release marker
  file=$1
  target=$2
  [[ "$target" =~ ^restore_drill_[a-z0-9_]{1,40}$ ]] || fail 'Restore into a new database named restore_drill_<name>'
@@ -642,6 +652,9 @@ restore(){
  stage=$(mktemp -d "$backups/restored-files.XXXXXX")
  tar -xzf "$file/private.tar.gz" --no-same-owner --no-same-permissions -C "$stage"
  install -m 0600 "$file/api.env" "$file/db-passwords" "$stage/"
+ marker=$(mktemp "$backups/.last-restore-check.XXXXXX")
+ printf '%s\n' "$(date -u +%FT%TZ)" > "$marker"
+ mv -fT -- "$marker" "$backups/last-restore-check"
  say "Database restored to $target. Private files and settings staged at $stage"
 }
 

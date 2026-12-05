@@ -35,6 +35,7 @@ function attachPgBookingSubmissions(repo,pool){
    await c.query('SELECT pg_advisory_xact_lock(hashtext($1))',['booking-submission:'+uid+':'+v.clientKey]);
    const previous=await read(c,uid,v.clientKey);
    if(previous){if(previous.payload_hash!==hash)reused();await c.query('COMMIT');return previous.failure_code?failed(previous.failure_code,v.clientKey,true):{...booking(previous),clientKey:v.clientKey,replayed:true};}
+   await require('./platform-settings').submissionSettings(c,'pauseBookings');
    const account=await c.query("SELECT id FROM app_users WHERE id=$1 AND status='active' FOR SHARE",[uid]);
    if(!account.rows.length)throw new ApiError(403,'ACCOUNT_INACTIVE','账号目前不能提交预约');
    if(!isBookableSlot(v.requestedAt))return await reject('SLOT_EXPIRED');

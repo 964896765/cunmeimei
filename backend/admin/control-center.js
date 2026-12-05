@@ -156,7 +156,7 @@ async function loadProjectCatalog(){
    x.id,x.name,x.categoryName+' / '+x.group,x.readiness?.label,x.publication?.reviewPolicy||x.readiness?.reason,
    button('查看记录',()=>{
     const workspace=x.community?'community-records':'information-records';
-    platformRecordProject=x.id;
+    platformRecordSelection={workspace,project:x.id};
     activateWorkspace(workspace,true);
    })]);
   paging.append(cell('span','共 '+data.total+' 项 · 第 '+data.page+' 页'));
@@ -262,21 +262,47 @@ async function loadSystemStatus(){
   if(data.maintenance?.alerts?.length)table(alerts,['任务','错误码','首次出现','最近更新'],data.maintenance.alerts,x=>[
    x.job_name,x.code,shortDate(x.created_at),shortDate(x.updated_at)]);
   else alerts.append(cell('p',data.maintenance?'暂无待处理运行异常':'异常记录暂不可读','muted'));
+  if(data.maintenance?.recovered?.length){
+   const history=cell('details');history.append(cell('summary','最近恢复记录'));
+   table(history,['任务','原错误码','恢复时间'],data.maintenance.recovered,x=>[x.job_name,x.code,shortDate(x.updated_at)]);
+   alerts.append(history);
+  }
   const infrastructure=data.infrastructure,host=cell('section','','card');
+  const runtime=data.runtime||{},database=data.databaseMetrics,storage=runtime.storage;
+  const resources=cell('section','','card');
+  const percent=value=>value==null?'待采集':value+'%';
+  resources.append(cell('h2','即时资源'));
+  table(resources,['项目','实测'],[['CPU 使用率',percent(runtime.cpuPercent)],['主机内存使用率',percent(runtime.memoryPercent)],
+   ['应用数据盘使用率',percent(infrastructure.diskPercent)],['Node.js 内存',runtime.processMemoryMiB==null?'待采集':runtime.processMemoryMiB+' MiB'],
+   ['PostgreSQL 连接数',database?.connections],['数据库容量',database?Math.round(database.bytes/1048576)+' MiB':null],
+   ['数据库探测耗时',database?database.durationMs+' ms':null],['数据库累计死锁',database?.deadlocks],
+   ['私有存储路径访问',storage?.readAccess?'服务进程可访问':'路径未就绪或当前账号无访问权限'],
+   ['私有存储可用量',storage?.availableMiB==null?'待采集':storage.availableMiB+' MiB']],x=>x);
+  const traffic=cell('section','','card');
+  traffic.append(cell('h2','近 '+(data.traffic?.minutes||15)+' 分钟 API 观测'));
+  const scopes={public_api:'小程序公开 API',admin_api:'管理 API',wechat:'微信登录接口',sms:'短信验证接口',map:'地图接口',home:'首页数据接口'};
+  if(data.traffic?.items.length)table(traffic,['入口','请求','5xx','中断','超1秒','平均耗时'],
+   data.traffic.items,x=>[scopes[x.scope]||x.scope,x.requests,x.errors,x.aborted,x.slow,x.averageMs+' ms']);
+  else traffic.append(cell('p','当前进程暂无窗口内请求。','muted'));
+  traffic.append(cell('p','统计窗口保存于当前 API 进程。短信、微信订阅的供应商结果可在消息管理查看。','muted'));
   host.append(cell('h2','服务器维护'));
   const snapshot=infrastructure.operatorChecks;
   const format=value=>value?new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}).format(new Date(value)):'待现场核验';
-  table(host,['检查项','最近结果'],[['应用数据盘使用率',infrastructure.diskPercent==null?'待现场核验':infrastructure.diskPercent+'%'],
-   ['运维快照',format(snapshot?.checkedAt)],['最近已校验备份',format(snapshot?.backupAt)],
+  const probe=value=>value==='pass'?'上次检查通过':value==='fail'?'上次检查失败':'待采集';
+  table(host,['检查项','最近结果'],[
+   ['运维快照',format(snapshot?.checkedAt)+(snapshot?.stale?' · 已过期':'')],['Nginx 状态和配置',probe(snapshot?.nginx)],
+   ['API 本机 HTTPS 代理',probe(snapshot?.apiProxy)],['管理站本机 HTTPS 代理',probe(snapshot?.adminProxy)],
+   ['最近已校验备份',format(snapshot?.backupAt)],['最近隔离恢复完成时间',format(snapshot?.restoredAt)],
    ['API 证书有效期至',format(snapshot?.apiCertificateUntil)],['管理站证书有效期至',format(snapshot?.adminCertificateUntil)]],x=>x);
   jobs.append(cell('p','真实服务送达与独立恢复演练在发布验收中单独记录。','muted'));
-  root.replaceChildren(cell('p','检查于 '+clock.format(new Date(data.asOf)),'muted'),checks,features,jobs,alerts,host);
+  root.replaceChildren(cell('p','检查于 '+clock.format(new Date(data.asOf)),'muted'),resources,checks,traffic,features,jobs,alerts,host);
   el('workspace-environment').textContent=data.environment==='production'?'生产':'本地';
  }catch(error){if(session===csrf&&!request.signal.aborted)workspaceNotice(root,error.message,loadSystemStatus);}
 }
 
 function setupControlCenter(){
  setupAdminFollowups();
+ el('platform-search-button').addEventListener('click',openPlatformSearch);
  el('task-filters').addEventListener('submit',event=>{event.preventDefault();refreshQueue();});
  el('task-reset').addEventListener('click',()=>selectQueueView('','',true));
  el('task-advanced-toggle').addEventListener('click',event=>{
@@ -601,17 +627,17 @@ function viewPlatformRecord(root,item,kind,refresh){
  }
  root.append(actions);
 }
-function showPlatformRecords(root,kind,userId='',initialProject=''){
+function showPlatformRecords(root,kind,userId='',selection={}){
  const session=csrf,path='/admin/api/platform/records/'+kind;
  const form=cell('form','','task-filters'),output=cell('div'),detail=cell('div','','directory-detail');
- const qField=accountField(form,'搜索',cell('input'));qField.type='search';qField.placeholder='名称或完整编号';qField.maxLength=80;
+ const qField=accountField(form,'搜索',cell('input'));qField.type='search';qField.placeholder='名称或完整编号';qField.maxLength=80;qField.value=selection.q||'';
  const state=accountField(form,'状态',cell('select'));
  state.append(new Option('全部状态',''));
  for(const key of statuses[kind])state.append(new Option(recordStates[key],key));
  const hasClassification=['information','community','services','cases','qualifications'].includes(kind);
  let project;
  if(hasClassification){
-  project=accountField(form,'分类编号',cell('input'));project.maxLength=16;project.placeholder='全部分类';project.value=initialProject;
+  project=accountField(form,'分类编号',cell('input'));project.maxLength=16;project.placeholder='全部分类';project.value=selection.project||'';
  }
  const submit=cell('button','查询');submit.type='submit';form.append(submit);
  root.replaceChildren(form,output,detail);
@@ -642,8 +668,9 @@ function showPlatformRecords(root,kind,userId='',initialProject=''){
  return load(1);
 }
 
-let overviewGeneration=0;
+let overviewGeneration=0,overviewChartObserver;
 async function loadPlatformOverview(){
+ overviewChartObserver?.disconnect();
  const root=el('platform-overview'),session=csrf,version=++overviewGeneration;
  workspaceNotice(root,'正在读取平台数据…');
  const [analytics,queue,system]=await Promise.allSettled([
@@ -651,39 +678,105 @@ async function loadPlatformOverview(){
   canAdmin('system')?api('/admin/api/system/status'):null
  ]);
  if(csrf!==session||version!==overviewGeneration)return;
- const cards=cell('section','','metric-strip platform-metrics'),stats=analytics.value;
- const values=stats?[
-  ['累计注册用户',stats.registeredUsers],['有效入驻商家',stats.verifiedMerchants],
-  ['已发布信息',stats.publishedPublications],['近7日登录会话',stats.sessions],
-  ['近7日预约',stats.bookings],['近7日发布审核结论',stats.decisions.reviewed]
- ]:[];
- if(values.length)for(const [label,value] of values){
-  const item=cell('div',label,'metric-item');item.append(cell('span',value,'value'));cards.append(item);
+ const cards=cell('section','','metric-strip platform-metrics'),stats=analytics.value,tasks=queue.value;
+ const values=[
+  ['注册用户',stats?.registeredUsers,'trust-users'],['有效商家',stats?.verifiedMerchants,'merchant-intake'],
+  ['发布信息',stats?.publishedPublications,'information-records'],['近7日预约',stats?.bookings,'booking-records'],
+  ['待处理事项',tasks?.summary.count,'audit-center'],['高风险',tasks?.summary.high,'audit-center'],
+  ['公益项目',stats?.charity?.projects,'charity-console'],['已提交纪念馆',stats?.memorial?.submitted,'memorial-register']
+ ];
+ for(const [label,value,target] of values){
+  const permitted=!!document.querySelector('[data-workspace-link="'+target+'"]:not([hidden])');
+  if(!permitted&&value==null)continue;
+  const action=()=>{
+   activateWorkspace(target,true);
+   if(label==='高风险')return selectQueueView('high','',true);
+  };
+  const item=permitted?button(label,action):cell('div',label);
+  item.className='metric-item';item.append(cell('span',value??'待核对','value'));cards.append(item);
  }
- root.replaceChildren();
- if(values.length)root.append(cards);
+ root.replaceChildren(cards);
  if(analytics.status==='rejected')root.append(cell('p','平台统计读取失败，请刷新后重试。','muted'));
  if(stats){
-  const trend=cell('section','','card');trend.append(cell('h2','近7日业务趋势'));
-  table(trend,['日期','登录会话','发布信息','商家申请','预约'],stats.daily,row=>[row.date,row.sessions,row.publications,row.applications,row.bookings]);
-  trend.append(cell('p','登录会话按留存记录统计。当前未采集独立页面访问量。','muted'),destination('查看数据统计','data-center'));
+  const trend=cell('section','','card'),records=cell('details'),chart=cell('canvas','','platform-trend');
+  chart.setAttribute('role','img');chart.setAttribute('aria-label','最近七天登录会话、预约、商家申请次数');
+  const series=[['登录会话','sessions','#81364d'],['预约记录','bookings','#327374'],['商家申请','applications','#af7b37']];
+  const legend=cell('p','','platform-legend');
+  for(const [label,key] of series){const entry=cell('span',label);entry.dataset.series=key;legend.append(entry);}
+  records.append(cell('summary','查看每日明细'));
+  table(records,['日期','登录会话','发布信息','商家申请','预约'],stats.daily,row=>[row.date,row.sessions,row.publications,row.applications,row.bookings]);
+  trend.append(cell('h2','近7日业务趋势'),legend,chart,records);
   root.append(trend);
+  drawPlatformTrend(chart,stats.daily,series);
+  if(typeof ResizeObserver==='function'){
+   overviewChartObserver=new ResizeObserver(()=>drawPlatformTrend(chart,stats.daily,series));
+   overviewChartObserver.observe(trend);
+  }
  }
  const summary=cell('div','','platform-summary');
  const review=cell('section','','card'),health=cell('section','','card');
- review.append(cell('h2','待审核事项'));
- if(queue.value){
-  const q=queue.value.summary;
-  review.append(cell('p','待处理 '+q.count+' · 高风险 '+q.high+' · 已逾期 '+q.overdue));
+ review.append(cell('h2','业务待办'));
+ if(tasks){
+  const groups=[
+   ['发布与内容',['publication','industry','homecontent','service']],['商家及资质',['merchant','qualification','industrycredential']],
+   ['公益申请',['charityrequest','charityparticipation']],['纪念馆审核',['memorialauth','memorialhall','memorialpublic','memorialcomment']],
+   ['举报与申诉',['report','industryreport','memorialreport','homereport','appeal','rewardappeal']]
+  ];
+  for(const [label,kinds] of groups){
+   const allowed=kinds.filter(kind=>canAdmin(taskPermissionFor(kind)));
+   if(!allowed.length)continue;
+   const count=allowed.reduce((sum,kind)=>sum+(tasks.counts[kind]||0),0);
+   review.append(cell('p',label+' · '+count));
+  }
  }else review.append(cell('p','暂时无法读取当前待办。'));
  review.append(destination('进入审核管理','audit-center'));
- health.append(cell('h2','平台运行'));
+ health.append(cell('h2','系统运行'));
  if(system.value){
   const x=system.value;
-  health.append(cell('p','数据库 '+(x.database==='ready'?'就绪':'待核对')+' · '+(x.migration?.slice(0,3)||'迁移未知')+' · 待处理运行告警 '+(x.maintenance?.alerts?.length??'待核对')));
+  const provider=key=>x.integrations[key]?'已配置':'未配置';
+  for(const [label,value] of [['后端 API','已响应'],['数据库',x.database==='ready'?'就绪':'待核对'],
+   ['微信登录',provider('wechat')],['阿里云短信',provider('sms')],['腾讯地图',provider('map')],
+   ['待处理运行告警',x.maintenance?.alerts?.length??'待核对']])health.append(cell('p',label+' · '+value));
   health.append(destination('查看系统状态','system-status'));
  }else health.append(cell('p',system.status==='rejected'?'运行状态读取失败。':'已连接管理后台。'));
  summary.append(review,health);root.append(summary);
+ const modules=cell('section','','card'),shortcuts=cell('div','','platform-shortcuts');
+ for(const [label,key] of [['用户','trust-users'],['商家','merchant-intake'],['信息','information-records'],['社区','community-records'],
+  ['服务','service-records'],['公益','charity-console'],['悼念','memorial-console'],['地图','map-directory']]){
+  if(document.querySelector('[data-workspace-link="'+key+'"]:not([hidden])'))shortcuts.append(destination(label,key));
+ }
+ modules.append(cell('h2','平台业务概况'),shortcuts);
+ if(shortcuts.children.length)root.append(modules);
+}
+function drawPlatformTrend(canvas,rows,series){
+ if(!canvas.getContext||!rows.length)return;
+ const width=Math.max(280,canvas.clientWidth),height=172,scale=Math.min(window.devicePixelRatio||1,2);
+ canvas.width=width*scale;canvas.height=height*scale;
+ const ctx=canvas.getContext('2d');
+ if(!ctx)return;
+ ctx.scale(scale,scale);
+ const padding={left:34,right:20,top:12,bottom:28},bottom=height-padding.bottom;
+ const max=Math.max(4,...rows.flatMap(row=>series.map(([,key])=>Number(row[key])||0)));
+ const step=Math.ceil(max/4),ceiling=step*4;
+ const time=index=>padding.left+(width-padding.left-padding.right)*(rows.length>1?index/(rows.length-1):0.5);
+ const level=value=>bottom-(bottom-padding.top)*value/ceiling;
+ ctx.font='11px system-ui';ctx.textBaseline='middle';
+ for(let i=0;i<=4;i++){
+  const y=level(i*step);
+  ctx.strokeStyle='#e4e6ea';ctx.beginPath();ctx.moveTo(padding.left,y);ctx.lineTo(width-padding.right,y);ctx.stroke();
+  ctx.fillStyle='#646972';ctx.textAlign='right';ctx.fillText(i*step,padding.left-7,y);
+ }
+ ctx.textAlign='center';
+ rows.forEach((row,i)=>ctx.fillText(row.date.slice(5),time(i),bottom+16));
+ for(const [,key,color] of series){
+  ctx.strokeStyle=color;ctx.lineWidth=2;ctx.beginPath();
+  rows.forEach((row,i)=>{
+   const args=[time(i),level(Number(row[key])||0)];
+   if(i)ctx.lineTo(...args);else ctx.moveTo(...args);
+  });
+  ctx.stroke();ctx.fillStyle=color;
+  rows.forEach((row,i)=>{ctx.beginPath();ctx.arc(time(i),level(Number(row[key])||0),3,0,Math.PI*2);ctx.fill();});
+ }
 }
 async function loadMessageOverview(){
  const root=el('message-overview-body'),session=csrf;
@@ -724,14 +817,142 @@ function loadPlatformAudit(){
  form.addEventListener('submit',event=>{event.preventDefault();load(1);});
  return load(1);
 }
-let platformRecordProject='';
+let platformRecordSelection;
 function loadPlatformWorkspace(key){
  if(key==='platform-home')return loadPlatformOverview();
+ if(key==='platform-settings')return loadPlatformSettings();
  if(key==='message-overview')return loadMessageOverview();
  if(key==='system-audit')return loadPlatformAudit();
  if(Object.hasOwn(platformDirectories,key)){
-  const project=platformRecordProject;
-  platformRecordProject='';
-  return showPlatformRecords(el(key+'-body'),platformDirectories[key],'',project);
+  const selection=platformRecordSelection?.workspace===key?platformRecordSelection:undefined;
+  platformRecordSelection=undefined;
+  return showPlatformRecords(el(key+'-body'),platformDirectories[key],'',selection);
  }
+}
+
+const platformSettingLabels={
+ homeNotice:'小程序首页公告',pausePublications:'暂停普通信息提交',pauseIndustry:'暂停行业项目提交',
+ pauseBookings:'暂停新预约',pauseMerchantIntake:'暂停新商家入驻',pauseMerchantServices:'暂停商家服务提交',
+ pauseMemorialSubmissions:'暂停纪念馆送审',pauseCharityAid:'暂停公益援助登记',pausedProjects:'暂停提交的分类编号',publicationDays:'普通信息默认有效期（天）',
+ dailyPublicationLimit:'普通账号每天新建信息上限',industryDailyLimit:'每天新建行业记录上限',
+ reviewHighHours:'高优先级时限（小时）',reviewMediumHours:'中优先级时限（小时）',reviewLowHours:'低优先级时限（小时）'
+};
+let platformSettingsGeneration=0;
+async function loadPlatformSettings(){
+ const root=el('platform-settings-body'),session=csrf,version=++platformSettingsGeneration;
+ const live=()=>session===csrf&&version===platformSettingsGeneration;
+ workspaceNotice(root,'正在读取平台配置…');
+ try{
+  const current=await api('/admin/api/settings');
+  if(!live())return;
+  const section=cell('section','','card'),form=cell('form','','editor-form'),controls={};
+  section.append(cell('h2','当前配置 · 版本 '+current.revision),form);
+  for(const [key,label] of Object.entries(platformSettingLabels)){
+   const value=current.settings[key],control=cell(['homeNotice','pausedProjects'].includes(key)?'textarea':'input');
+   controls[key]=accountField(form,label,control);
+   if(typeof value==='boolean'){control.type='checkbox';control.checked=value;}
+   else if(typeof value==='number'){
+    control.type='number';control.min=current.limits[key][0];control.max=current.limits[key][1];control.required=true;control.value=value;
+   }else{
+    control.value=Array.isArray(value)?value.join(' '):value;
+    control.maxLength=key==='homeNotice'?160:4200;
+    control.placeholder=key==='homeNotice'?'填写公告，清空后隐藏':'输入完整项目编号，以空格分隔';
+   }
+  }
+  const submit=cell('button','保存并生效');submit.type='submit';form.append(submit);
+  form.addEventListener('submit',async event=>{
+   event.preventDefault();if(submit.disabled||!live())return;
+   const settings=Object.fromEntries(Object.entries(controls).map(([key,control])=>[
+    key,control.type==='checkbox'?control.checked:control.type==='number'?Number(control.value):
+     key==='pausedProjects'?control.value.trim().toUpperCase().split(/[\s,，、]+/).filter(Boolean):control.value
+   ]));
+   submit.disabled=true;
+   try{
+    const reason=await adminPrompt('填写本次配置修改依据和适用范围（至少8字）');
+    if(!reason||!live()||!await adminConfirm('配置保存后立即生效。请核对暂停范围、时限及首页公告。')||!live())return;
+    const saved=await api('/admin/api/settings','POST',{revision:current.revision,settings,reason});
+    notify(saved.revision===current.revision?'配置内容一致':'已保存配置版本 '+saved.revision);
+    await loadPlatformSettings();
+   }catch(error){if(live())notify(error.message);}
+   finally{submit.disabled=false;}
+  });
+  const history=cell('section','','card'),results=cell('div');
+  history.append(cell('h2','配置版本记录'),results);
+  root.replaceChildren(section,history);
+  function restore(revision){
+   return button('恢复版本 '+revision,async()=>{
+    const reason=await adminPrompt('填写恢复此配置版本的原因和核对结果（至少8字）');
+    if(!reason||!live()||!await adminConfirm('恢复后生成一个新版本，并立即应用当时整套配置。')||!live())return;
+    await api('/admin/api/settings','POST',{revision:current.revision,restoreRevision:revision,reason});
+    notify('历史配置已恢复');await loadPlatformSettings();
+   });
+  }
+  if(current.revision>1)history.append(restore(1));
+  let sequence=0;
+  async function loadHistory(page){
+   const request=++sequence,active=()=>live()&&request===sequence;
+   workspaceNotice(results,'正在查询版本记录…');
+   try{
+    const data=await api('/admin/api/settings/history?page='+page);
+    if(!active())return;
+    results.replaceChildren();
+    if(!data.items.length)workspaceNotice(results,'暂无配置变更。');
+    for(const entry of data.items){
+     const record=cell('details'),fields=cell('div','','settings-history-fields');
+     record.append(cell('summary','版本 '+entry.revision+' · '+entry.actor+' · '+shortDate(entry.createdAt)),
+      cell('p',entry.reason),fields);
+     if(entry.restoredFrom)record.append(cell('p','恢复自版本 '+entry.restoredFrom,'muted'));
+     for(const [key,value] of Object.entries(entry.settings))fields.append(cell('p',
+      platformSettingLabels[key]+' · '+(typeof value==='boolean'?(value?'是':'否'):Array.isArray(value)?value.join('、')||'无':value||'无')));
+     if(entry.revision<current.revision)record.append(restore(entry.revision));
+     results.append(record);
+    }
+    followupPages(results,page,data.hasMore,loadHistory);
+   }catch(error){if(active())workspaceNotice(results,error.message,()=>loadHistory(page));}
+  }
+  await loadHistory(1);
+ }catch(error){if(live())workspaceNotice(root,error.message,loadPlatformSettings);}
+}
+
+function openPlatformSearch(){
+ if(document.getElementById('platform-search-dialog'))return;
+ const session=csrf,previous=document.activeElement,dialog=cell('dialog','','review-dialog'),output=cell('div');
+ dialog.id='platform-search-dialog';
+ const heading=cell('h2','查找业务记录'),form=cell('form','','task-filters');
+ heading.id='platform-search-title';dialog.setAttribute('aria-labelledby',heading.id);
+ const query=accountField(form,'名称或完整业务编号',cell('input'));
+ query.type='search';query.required=true;query.minLength=2;query.maxLength=80;
+ const submit=cell('button','搜索');submit.type='submit';
+ form.append(submit,button('关闭',()=>dialog.close()));dialog.append(heading,form,output);
+ let request;
+ form.addEventListener('submit',async event=>{
+  event.preventDefault();
+  request?.abort();
+  const attempt=request=new AbortController(),live=()=>!attempt.signal.aborted&&dialog.open&&session===csrf;
+  workspaceNotice(output,'正在检索有权限的业务记录…');
+  try{
+   const data=await api('/admin/api/platform/search?'+new URLSearchParams({q:query.value.trim()}),'GET',null,attempt.signal);
+   if(!live())return;
+   output.replaceChildren();
+   if(!data.groups.length)workspaceNotice(output,'没有符合条件的业务记录。');
+   for(const group of data.groups){
+    const workspace=Object.keys(platformDirectories).find(key=>platformDirectories[key]===group.kind);
+    output.append(cell('h3',platformLabels[group.kind]));
+    for(const item of group.items){
+     const control=button(item.title||platformLabels[group.kind],()=>{
+      platformRecordSelection={workspace,q:item.id};
+      const unchanged=activeWorkspace===workspace;
+      activateWorkspace(workspace,true);
+      if(unchanged)loadPlatformWorkspace(workspace);
+      dialog.close();
+     });
+     const row=cell('div','','item');
+     row.append(control,cell('p',[recordStates[item.status],item.district,item.project].filter(Boolean).join(' · '),'muted'));
+     output.append(row);
+    }
+   }
+  }catch(error){if(live())workspaceNotice(output,error.message);}
+ });
+ dialog.addEventListener('close',()=>{request?.abort();dialog.remove();previous?.focus();});
+ document.body.append(dialog);dialog.showModal();query.focus();
 }

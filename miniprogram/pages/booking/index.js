@@ -51,6 +51,7 @@ Page({
   try{
    const r=await api.request('GET','/api/v1/services/'+id+'/slots?date='+encodeURIComponent(date));
    if(!this.active(owner)||version!==this._slotsVersion||date!==this.data.date||id!==this.data.item?.id)return;
+   if(r.intakePaused){this.setData({loadingSlots:false,slotError:'平台暂时暂停新预约，已有预约仍可在服务中心查看。'});return;}
    const openSlots=[...new Set((r.slots||[]).filter(s=>s.available===true&&typeof s.time==='string'&&timePattern.test(s.time)).map(s=>s.time))].sort();
    const preferred=this._preferred?.id===id&&this._preferred.date===date?this._preferred.time:'',time=openSlots.includes(preferred)?preferred:openSlots[0]||'';
    this._slotDate=date;this._slotService=id;this._preferred={id,date,time};
@@ -97,7 +98,7 @@ Page({
    this.acknowledge(result);
   }catch(e){
    if(!active())return;
-   const definite=['SLOT_TAKEN','SLOT_EXPIRED','INVALID_TIME','INVALID_SLOT','INVALID_SERVICE','INVALID_TEXT','INVALID_FIELD','INVALID_REQUEST_KEY','SERVICE_NOT_AVAILABLE','EXISTING_BOOKING_DIFFERENT'].includes(e.code);
+   const definite=['SLOT_TAKEN','SLOT_EXPIRED','INVALID_TIME','INVALID_SLOT','INVALID_SERVICE','INVALID_TEXT','INVALID_FIELD','INVALID_REQUEST_KEY','SERVICE_NOT_AVAILABLE','EXISTING_BOOKING_DIFFERENT','PLATFORM_INTAKE_PAUSED'].includes(e.code);
    const uncertain=api.online()&&dispatched&&!definite;
    if(uncertain){this._pending={owner,payload:{...payload}};this.setData({pendingCheck:true,submitError:'预约结果暂未确认，请核对记录或重试原申请；当前保留原时段和备注。'});}
    else{if(dispatched)this.clearPending(payload,owner);this._pending=null;this.setData({submitError:e.message||'预约申请暂未提交，请重试。',pendingCheck:false,rejectedText:dispatched?'原申请未创建预约。'+(e.message||'请重新选择后申请。'):''});if(['SLOT_TAKEN','SLOT_EXPIRED','INVALID_TIME'].includes(e.code)){this._preferred=null;await this.loadSlots(payload.date);}}

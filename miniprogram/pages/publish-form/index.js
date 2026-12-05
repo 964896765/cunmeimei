@@ -52,7 +52,7 @@ Page({
   const id=this.data.attributes.categoryId;
   const gate=id?require('../../utils/publication-readiness').state(id,config.categories,config.features):null;
   const publishHold=!this._currentConfig?'暂无法确认开放状态，可先保存草稿。':
-   gate&&!gate.canStart?gate.reason:config.features?.publishingApproved===false?'正式发布暂未开放，可先保存草稿。':'';
+   gate&&!gate.canStart?gate.reason:config.features?.publicationPaused?'平台已暂停提交，可先保存草稿。':config.features?.publishingApproved===false?'正式发布暂未开放，可先保存草稿。':'';
   if(publishHold&&this.data.preview)this.editPost();
   this.setData({publishHold});
  },

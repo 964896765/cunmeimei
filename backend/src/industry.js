@@ -90,9 +90,11 @@ function attachIndustry(repo,pool){
   if(id&&old?.id===id&&old.request_hash===hash)return old;
   if(id&&(!old||old.id!==id||old.revision!==v.revision||old.status==='closed'))fail('INDUSTRY_CHANGED','项目记录或版本已变化');
   if(old&&old.project_id!==p.projectId)fail('PROJECT_CHANGED','不能修改原项目分类',400);
+  const policy=require('./platform-settings');
+  const {industryDailyLimit}=submit?await policy.submissionSettings(c,'pauseIndustry',p.projectId):(await policy.current(c)).settings;
   if(submit){await require('./trust-repository').guard(c,uid,'publish',{},repo.trustOptions||{});await requireOpenCategory(c,w);if(!(await c.query('SELECT 1 FROM service_regions WHERE name=$1 AND enabled',[p.district])).rows.length)fail('REGION_CLOSED','该服务地区未开放',400);if(w.credential&&!await qualification(c,uid,p.projectId))fail('INDUSTRY_CREDENTIAL_REQUIRED','请先完成本项目主体与专项资质核验',403);}
   const owned=(await c.query('SELECT id FROM content_images WHERE user_id=$1 AND id=ANY($2::uuid[]) FOR SHARE',[uid,p.imageIds])).rows;if(owned.length!==p.imageIds.length)fail('IMAGE_NOT_OWNED','图片不属于当前账号',403);
-  if(!old&&(await c.query("SELECT count(*)::int n FROM industry_entries WHERE user_id=$1 AND created_at>now()-interval '1 day'",[uid])).rows[0].n>=10)fail('INDUSTRY_RATE_LIMIT','今日项目提交较多，请稍后再试',429);
+  if(!old&&(await c.query("SELECT count(*)::int n FROM industry_entries WHERE user_id=$1 AND created_at>now()-interval '1 day'",[uid])).rows[0].n>=industryDailyLimit)fail('INDUSTRY_RATE_LIMIT','今日项目提交较多，请稍后再试',429);
   const attributes={categoryId:p.projectId,categoryVersion:require('../../miniprogram/utils/classification-contract').source.version,cityCode:p.cityCode,districtCode:p.districtCode,industryProjectId:p.projectId,industryFields:p.fields};
   const entryId=old?.id||crypto.randomUUID(),pubStatus=submit?'pending':'closed';
   if(!old)await c.query("INSERT INTO publications(id,user_id,type,title,description,district,price,status,attributes,image_ids,expires_at) VALUES($1,$2,'community',$3,$4,$5,$6,$7,$8,$9,now()+interval '60 days')",[entryId,uid,p.title||'未命名业务草稿',p.detail,p.district,p.price,pubStatus,attributes,p.imageIds]);

@@ -144,6 +144,7 @@ function createPgRepository(connectionString, options={}){
    return owned?{...book(owned),replayed:true}:{error:'slot_expired'};
   }
   const c=await pool.connect();try{await c.query('BEGIN');
+  await require('./platform-settings').submissionSettings(c,'pauseBookings');
   // Serialize merchant pause against new reservations. FOR SHARE conflicts with
   // the merchant's UPDATE to service_catalog; no new claim can sneak in after pause commits.
   const active=await c.query("SELECT s.id FROM service_catalog s LEFT JOIN verified_merchants vm ON vm.id=s.merchant_id JOIN service_regions r ON r.name=s.district AND r.enabled=true WHERE (s.merchant_id IS NULL OR vm.status='active') AND s.id=$1 AND s.status='published' AND public_service_source_ok(s.id) FOR SHARE OF s",[v.serviceId]);
@@ -244,6 +245,8 @@ function createPgRepository(connectionString, options={}){
  require('./admin-followups').attachAdminFollowups(trusted,pool);
  require('./admin-insights').attach(trusted,pool);
  require('./admin-platform').attach(trusted,pool);
+ require('./platform-settings').attach(trusted,pool);
+ require('./platform-monitor').attach(trusted,pool);
  require('./report-records').attach(trusted,pool);
  require('./admin-merchant-intake').attach(trusted,pool);
  require('./points-repository').attachPoints(trusted,pool);

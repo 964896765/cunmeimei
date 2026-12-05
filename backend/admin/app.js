@@ -734,7 +734,7 @@ async function connected(){
   csrf='';adminRole='';adminPermissions=[];currentAdminAccount=null;taskGeneration++;taskDetailGeneration++;activeWorkspace='';
   taskRequest?.abort();analyticsRequest?.abort();systemRequest?.abort();projectRequest?.abort();el('workspace-environment').hidden=true;
   toggleWorkspaceMenu(false);resetCharityConsole();resetOperationsDirectories();
-  for(const id of ['dashboard','refresh','logout','current-admin','admin-accounts'])el(id).hidden=true;
+  for(const id of ['dashboard','refresh','logout','current-admin','admin-accounts','platform-search-button'])el(id).hidden=true;
   await loadMerchantRenewals();
   el('admin-accounts-body').replaceChildren();
   resetAdminFollowups();
@@ -751,7 +751,7 @@ async function connected(){
  userFilters={};el('user-filters').reset();el('admin-user-detail').replaceChildren();
  csrf=result.csrf;adminRole=result.role;adminPermissions=result.permissions||[];currentAdminAccount=result.account;resetCharityConsole();resetOperationsDirectories();
  taskPage=1;el('task-kind').value='';el('workspace-environment').textContent=result.environment==='production'?'生产':'本地';el('workspace-environment').hidden=false;el('region-form').hidden=!canAdmin('operations');el('login').hidden=true;
- for(const id of ['dashboard','refresh','logout'])el(id).hidden=false;
+ for(const id of ['dashboard','refresh','logout','platform-search-button'])el(id).hidden=false;
  el('current-admin').textContent=result.account?.displayName||'';el('current-admin').hidden=!result.account;
  el('admin-accounts').hidden=!(result.account&&result.role==='superadmin');
  resetAdminFollowups();

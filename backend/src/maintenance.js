@@ -15,7 +15,10 @@ function attachMaintenance(repo,pool){
  };
  repo.runMaintenance=async()=>{
   const results={};
-  const configuredJobs=repo.deliverWechatNotices?{...jobs,wechat_subscription:repo.deliverWechatNotices}:jobs;
+  const configuredJobs={...jobs,
+   ...(repo.checkPlatformRequestHealth?{api_request_health:repo.checkPlatformRequestHealth}:{}),
+   ...(repo.checkPlatformSnapshot?{operations_snapshot_health:repo.checkPlatformSnapshot}:{}),
+   ...(repo.deliverWechatNotices?{wechat_subscription:repo.deliverWechatNotices}:{})};
   for(const [name,execute] of Object.entries(configuredJobs)){
    const c=await pool.connect();let locked=false;
    try{
@@ -37,7 +40,14 @@ function attachMaintenance(repo,pool){
   }
   return results;
  };
- repo.operationsHealth=async()=>({jobs:(await pool.query('SELECT name,started_at,finished_at,last_success_at,failures,last_error_code FROM maintenance_jobs ORDER BY name')).rows,alerts:(await pool.query("SELECT id,job_name,code,created_at,updated_at FROM operational_alerts WHERE status='pending' ORDER BY created_at LIMIT 50")).rows});
+ repo.operationsHealth=async()=>{
+  const [jobs,alerts,recovered]=await Promise.all([
+   pool.query('SELECT name,started_at,finished_at,last_success_at,failures,last_error_code FROM maintenance_jobs ORDER BY name'),
+   pool.query("SELECT id,job_name,code,created_at,updated_at FROM operational_alerts WHERE status='pending' ORDER BY created_at LIMIT 50"),
+   pool.query("SELECT job_name,code,updated_at FROM operational_alerts WHERE status='resolved' ORDER BY updated_at DESC LIMIT 20")
+  ]);
+  return {jobs:jobs.rows,alerts:alerts.rows,recovered:recovered.rows};
+ };
  return repo;
 }
 function startMaintenance(repo,{intervalMs=60000,onError=()=>console.error('[maintenance] Database operation failed; retrying on next tick.')}={}){

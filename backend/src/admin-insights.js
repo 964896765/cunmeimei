@@ -17,21 +17,12 @@ function csv(data){
 async function infrastructureStatus(production){
  if(!production)return {diskPercent:null,operatorChecks:null};
  const fs=require('node:fs/promises'),root='/var/lib/cunmeimei';
- const result=await Promise.allSettled([fs.statfs(root),fs.readFile(root+'/ops-status.json','utf8')]);
- const disk=result[0].value;
+ const [status,operatorChecks]=await Promise.allSettled([
+  fs.statfs(root),require('./platform-monitor').operationsSnapshot(root+'/ops-status.json')
+ ]);
+ const disk=status.value;
  const diskPercent=disk?.blocks?Math.round((1-disk.bavail/disk.blocks)*100):null;
- let operatorChecks=null;
- if(result[1].value?.length<=2048){
-  try{
-   const data=JSON.parse(result[1].value),date=value=>
-    typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(value)&&Number.isFinite(Date.parse(value))?value:null;
-   if(date(data.checkedAt))operatorChecks={
-    checkedAt:data.checkedAt,backupAt:data.backupState==='verified'?date(data.backupAt):null,
-    apiCertificateUntil:date(data.apiCertificateUntil),adminCertificateUntil:date(data.adminCertificateUntil),
-   };
-  }catch{}
- }
- return {diskPercent,operatorChecks};
+ return {diskPercent,operatorChecks:operatorChecks.value||null};
 }
 
 function attach(repo,pool){

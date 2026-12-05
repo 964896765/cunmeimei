@@ -68,6 +68,9 @@ test('operations queue, ownership, private media, analytics and system permissio
   assert.equal(pending.body.context.preview.district,'襄城区');
   assert.deepEqual(pending.body.context.preview.imageIds,[image]);
   const records='/admin/api/platform/records/';
+  const search='/admin/api/platform/search?q=';
+  assert.equal((await request(search+post,verifier)).body.groups.length,0);
+  assert.deepEqual((await request(search+post,operator)).body.groups.map(group=>group.kind),['information']);
   assert.equal((await request(records+'information',verifier)).status,403);
   assert.equal((await request(records+'merchants',operator)).status,403);
   assert.equal((await request(records+'merchants',verifier)).body.items[0].id,merchant);
@@ -164,4 +167,64 @@ test('operations queue, ownership, private media, analytics and system permissio
   assert.equal(runtime.gates.publishing,false);
   assert.equal(runtime.gates.memorialPublic,false);
   assert.equal(runtime.integrations.sms,false);
+  assert.ok(runtime.databaseMetrics.connections>=1);
+  assert.ok(runtime.databaseMetrics.bytes>0);
+  assert.ok(runtime.runtime.processMemoryMiB>0);
+  assert.ok(runtime.traffic.items.some(row=>row.scope==='admin_api'&&row.requests>0));
+  const settingsUrl='/admin/api/settings',initial=(await request(settingsUrl,admin)).body;
+  assert.equal(initial.revision,1);
+  assert.equal((await request(settingsUrl,operator)).status,403);
+  assert.equal((await request(settingsUrl,{},{})).status,401);
+  const settings={...initial.settings,homeNotice:'隔离验收公告',pausePublications:true,pauseIndustry:true,pauseBookings:true,
+    pauseMerchantIntake:true,pauseMerchantServices:true,pauseCharityAid:true,pauseMemorialSubmissions:true,
+    pausedProjects:['C08G01S01'],publicationDays:35,dailyPublicationLimit:5,reviewHighHours:12};
+  const change={revision:1,settings,reason:'隔离验证平台提交与配置版本控制'};
+  assert.equal((await request(settingsUrl,{cookie:admin.cookie},change)).status,403);
+  assert.equal((await request(settingsUrl,admin,{...change,settings:{...settings,publicCharity:true}})).status,400);
+  const updates=await Promise.all([1,2].map(()=>request(settingsUrl,admin,change)));
+  assert.deepEqual(updates.map(x=>x.status).sort(),[200,409]);
+  assert.deepEqual((await request('/api/v1/config')).body.platform,{homeNotice:'隔离验收公告',pausePublications:true,
+    pauseIndustry:true,pauseBookings:true,pauseMerchantIntake:true,pauseMerchantServices:true,
+    pauseMemorialSubmissions:true,pauseCharityAid:true,pausedProjects:['C08G01S01']});
+  const gate=(await request('/api/v1/config')).body.features;
+  assert.equal(gate.publishingApproved,false);
+  assert.equal(gate.memorialPublic,false);
+  const restricted=require('../../miniprogram/utils/publication-readiness').state('C08G01S01',undefined,{publicationPaused:true});
+  assert.equal(restricted.canStart,false);
+  const validNotice=require('../src/publication-notice').document();
+  const submitted={type:'used',title:'隔离平台配置测试',description:'只使用隔离数据验证发布暂停是否生效',district:'襄城区',
+   price:'',publicationConsent:{accepted:true,version:validNotice.version,hash:validNotice.hash}};
+  await assert.rejects(()=>repo.createPublication(user,submitted),e=>e.code==='PLATFORM_INTAKE_PAUSED');
+  await assert.rejects(()=>repo.createMerchant(user,{name:'隔离商家再申请',district:'襄城区',category:'service'}),e=>e.code==='PLATFORM_INTAKE_PAUSED');
+  await assert.rejects(()=>repo.createMerchantService(user,merchant,submitted),e=>e.code==='PLATFORM_INTAKE_PAUSED');
+  await assert.rejects(()=>repo.charityRequest(null,user,{kind:'aid',reason:'隔离验证入口维护'}),e=>e.code==='PLATFORM_INTAKE_PAUSED');
+  assert.equal((await request(records+'bookings?q='+booking,operator)).body.items[0].status,'completed');
+  await assert.rejects(()=>repo.createBooking(user,{serviceId:service,date:'2030-01-01',time:'09:00',
+   requestedAt:'2030-01-01T01:00:00.000Z',remark:'',clientKey:'isolated_policy_paused_001'}),e=>e.code==='PLATFORM_INTAKE_PAUSED');
+  await pool.query("UPDATE publications SET status='pending',created_at=now()-interval '4 days' WHERE id=$1",[post]);
+  const withOverrides=(await request('/admin/api/workbench?kind=publication',operator)).body.items[0];
+  assert.equal(withOverrides.overdue,false);
+  await pool.query("INSERT INTO risk_cases(user_id,target_id,target_type,signals) VALUES($1,$2,'publication','[]')",[user,post]);
+  const high=(await request('/admin/api/workbench?kind=publication',operator)).body.items[0];
+  assert.equal(high.overdue,true);
+  assert.equal(Math.round((Date.parse(high.dueAt)-Date.parse(high.createdAt))/3600000),12);
+  const restored=await request(settingsUrl,admin,{revision:2,restoreRevision:1,reason:'隔离验证恢复初始策略及回滚审计'});
+  assert.equal(restored.status,200,JSON.stringify(restored.body));
+  assert.equal(restored.body.revision,3);
+  assert.deepEqual(restored.body.settings,initial.settings);
+  const settingsHistory=(await request(settingsUrl+'/history',admin)).body;
+  assert.deepEqual(settingsHistory.items.map(row=>[row.revision,row.restoredFrom]),[[3,1],[2,null]]);
+  assert.equal((await request('/api/v1/config')).body.platform.homeNotice,'');
+  assert.equal((await pool.query("SELECT count(*)::int n FROM admin_audit_events WHERE target_type='platform_settings'")).rows[0].n,2);
+  const duration=await request(settingsUrl,admin,{revision:3,settings:{...initial.settings,publicationDays:35},reason:'隔离核对新发布按配置计算有效期'});
+  assert.equal(duration.status,200);
+  const originalTrust=repo.trustOptions;
+  repo.configureTrust({enabled:false});
+  try{
+   const result=await repo.createPublication(user,{...submitted,clientKey:'settings_expiry_fixture'});
+   assert.equal(Math.round((+result.expires_at-(+result.created_at))/86400000),35);
+   assert.equal((await repo.createPublication(user,{...submitted,clientKey:'settings_expiry_fixture'})).id,result.id);
+  }finally{repo.configureTrust(originalTrust);}
+
+
  });

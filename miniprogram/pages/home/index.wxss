@@ -136,3 +136,5 @@
 .dock-action { flex-shrink:0; width:auto; padding:14rpx 12rpx; color:var(--link); font-weight:650; }
 .large-text .dock-story,.large-text .dock-empty,.large-text .dock-action { font-size:27rpx; }
 .reduce-motion .dock-panel { transition:none; }
+
+.home-platform-notice { margin: 0 0 16rpx; padding: 16rpx 20rpx; border-radius: 12rpx; color: var(--theme-text, #3d3136); background: var(--theme-surface, #fff5f6); font-size: 25rpx; line-height: 1.5; }

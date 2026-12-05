@@ -15,7 +15,7 @@ Page({
 
   data: {
     layoutStyle:'',pageCompact:false,region:'选择城市', areas:[], quickItems:[], quickPages:[], quickPage:0,
-    loading:true, error:'', news:[], banners:[], bannerIndex:0, feed:[], featured:[],
+    loading:true, error:'', platformNotice:'', news:[], banners:[], bannerIndex:0, feed:[], featured:[],
     dockPanel:'', recentMerchants:[], merchantLoading:false, merchantStatus:'',
     feedTab:'recommended', failedGuidePhotos:{},
     feedTabs:[{id:'recommended',label:'精选推荐'},{id:'latest',label:'最新发布'},{id:'nearby',label:'附近信息'},{id:'merchant',label:'本地商家'}],
@@ -101,6 +101,7 @@ Page({
     if (results[1].status === 'fulfilled') cache.write('home:' + context, {banners:home.banners || [], news:home.news || []}, wx);
     if (feedResponse.status === 'fulfilled') cache.write('home-feed:' + context, {items:feedResponse.value.items || []}, wx);
     this.setData({
+      platformNotice:results[0].status === 'fulfilled' ? results[0].value.platform?.homeNotice || '' : '',
       areas:results[0].status === 'fulfilled' ? results[0].value.areas || [] : [],
       region:city.label, ...this.bannerState(banners), news, feed, featured:feed, loading:false,
       cached:results.some(result => result.status === 'rejected') && !!(banners.length || news.length || feed.length),

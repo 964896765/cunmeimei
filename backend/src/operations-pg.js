@@ -120,6 +120,7 @@ function pgOperations(pool){
   async createMerchantService(uid,mid,v){return wrap(async c=>{
    // Keep the active owner and merchant locked while creating the service.
    if(!await lockOwner(c,uid,mid))return null;
+   await require('./platform-settings').submissionSettings(c,'pauseMerchantServices');
    await requireCurrentMerchantSubject(c,mid);
    const ids=v.imageIds||[];
    const photos=await c.query('SELECT id FROM content_images WHERE user_id=$1 AND id=ANY($2::uuid[]) FOR SHARE',[uid,ids]);
@@ -135,7 +136,10 @@ function pgOperations(pool){
    return wrap(async c=>{
     // A concurrent ownership or merchant status change must wait for this action.
     if(!await lockOwner(c,uid,mid))return null;
-    if(action==='resubmit')await requireCurrentMerchantSubject(c,mid);
+    if(action==='resubmit'){
+     await require('./platform-settings').submissionSettings(c,'pauseMerchantServices');
+     await requireCurrentMerchantSubject(c,mid);
+    }
     // Locking the merchant membership above also protects the audit operation.
     // The status condition prevents resubmitting a platform-disabled service.
     const row=(await c.query(`UPDATE service_catalog s SET status=$3
