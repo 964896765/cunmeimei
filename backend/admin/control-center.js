@@ -233,7 +233,7 @@ async function loadSystemStatus(){
  try{
   const data=await api('/admin/api/system/status','GET',null,request.signal);
   if(request.signal.aborted||session!==csrf)return;
-  const checks=cell('section','','card'),features=cell('section','','card'),jobs=cell('section','','card'),alerts=cell('section','','card');
+  const checks=cell('section','','card'),features=cell('section','','card'),jobs=cell('section','','card');
   checks.append(cell('h2','第三方服务与系统状态'));
   const state=data.database==='ready'?'就绪':data.database==='unsupported'?'未接入':'检查失败';
   const services={wechat:'微信登录',sms:'阿里云短信',map:'腾讯地图',subscription:'微信订阅'};
@@ -255,18 +255,11 @@ async function loadSystemStatus(){
   const labels={publishing:'正式发布',contact:'公开联系方式',charity:'公益参与',charityDisclosure:'公益只读公示',memorialPublic:'公开纪念馆',devLogin:'本地调试登录'};
   table(features,['配置','状态'],Object.entries(labels).map(([key,label])=>[label,data.gates[key]?'已启用':'关闭']),x=>x);
   jobs.append(cell('h2','维护任务'));
-  if(data.maintenance?.jobs.length)table(jobs,['任务','最近成功','连续失败','最近异常'],data.maintenance.jobs,
-   x=>[x.name,x.last_success_at?clock.format(new Date(x.last_success_at)):'—',x.failures,x.last_error_code||'—']);
+  if(data.maintenance?.jobs.length)policyTable(jobs,['任务','执行状态','最近成功','连续失败','最近错误','操作'],
+   data.maintenance.jobs.map(x=>[systemJobLabel(x.name),x.finished_at?'已结束':'运行中',shortDate(x.last_success_at),
+    x.failures,x.last_error_code||'—',x.failures>0&&currentAdminAccount?button('重试该任务',()=>retrySystemJob(x.name)):'—']));
   else jobs.append(cell('p',data.maintenance?'暂无运行记录':'无法读取维护记录','muted'));
-  alerts.append(cell('h2','待处理运行异常'));
-  if(data.maintenance?.alerts?.length)table(alerts,['任务','错误码','首次出现','最近更新'],data.maintenance.alerts,x=>[
-   x.job_name,x.code,shortDate(x.created_at),shortDate(x.updated_at)]);
-  else alerts.append(cell('p',data.maintenance?'暂无待处理运行异常':'异常记录暂不可读','muted'));
-  if(data.maintenance?.recovered?.length){
-   const history=cell('details');history.append(cell('summary','最近恢复记录'));
-   table(history,['任务','原错误码','恢复时间'],data.maintenance.recovered,x=>[x.job_name,x.code,shortDate(x.updated_at)]);
-   alerts.append(history);
-  }
+  jobs.append(destination('查看系统告警','system-alerts'));
   const infrastructure=data.infrastructure,host=cell('section','','card');
   const runtime=data.runtime||{},database=data.databaseMetrics,storage=runtime.storage;
   const resources=cell('section','','card');
@@ -274,16 +267,30 @@ async function loadSystemStatus(){
   resources.append(cell('h2','即时资源'));
   table(resources,['项目','实测'],[['CPU 使用率',percent(runtime.cpuPercent)],['主机内存使用率',percent(runtime.memoryPercent)],
    ['应用数据盘使用率',percent(infrastructure.diskPercent)],['Node.js 内存',runtime.processMemoryMiB==null?'待采集':runtime.processMemoryMiB+' MiB'],
-   ['PostgreSQL 连接数',database?.connections],['数据库容量',database?Math.round(database.bytes/1048576)+' MiB':null],
+   ['PostgreSQL 连接数',database?database.connections+' / '+database.maxConnections:null],['数据库容量',database?Math.round(database.bytes/1048576)+' MiB':null],
    ['数据库探测耗时',database?database.durationMs+' ms':null],['数据库累计死锁',database?.deadlocks],
-   ['私有存储路径访问',storage?.readAccess?'服务进程可访问':'路径未就绪或当前账号无访问权限'],
+   ['PostgreSQL 累计事务回滚',database?.rollbacks],['活动慢查询（超过1秒）',database?.slowActive],
+   ['主机网络接收',runtime.network?runtime.network.receivedPerSecond+' B/s':null],
+   ['主机网络发送',runtime.network?runtime.network.sentPerSecond+' B/s':null],
+   ['私有存储服务权限',storage?.readAccess&&storage?.writeAccess?'可读写':'请核对路径和服务权限'],
    ['私有存储可用量',storage?.availableMiB==null?'待采集':storage.availableMiB+' MiB']],x=>x);
   const traffic=cell('section','','card');
   traffic.append(cell('h2','近 '+(data.traffic?.minutes||15)+' 分钟 API 观测'));
-  const scopes={public_api:'小程序公开 API',admin_api:'管理 API',wechat:'微信登录接口',sms:'短信验证接口',map:'地图接口',home:'首页数据接口'};
-  if(data.traffic?.items.length)table(traffic,['入口','请求','5xx','中断','超1秒','平均耗时'],
-   data.traffic.items,x=>[scopes[x.scope]||x.scope,x.requests,x.errors,x.aborted,x.slow,x.averageMs+' ms']);
+  const scopes={admin_login:'管理员登录',public_api:'小程序公开 API',admin_api:'管理 API',wechat:'微信登录接口',sms:'短信验证接口',map:'地图接口',home:'首页数据接口'};
+  if(data.traffic?.items.length)table(traffic,['入口','请求','成功率','4xx','5xx','中断','超1秒','平均耗时'],
+   data.traffic.items,x=>[scopes[x.scope]||x.scope,x.requests,(100*x.successful/x.requests).toFixed(1)+'%',x.clientErrors,x.errors,x.aborted,x.slow,x.averageMs+' ms']);
   else traffic.append(cell('p','当前进程暂无窗口内请求。','muted'));
+  const recent=cell('details');recent.append(cell('summary','最近失败和中断记录'));
+  policyTable(recent,['时间','入口','方法','状态','耗时','关联编号'],(data.traffic?.failures||[]).map(x=>[
+   shortDate(x.at),scopes[x.scope]||x.scope,x.method,x.status??'中断',x.durationMs+' ms',x.requestId
+  ]));
+  traffic.append(recent);
+  const security=cell('section','','card'),safety=data.traffic?.security;
+  security.append(cell('h2','安全与业务监控'));
+  const business=data.businessMetrics;
+  table(security,['项目','数量'],[['15 分钟登录失败',safety?.loginFailed],['15 分钟授权拒绝',safety?.denied],
+   ['15 分钟限流',safety?.throttled],['审核待办',business?.pendingReview],['逾期审核',business?.overdueReview],
+   ['超时预约',business?.overdueBookings],['争议业务',business?.disputes]],x=>x);
   traffic.append(cell('p','统计窗口保存于当前 API 进程。短信、微信订阅的供应商结果可在消息管理查看。','muted'));
   host.append(cell('h2','服务器维护'));
   const snapshot=infrastructure.operatorChecks;
@@ -294,8 +301,19 @@ async function loadSystemStatus(){
    ['API 本机 HTTPS 代理',probe(snapshot?.apiProxy)],['管理站本机 HTTPS 代理',probe(snapshot?.adminProxy)],
    ['最近已校验备份',format(snapshot?.backupAt)],['最近隔离恢复完成时间',format(snapshot?.restoredAt)],
    ['API 证书有效期至',format(snapshot?.apiCertificateUntil)],['管理站证书有效期至',format(snapshot?.adminCertificateUntil)]],x=>x);
-  jobs.append(cell('p','真实服务送达与独立恢复演练在发布验收中单独记录。','muted'));
-  root.replaceChildren(cell('p','检查于 '+clock.format(new Date(data.asOf)),'muted'),resources,checks,traffic,features,jobs,alerts,host);
+  const operations=cell('section','','card');
+  operations.append(cell('h2','备份与恢复演练'));
+  const indicators=cell('div','','metric-strip system-indicators');
+  const metrics=[['CPU 使用率',percent(runtime.cpuPercent)],['内存使用率',percent(runtime.memoryPercent)],
+   ['数据盘使用率',percent(infrastructure.diskPercent??storage?.filesystemPercent)],
+   ['数据库',state],['待处理告警',data.alertSummary?.open??'待采集'],['严重告警',data.alertSummary?.critical??'待采集']];
+  for(const [label,value] of metrics){
+   const metric=cell('div',label,'metric-item');metric.append(cell('strong',value,'value'));indicators.append(metric);
+  }
+  const panels=cell('div','','system-status-layout');
+  panels.append(resources,checks,traffic,security,jobs,host,operations,features);
+  root.replaceChildren(cell('p','检查于 '+clock.format(new Date(data.asOf)),'muted'),indicators,panels);
+  loadSystemRequests(operations,1,session);
   el('workspace-environment').textContent=data.environment==='production'?'生产':'本地';
  }catch(error){if(session===csrf&&!request.signal.aborted)workspaceNotice(root,error.message,loadSystemStatus);}
 }
@@ -324,16 +342,6 @@ function setupControlCenter(){
   el('admin-user-detail').dataset.userId='';
   el('admin-user-detail').replaceChildren();
   loadTrustPage('users',0);
- });
- el('workbench-system').addEventListener('toggle',async()=>{
-  if(!el('workbench-system').open||!canAdmin('operations'))return;
-  const root=el('workbench-health'),session=csrf;
-  try{
-   const data=await api('/admin/api/operations/health');
-   if(session!==csrf)return;
-   root.replaceChildren(...data.alerts.map(item=>cell('p',item.job_name+' · '+item.code)));
-   if(!data.alerts.length)workspaceNotice(root,'暂无维护异常。');
-  }catch(error){if(session===csrf)workspaceNotice(root,error.message);}
  });
  el('history-filters').addEventListener('submit',async event=>{
   event.preventDefault();
@@ -454,12 +462,14 @@ async function loadAdminInbox(page=inboxPage){
   root.replaceChildren();
   if(!data.items.length)workspaceNotice(root,unread?'暂无未读管理通知。':'暂无管理通知。');
   for(const item of data.items){
-   const title=item.event==='review_reopened'?'复核工单已重开':'有待办转交给你';
-   const r=row(root,title,(taskNames[item.kind]||item.kind)+' · '+clock.format(new Date(item.createdAt))+' · '+(item.readAt?'已读':'未读'));
+   const system=item.kind==='systemalert';
+   const title=system?(item.event==='system_alert_opened'?'系统告警':'系统已恢复'):item.event==='review_reopened'?'复核工单已重开':'有待办转交给你';
+   const r=row(root,title,(system?systemJobLabel(item.job):taskNames[item.kind]||item.kind)+' · '+clock.format(new Date(item.createdAt))+' · '+(item.readAt?'已读':'未读'));
    r.append(button('查看事项',async()=>{
     if(!item.readAt)await api('/admin/api/notifications/'+item.id+'/read','POST',{});
     if(session!==csrf)return;
     refreshAdminInboxCount();
+    if(system)return openSystemAlert(item.targetId);
     if(item.event==='review_reopened')await openRecheck(item.kind,item.targetId);
     else {
      try{await openTask(item.kind,item.targetId);}
@@ -738,8 +748,8 @@ async function loadPlatformOverview(){
   const provider=key=>x.integrations[key]?'已配置':'未配置';
   for(const [label,value] of [['后端 API','已响应'],['数据库',x.database==='ready'?'就绪':'待核对'],
    ['微信登录',provider('wechat')],['阿里云短信',provider('sms')],['腾讯地图',provider('map')],
-   ['待处理运行告警',x.maintenance?.alerts?.length??'待核对']])health.append(cell('p',label+' · '+value));
-  health.append(destination('查看系统状态','system-status'));
+   ['待处理系统告警',x.alertSummary?.open??'待核对'],['严重告警',x.alertSummary?.critical??'待核对']])health.append(cell('p',label+' · '+value));
+  health.append(destination('处理系统告警','system-alerts'),destination('查看系统状态','system-status'));
  }else health.append(cell('p',system.status==='rejected'?'运行状态读取失败。':'已连接管理后台。'));
  summary.append(review,health);root.append(summary);
  const modules=cell('section','','card'),shortcuts=cell('div','','platform-shortcuts');
@@ -822,6 +832,7 @@ function loadPlatformAudit(){
 }
 let platformRecordSelection;
 function loadPlatformWorkspace(key){
+ if(key==='system-alerts')return loadSystemAlerts();
  if(key.startsWith('governance-'))return loadGovernance(key.slice(11));
  if(key==='platform-home')return loadPlatformOverview();
  if(key==='platform-settings')return loadPlatformSettings();
@@ -1038,7 +1049,6 @@ async function loadGovernance(kind,state={}){
   if(kind==='agreements')drawLegalPolicy(root,data,state.agreement||'terms',page,reload,save);
   if(kind==='materials')drawMaterialPolicy(root,data,state,page,reload,save);
   if(kind==='wechat')drawWechatPolicy(root,data,page,reload,save);
-  if(kind==='alerts')drawAlertPolicy(root,data,page,reload,save);
   if(kind==='visits')drawVisitReport(root,data,state,reload);
  }catch(error){if(live())workspaceNotice(root,error.message,()=>reload());}
 }
@@ -1125,23 +1135,6 @@ function drawWechatPolicy(root,data,page,reload,save){
  ]));
  followupPages(root,page,data.hasMore,p=>reload({page:p}));
 }
-function drawAlertPolicy(root,data,page,reload,save){
- root.append(cell('p',data.configured?'飞书机器人已配置':'飞书机器人待在服务器配置','muted'));
- let enabled,minimum,reason;
- const {form,submit}=policyEditor(root,'保存投递规则',()=>save({enabled:enabled.checked,minimum:minimum.value,
-  revision:data.policy.revision,reason:reason.value}));
- enabled=policyField(form,'启用外部投递','checkbox',data.policy.enabled);
- enabled.disabled=!data.configured&&!data.policy.enabled;
- minimum=policySelect(form,'最低投递级别',[['warning','警告'],['critical','严重']],data.policy.minimum);
- reason=policyField(form,'变更依据','text','',500);reason.required=true;reason.minLength=8;
- form.append(submit);
- root.append(cell('h3','投递和恢复记录'));
- policyTable(root,['对象','级别','事件','投递状态','返回结果','发生时间','完成时间'],data.items.map(x=>[
-  x.job,x.severity==='critical'?'严重':'警告',x.event==='opened'?'触发':'恢复',governanceDelivery[x.delivery],
-  x.result,shortDate(x.createdAt),shortDate(x.finishedAt)
- ]));
- followupPages(root,page,data.hasMore,p=>reload({page:p}));
-}
 const visitNames={home:'首页',discover:'发现',publish:'发布',messages:'消息',me:'我的',regions:'地区选择',detail:'信息详情',
  booking:'服务预约','my-posts':'我的发布','my-bookings':'我的预约',merchant:'商家入驻',chat:'联系会话',
  'merchant-services':'商家服务','merchant-bookings':'商家预约','merchant-team':'商家成员',search:'搜索',categories:'行业分类',
@@ -1173,4 +1166,126 @@ function drawVisitReport(root,data,state,reload){
  policyTable(root,['期内首访日期','首访设备','次日再次访问','次日留存率'],data.retention.map(x=>[
   x.day,x.visitors,x.returned,(100*x.returned/x.visitors).toFixed(1)+'%'
  ]));
+}
+
+const systemJobs={
+ backend_process:'后端进程与就绪探测',api_request_health:'API 错误率',operations_snapshot_health:'代理、证书与备份',security_activity:'异常访问',
+ storage_capacity:'文件存储',business_sla:'业务办理时限',contribution_rewards:'贡献积分',expired_benefits:'过期权益',
+ expired_industry:'过期行业记录',expired_bookings:'未确认预约',unavailable_industry_bookings:'已下线服务预约',
+ expired_points_holds:'积分冻结超时',expired_ads:'到期推广',expired_sms:'短信记录清理',expired_wechat_notices:'订阅记录清理',
+ expired_visits:'访问记录清理',points_reconciliation:'积分账本核对',wechat_subscription:'微信订阅消息',backup_integrity:'备份完整性',
+ operations_recovery:'恢复演练'
+};
+const systemJobLabel=value=>systemJobs[value]||value||'运行检查';
+const systemAlertStates={pending:'待处理',resolved:'已恢复',archived:'已归档',all:'全部'};
+const systemEventLabels={imported:'既有记录',opened:'触发',changed:'错误变化',acknowledged:'已确认',assigned:'已认领',processing:'处理中',recovered:'监测恢复',reviewed:'恢复已复核',archived:'已归档'};
+const systemOperationLabels={snapshot:'采集运维快照',backup:'生成完整备份',verify_backup:'校验最近备份',restore_drill:'隔离恢复演练'};
+const systemOperationStates={pending:'排队中',running:'执行中',passed:'已通过',failed:'失败'};
+const systemAlertLabel=item=>item.archivedAt?'已归档':item.reviewedAt?'已复核':item.recoveredAt?'已恢复':item.processingAt?'处理中':item.assignedTo?'已认领':item.acknowledgedAt?'已确认':'待确认';
+
+async function retrySystemJob(job){
+ const reason=await adminPrompt('填写本次重试的依据（至少8字）');
+ if(!reason)return;
+ const result=await api('/admin/api/operations/run','POST',{job,reason});
+ notify(result.skipped?'任务正在执行，请稍后查看结果':result.ok?'所选任务执行成功':'任务仍有异常 '+(result.code||''));
+ await loadSystemStatus();
+}
+
+let systemAlertTarget,systemAlertGeneration=0;
+function openSystemAlert(id){
+ if(!canAdmin('system'))return;
+ systemAlertTarget=id;
+ if(activeWorkspace==='system-alerts')return loadSystemAlerts();
+ activateWorkspace('system-alerts',true);
+}
+function loadSystemAlerts(){
+ const session=csrf,version=++systemAlertGeneration,root=el('system-alerts-body');
+ if(!canAdmin('system')||!root)return;
+ const live=()=>session===csrf&&version===systemAlertGeneration;
+ let status,severity;
+ const detail=cell('div','','directory-detail'),listing=cell('div');
+ root.replaceChildren();
+ const {form,submit}=policyEditor(root,'查询',()=>loadPage(1));
+ form.className='task-filters';
+ status=policySelect(form,'告警状态',Object.entries(systemAlertStates),'pending');
+ severity=policySelect(form,'级别',[['','全部级别'],['critical','严重'],['warning','警告']],'');
+ form.append(submit);
+ root.append(listing,detail);
+
+ async function loadPage(page){
+  workspaceNotice(listing,'正在读取告警…');
+  try{
+   const result=await api('/admin/api/system/alerts?'+new URLSearchParams({status:status.value,severity:severity.value,page}));
+   if(!live())return;
+   listing.replaceChildren();
+   policyTable(listing,['事项','级别','办理状态','首次出现','异常码','操作'],result.items.map(item=>[
+    systemJobLabel(item.job),item.severity==='critical'?'严重':'警告',systemAlertLabel(item),shortDate(item.openedAt),
+    item.code,button('查看详情',()=>loadDetail(item.id,1,page))
+   ]),'当前条件下暂无告警。');
+   followupPages(listing,page,result.hasMore,loadPage);
+  }catch(error){if(live())workspaceNotice(listing,error.message,()=>loadPage(page));}
+ }
+ let detailSequence=0;
+ async function loadDetail(id,eventPage=1,listPage=1){
+  const seq=++detailSequence,current=()=>live()&&seq===detailSequence;
+  workspaceNotice(detail,'正在读取原告警…');
+  try{
+   const {item,events,hasMore}=await api('/admin/api/system/alerts/'+encodeURIComponent(id)+'?page='+eventPage);
+   if(!current())return;
+   detail.replaceChildren(cell('h3',systemJobLabel(item.job)),
+    cell('p',systemAlertLabel(item)+' · '+item.code+' · 第 '+item.occurrence+' 次发生','muted'));
+   let operation;
+   if(item.status==='pending'){
+    if(!item.acknowledgedAt)operation=['acknowledge','确认告警'];
+    else if(!item.assignedTo)operation=['claim','认领告警'];
+    else if(!item.processingAt&&(canRole('superadmin')||item.assignedTo===currentAdminAccount?.id))operation=['process','记录处理'];
+   }else if(!item.archivedAt)operation=item.reviewedAt?['archive','归档']:['review','复核恢复'];
+   if(currentAdminAccount&&operation)detail.append(button(operation[1],async()=>{
+    const reason=await adminPrompt('填写'+operation[1]+'的依据（至少8字）');
+    if(!reason||!current())return;
+    try{
+     await api('/admin/api/system/alerts/'+id,'POST',{action:operation[0],revision:item.revision,reason});
+     if(current()){await loadPage(listPage);await loadDetail(id,1,listPage);}
+    }catch(error){if(error.status===409&&current())await loadDetail(id,1,listPage);throw error;}
+   }));
+   policyTable(detail,['时间','事件','发生轮次','错误码','处理人','记录'],events.map(x=>[
+    shortDate(x.recordedAt),systemEventLabels[x.event],x.occurrence,x.code,x.actor,x.note
+   ]));
+   followupPages(detail,eventPage,hasMore,p=>loadDetail(id,p,listPage));
+  }catch(error){if(current())workspaceNotice(detail,error.message,()=>loadDetail(id,eventPage,listPage));}
+ }
+ if(systemAlertTarget){
+  const id=systemAlertTarget;
+  systemAlertTarget=null;
+  loadDetail(id);
+ }
+ return loadPage(1);
+}
+
+async function loadSystemRequests(section,page,session){
+ const live=()=>session===csrf&&section.isConnected;
+ try{
+  const data=await api('/admin/api/system/requests?page='+page);
+  if(!live())return;
+  section.replaceChildren(cell('h2','备份与恢复演练'));
+  const bar=cell('div','','actions');
+  bar.append(button('刷新任务',()=>loadSystemRequests(section,page,session)));
+  if(!data.workerReady)section.append(cell('p','服务器维护任务进程尚未就绪。','muted'));
+  else if(canRole('superadmin')&&currentAdminAccount){
+   for(const [action,label] of Object.entries(systemOperationLabels))bar.append(button(label,async()=>{
+    if(action==='backup'&&!await adminConfirm('完整备份期间 API 会短暂停止。确认安排在维护窗口？'))return;
+    const reason=await adminPrompt('填写'+label+'的依据（至少8字）');
+    if(!reason||!live())return;
+    await api('/admin/api/system/requests','POST',{action,reason,confirmed:true});
+    notify('已加入维护队列');
+    await loadSystemRequests(section,1,session);
+   }));
+  }
+  section.append(bar);
+  policyTable(section,['任务','办理状态','申请时间','开始时间','结束时间','结果'],data.items.map(item=>[
+   systemOperationLabels[item.action],systemOperationStates[item.status],shortDate(item.createdAt),shortDate(item.startedAt),
+   shortDate(item.finishedAt),item.resultCode
+  ]),'暂无维护请求。');
+  followupPages(section,page,data.hasMore,p=>loadSystemRequests(section,p,session));
+ }catch(error){if(live())workspaceNotice(section,error.message,()=>loadSystemRequests(section,page,session));}
 }

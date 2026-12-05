@@ -13,7 +13,7 @@ const {hasRole}=adminPolicy;
 const sha256=s=>crypto.createHash('sha256').update(s).digest('hex');
 const enc=body=>JSON.stringify(body);
 const releaseIdentity=require('./release-identity').read();
-function createApp({repo,areas,charityEnabled=false,charityPublicDisclosure=false,charityFundraisingOrigins=null,allowDevLogin=false,adminPassword='',superAdminPassword='',operatorPermissions=[],verifierPermissions=[],wechatAppId='',wechatSecret='',production=false,fetchWechat=global.fetch,privateUploadDir=path.join(__dirname,'../../private-data'),trustedProxyIps=[],tencentMapKey='',tencentMapSigningKey='',fetchGeography=global.fetch,verificationAdminPassword='',phoneEncryptionKey='',platformPublishApproved=false,platformContactApproved=false,legalConfig={},memorialPublicEnabled=false,smsOptions={},wechatSubscriptions=null,externalAlerts=null,adminOrigin='',personalAdminAccounts=production}){
+function createApp({repo,areas,charityEnabled=false,charityPublicDisclosure=false,charityFundraisingOrigins=null,allowDevLogin=false,adminPassword='',superAdminPassword='',operatorPermissions=[],verifierPermissions=[],wechatAppId='',wechatSecret='',production=false,fetchWechat=global.fetch,privateUploadDir=path.join(__dirname,'../../private-data'),trustedProxyIps=[],tencentMapKey='',tencentMapSigningKey='',fetchGeography=global.fetch,verificationAdminPassword='',phoneEncryptionKey='',platformPublishApproved=false,platformContactApproved=false,legalConfig={},memorialPublicEnabled=false,smsOptions={},wechatSubscriptions=null,systemWorkerStatus=null,adminOrigin='',personalAdminAccounts=production}){
  const approvedOrigins=charityFundraisingOrigins!==null||production?
   require('./charity-policy').fundraisingOrigins(charityFundraisingOrigins||[]):null;
  if(!repo)throw Error('repository required');if(!Array.isArray(areas)||!areas.length||!areas.every(validRegionName))throw Error('SERVICE_AREAS must contain valid 2–40 character region names');
@@ -55,9 +55,17 @@ function createApp({repo,areas,charityEnabled=false,charityPublicDisclosure=fals
  }
  const platformMonitor=require('./platform-monitor'),monitor=platformMonitor.requestMonitor();
  if(production){
-  repo.checkPlatformRequestHealth=async()=>platformMonitor.assertRequestHealth(monitor.summary(),await repo.pendingRequestHealthCode?.());
-  repo.checkPlatformSnapshot=async()=>platformMonitor.assertSnapshotHealth(await platformMonitor.operationsSnapshot('/var/lib/cunmeimei/ops-status.json'));
+  repo.checkPlatformRequestHealth=async()=>platformMonitor.assertRequestHealth(monitor.summary(),await repo.pendingOperationalCode?.('api_request_health'));
+  repo.checkPlatformSnapshot=async()=>platformMonitor.assertSnapshotHealth(await platformMonitor.operationsSnapshot('/var/lib/cunmeimei/ops-status.json'),!!adminOrigin);
+  repo.checkPlatformSecurity=async()=>platformMonitor.checkSecurity(monitor.summary(),await repo.pendingOperationalCode?.('security_activity'));
+  repo.checkPlatformStorage=()=>platformMonitor.checkStorage(privateUploadDir);
+  if(repo.businessMonitor)repo.checkPlatformBusiness=async()=>{
+   const counts=await repo.businessMonitor();
+   if(counts.overdueReview||counts.overdueBookings)fail(503,'BUSINESS_SLA_OVERDUE','审核待办或预约超过业务办理时限');
+   return {};
+  };
  }
+ const workerReady=systemWorkerStatus||(()=>production&&platformMonitor.workerAvailable('/var/lib/cunmeimei/ops-worker-heartbeat'));
  const geography=require('./geography'),geoProvider=require('./tencent-geography').provider(tencentMapKey,fetchGeography,tencentMapSigningKey);
  const geoAttempts=new Map();function limitGeo(req){const now=Date.now(),ip=clientAddress(req);pruneExpired(geoAttempts,'until',now,2000);const item=geoAttempts.get(ip);if(item?.until>now&&item.count>=40||!item&&geoAttempts.size>=2000)fail(429,'GEO_RATE_LIMIT','定位请求过多，请稍后重试');if(!item||item.until<=now)geoAttempts.set(ip,{until:now+60000,count:1});else item.count++;}
  const visitLimits=new Map();
@@ -162,7 +170,7 @@ function createApp({repo,areas,charityEnabled=false,charityPublicDisclosure=fals
    return json(res,200,await (verify?smsAuth.verify:smsAuth.sendCode)(input,session,clientAddress(req)));
   }
   if(p.startsWith('/admin/api/governance/')&&await require('./platform-governance-routes').routes(
-   {p,m,req,res,url,repo,admin,body,json,legalConfig,wechatSubscriptions,externalAlerts}))return;
+   {p,m,req,res,url,repo,admin,body,json,legalConfig,wechatSubscriptions}))return;
   if(m==='POST'&&p==='/api/v1/visits'&&repo.recordVisit){
    limitVisits(req);
    const input=await body(req),uid=req.headers.authorization?await user(req):null;
@@ -641,7 +649,25 @@ function createApp({repo,areas,charityEnabled=false,charityPublicDisclosure=fals
    if(!repo.assignReviewTask)fail(503,'DATABASE_REQUIRED','统一待办需要持久化数据库');
    return json(res,200,await repo.assignReviewTask(kind,id,input,session));
   }
-  if(m==='POST'&&p==='/admin/api/operations/run'){const session=admin(req,true);if(!hasRole(session.role,'operator'))fail(403,'OPERATOR_REQUIRED','重试维护需要运营审核权限');if(!repo.runMaintenance)fail(503,'DATABASE_REQUIRED','此功能需要持久化数据库');return json(res,200,await repo.runMaintenance());}
+  if(m==='POST'&&p==='/admin/api/operations/run'){
+   const session=admin(req,true);
+   if(!repo.retryMaintenance)fail(503,'DATABASE_REQUIRED','此功能需要持久化数据库');
+   return json(res,200,await repo.retryMaintenance(await body(req),session));
+  }
+  if(p==='/admin/api/system/alerts'||p==='/admin/api/system/requests'||/^\/admin\/api\/system\/alerts\/[0-9a-f-]{36}$/i.test(p)){
+   const session=admin(req),page=Number(url.searchParams.get('page')||1),offset=(page-1)*20;
+   if(!Number.isSafeInteger(page)||page<1||page>500)fail(400,'INVALID_PAGE','页码无效');
+   if(!repo.systemAlerts)fail(503,'DATABASE_REQUIRED','此功能需要持久化数据库');
+   if(p.endsWith('/requests')){
+    const ready=await workerReady();
+    if(m==='GET')return json(res,200,{...(await repo.systemOperationRequests(offset)),workerReady:!!ready});
+    if(!ready)fail(503,'SYSTEM_WORKER_UNAVAILABLE','服务器维护任务进程尚未就绪');
+    return json(res,202,await repo.requestSystemOperation(await body(req),session));
+   }
+   if(p.endsWith('/alerts'))return json(res,200,await repo.systemAlerts({status:url.searchParams.get('status')||'pending',severity:url.searchParams.get('severity')||'',offset}));
+   const id=p.split('/').at(-1);
+   return json(res,200,m==='GET'?await repo.systemAlert(id,offset):await repo.changeSystemAlert(id,await body(req),session));
+  }
   if(m==='GET'&&p==='/admin/api/operations/health'){admin(req);if(!repo.operationsHealth)fail(503,'DATABASE_REQUIRED','此功能需要持久化数据库');return json(res,200,await repo.operationsHealth());}
   if(m==='GET'&&['/admin/api/notifications','/admin/api/workbench/rechecks'].includes(p)){
    const session=admin(req),page=Number(url.searchParams.get('page')||1);
@@ -714,7 +740,8 @@ function createApp({repo,areas,charityEnabled=false,charityPublicDisclosure=fals
   if(m==='GET'&&p==='/admin/api/system/status'){
    const [results,infrastructure,runtime]=await Promise.all([
     Promise.allSettled([Promise.resolve().then(()=>repo.verifySchema?.()),Promise.resolve().then(()=>repo.operationsHealth?.()),
-     Promise.resolve().then(()=>repo.databaseMonitor?.())]),
+     Promise.resolve().then(()=>repo.databaseMonitor?.()),Promise.resolve().then(()=>repo.systemAlertSummary?.()),
+     Promise.resolve().then(()=>repo.businessMonitor?.())]),
     require('./admin-insights').infrastructureStatus(production),
     platformMonitor.runtimeStatus(privateUploadDir)
    ]);
@@ -723,7 +750,7 @@ function createApp({repo,areas,charityEnabled=false,charityPublicDisclosure=fals
    return json(res,200,{environment:production?'production':'local',asOf:new Date().toISOString(),api:'ready',
     database:schema?'ready':repo.verifySchema?'unavailable':'unsupported',...releaseIdentity,
     ...(schema?{migration:require('./schema-migrations').manifest().at(-1)?.name}:{}),maintenance,infrastructure,runtime,
-    databaseMetrics:results[2].value||null,traffic:monitor.summary(),
+    databaseMetrics:results[2].value||null,alertSummary:results[3].value||null,businessMetrics:results[4].value||null,traffic:monitor.summary(),
     integrations:{wechat:!!(wechatAppId&&wechatSecret),sms:!!smsAuth,map:!!tencentMapKey,subscription:!!wechatSubscriptions},
     gates:{publishing:!production||platformPublishApproved,contact:platformContactApproved,charity:charityEnabled,
      charityDisclosure:charityPublicDisclosure,memorialPublic:memorialPublicEnabled,devLogin:!production&&allowDevLogin}});
@@ -868,11 +895,9 @@ if(require.main===module){
  const areas=(process.env.SERVICE_AREAS||'').split(',').map(x=>x.trim()).filter(Boolean);
  const host=process.env.HOST||'127.0.0.1',port=Number(process.env.PORT||3101);
  const notices=require('./wechat-notices'),wechatSubscriptions=notices.configuration(process.env);
- const alertIntegration=require('./platform-alerts'),externalAlerts=alertIntegration.configuration(process.env);
  if(wechatSubscriptions)repo.deliverWechatNotices=notices.createDeliveryJob(repo,wechatSubscriptions);
- if(externalAlerts&&repo.createAlertDeliveryJob)repo.deliverPlatformAlerts=repo.createAlertDeliveryJob(alertIntegration.provider(externalAlerts));
  const fundraisingOrigins=process.env.CHARITY_FUNDRAISING_ORIGINS?.split(',').map(value=>value.trim()).filter(Boolean)||null;
- const app=createApp({repo,areas,charityEnabled:process.env.CHARITY_ENABLED==='true',charityPublicDisclosure:process.env.CHARITY_PUBLIC_DISCLOSURE==='true',charityFundraisingOrigins:fundraisingOrigins,memorialPublicEnabled:process.env.MEMORIAL_PUBLIC_ENABLED==='true',allowDevLogin:process.env.ALLOW_DEV_LOGIN==='true',adminPassword:process.env.ADMIN_PASSWORD||'',wechatAppId:process.env.WECHAT_APPID||'',wechatSecret:process.env.WECHAT_SECRET||'',privateUploadDir:process.env.PRIVATE_UPLOAD_DIR||path.resolve(__dirname,'../../private-data'),verificationAdminPassword:process.env.VERIFICATION_ADMIN_PASSWORD||'',superAdminPassword:process.env.SUPER_ADMIN_PASSWORD||'',operatorPermissions:(process.env.OPERATOR_ADMIN_PERMISSIONS||'').split(',').filter(Boolean),verifierPermissions:(process.env.VERIFIER_ADMIN_PERMISSIONS||'').split(',').filter(Boolean),phoneEncryptionKey:process.env.PHONE_ENCRYPTION_KEY||'',platformPublishApproved:process.env.PLATFORM_PUBLISH_APPROVED==='true',platformContactApproved:process.env.PLATFORM_CONTACT_APPROVED==='true',trustedProxyIps:process.env.TRUSTED_PROXY_IPS||'',tencentMapKey:process.env.TENCENT_MAP_KEY?.trim()||'',tencentMapSigningKey:process.env.TENCENT_MAP_SIGNING_KEY?.trim()||'',legalConfig:{operatorName:process.env.PLATFORM_OPERATOR_NAME,contactEmail:process.env.PRIVACY_CONTACT_EMAIL,contactAddress:process.env.PLATFORM_CONTACT_ADDRESS,contactPhone:process.env.PLATFORM_CONTACT_PHONE},adminOrigin:process.env.ADMIN_ORIGIN||'',personalAdminAccounts:production||process.env.PERSONAL_ADMIN_ACCOUNTS==='true',smsOptions,wechatSubscriptions,externalAlerts,production});
+ const app=createApp({repo,areas,charityEnabled:process.env.CHARITY_ENABLED==='true',charityPublicDisclosure:process.env.CHARITY_PUBLIC_DISCLOSURE==='true',charityFundraisingOrigins:fundraisingOrigins,memorialPublicEnabled:process.env.MEMORIAL_PUBLIC_ENABLED==='true',allowDevLogin:process.env.ALLOW_DEV_LOGIN==='true',adminPassword:process.env.ADMIN_PASSWORD||'',wechatAppId:process.env.WECHAT_APPID||'',wechatSecret:process.env.WECHAT_SECRET||'',privateUploadDir:process.env.PRIVATE_UPLOAD_DIR||path.resolve(__dirname,'../../private-data'),verificationAdminPassword:process.env.VERIFICATION_ADMIN_PASSWORD||'',superAdminPassword:process.env.SUPER_ADMIN_PASSWORD||'',operatorPermissions:(process.env.OPERATOR_ADMIN_PERMISSIONS||'').split(',').filter(Boolean),verifierPermissions:(process.env.VERIFIER_ADMIN_PERMISSIONS||'').split(',').filter(Boolean),phoneEncryptionKey:process.env.PHONE_ENCRYPTION_KEY||'',platformPublishApproved:process.env.PLATFORM_PUBLISH_APPROVED==='true',platformContactApproved:process.env.PLATFORM_CONTACT_APPROVED==='true',trustedProxyIps:process.env.TRUSTED_PROXY_IPS||'',tencentMapKey:process.env.TENCENT_MAP_KEY?.trim()||'',tencentMapSigningKey:process.env.TENCENT_MAP_SIGNING_KEY?.trim()||'',legalConfig:{operatorName:process.env.PLATFORM_OPERATOR_NAME,contactEmail:process.env.PRIVACY_CONTACT_EMAIL,contactAddress:process.env.PLATFORM_CONTACT_ADDRESS,contactPhone:process.env.PLATFORM_CONTACT_PHONE},adminOrigin:process.env.ADMIN_ORIGIN||'',personalAdminAccounts:production||process.env.PERSONAL_ADMIN_ACCOUNTS==='true',smsOptions,wechatSubscriptions,production});
  let stopReminders=async()=>{},stopMaintenance=async()=>{};
  (async()=>{if(driver==='postgres')await repo.verifySchema();await repo.seedRegions(areas);
   app.listen(port,host,()=>{

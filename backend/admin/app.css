@@ -487,3 +487,9 @@ button.metric-card:hover { border-color:#b58599; background:#fcf7fa; }
 .governance-document { max-height:260px; overflow:auto; white-space:pre-wrap; font:inherit; }
 
 .brand-preview { grid-column:1/-1; display:flex; gap:10px; align-items:center; margin:4px 0; }
+
+.system-indicators { margin: 10px 0 16px; }
+.system-status-layout { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; align-items:start; }
+.system-status-layout > .card { min-width:0; margin:0; }
+.system-status-layout > .card:nth-child(3),.system-status-layout > .card:nth-child(5) { grid-column:1/-1; }
+@media (max-width:1024px) { .system-status-layout { grid-template-columns:minmax(0,1fr); } }

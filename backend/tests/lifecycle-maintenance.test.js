@@ -32,16 +32,25 @@ test('real PostgreSQL lifecycle and maintenance',{skip:!process.env.PG_TEST_DATA
    await repo.postPoints(owner,event('earn',100,'lifecycle_earn_key_001'));const hold=await repo.postPoints(owner,event('hold',30,'lifecycle_hold_key_001',{expiresAt:new Date(Date.now()+86400e3).toISOString()}));
    await pool.query("UPDATE points_holds SET expires_at=now()-interval '1 minute' WHERE id=$1",[hold.id]);await Promise.all([repo.releaseExpiredPointsHolds(),repo.releaseExpiredPointsHolds()]);assert.deepEqual(await repo.pointsAccount(owner),{available:100,held:0,earned:100,spent:0});assert.equal((await pool.query("SELECT count(*)::int n FROM points_ledger WHERE original_id=$1 AND kind='release'",[hold.id])).rows[0].n,1);assert.deepEqual(await repo.reconcilePoints(),[]);
   });
-  await t.test('maintenance failures enter the unified queue and recover without altering the ledger',async()=>{
-   await pool.query('UPDATE points_accounts SET available=available+1 WHERE user_id=$1',[owner]);const failed=await repo.runMaintenance();assert.equal(failed.points_reconciliation.ok,false);const q=await repo.reviewWorkbench({kind:'operations'});assert.equal(q.total,1);assert.equal(q.items[0].metadata.code,'POINTS_RECONCILIATION_FAILED');assert.ok(!(JSON.stringify(q).includes(owner)));
+  await t.test('maintenance failures enter the system alert inbox and recovery preserves the ledger',async()=>{
+   await pool.query('UPDATE points_accounts SET available=available+1 WHERE user_id=$1',[owner]);
+   try{
+    const failed=await repo.runMaintenance();assert.equal(failed.points_reconciliation.ok,false);
+    const q=await repo.systemAlerts({status:'pending',severity:'',offset:0});
+    assert.equal(q.items.length,1);assert.equal(q.items[0].code,'POINTS_RECONCILIATION_FAILED');
+    assert.ok(!JSON.stringify(q).includes(owner));
+    assert.equal((await repo.reviewWorkbench({kind:'operations',role:'superadmin'})).total,0);
+   }finally{
+    await pool.query('UPDATE points_accounts SET available=available-1 WHERE user_id=$1',[owner]);
+   }
    await pool.query("INSERT INTO wechat_notice_grants(user_id,topic,template_id,openid_digest,granted_at) VALUES($1,'review','expired-fixture',repeat('a',64),now()-interval '31 days')",[owner]);
-   await pool.query('UPDATE points_accounts SET available=available-1 WHERE user_id=$1',[owner]);
    const recovered=await repo.runMaintenance();
    assert.equal(recovered.points_reconciliation.ok,true);
    assert.equal(recovered.expired_sms.ok,true);
    assert.equal(recovered.expired_wechat_notices.ok,true);
    assert.equal((await pool.query('SELECT count(*)::int n FROM wechat_notice_grants WHERE user_id=$1',[owner])).rows[0].n,0);
-   assert.equal((await repo.reviewWorkbench({kind:'operations'})).total,0);
+   assert.equal((await repo.systemAlerts({status:'pending',severity:'',offset:0})).items.length,0);
+   assert.ok((await repo.systemAlerts({status:'resolved',severity:'',offset:0})).items.some(item=>item.job==='points_reconciliation'));
    const health=await repo.operationsHealth();
    for(const name of ['expired_bookings','expired_wechat_notices','points_reconciliation'])
     assert.ok(health.jobs.some(job=>job.name===name&&job.last_success_at),name);

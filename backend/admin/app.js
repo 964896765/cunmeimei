@@ -95,7 +95,6 @@ async function openTask(kind,id){
  for(const imageId of d.imageIds||[]){const image=document.createElement('img');image.src='/admin/api/media/'+imageId;image.alt='本次待审原图';image.loading='lazy';image.className='content-preview';root.append(image);}
  const finish=async(url,payload,label)=>{if(await process(url,payload,label))root.replaceChildren();};
  if(['homecontent','homereport'].includes(kind)&&typeof renderHomeTask==='function')renderHomeTask(root,kind,id,d);
- if(kind==='operations'&&canRole('operator'))actions.append(button('重试维护并核对',async()=>{const results=await api('/admin/api/operations/run','POST',{});notify(Object.values(results).some(x=>x.ok===false)?'仍有维护异常，请核对待办及运行记录':'维护执行完成');await reload();}));
  if(kind==='rewardappeal'){
   actions.append(button('读取相关账户账本（审计）',async()=>{const data=await api('/admin/api/points/users/'+task.userId);root.append(cell('p','可用 '+data.account.available+'；冻结 '+data.account.held));for(const item of data.items)root.append(cell('p',item.kind+' · '+item.amount+' · '+item.reason));}));
   root.append(cell('p','当前贡献：'+d.rewardStatus+'；积分：'+d.amount+'；原处理版本：'+d.source_reward_revision));
@@ -275,7 +274,6 @@ function syncWorkspacePermissions(){
   panel.hidden=!panel.dataset.sectionPermissions.split(' ').some(canAdmin);
  }
  filterWorkspaceMenu();
- el('workbench-system').hidden=!canAdmin('operations');
 }
 function setupWorkspaceNavigation(){
  if(!document.querySelectorAll)return;

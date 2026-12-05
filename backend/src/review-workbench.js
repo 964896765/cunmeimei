@@ -35,8 +35,6 @@ const tasks=`
  UNION ALL
  SELECT 'service',id,created_at,title,NULL::uuid,3,jsonb_build_object('merchantId',merchant_id,'district',district,'summary',left(description,160)) FROM service_catalog WHERE status='pending_review' AND NOT is_test
  UNION ALL
- SELECT 'operations',id,created_at,'后台任务执行异常',NULL::uuid,0,jsonb_build_object('job',job_name,'code',code) FROM operational_alerts WHERE status='pending'
- UNION ALL
  SELECT 'points',id,created_at,CASE WHEN status='reversal_pending' THEN '贡献积分待冲正' ELSE '贡献积分风险复核' END,user_id,1,jsonb_build_object('status',status,'rule',rule_code,'amount',amount,'signals',signals,'revision',revision) FROM points_reward_events WHERE status IN ('review','reversal_pending')
  UNION ALL
  SELECT 'rewardappeal',a.id,a.created_at,'贡献积分申诉',a.user_id,1,jsonb_build_object('rewardId',a.reward_id,'amount',e.amount,'status',a.source_status,'revision',a.revision,'rewardRevision',e.revision) FROM points_reward_appeals a JOIN points_reward_events e ON e.id=a.reward_id WHERE a.status='pending'

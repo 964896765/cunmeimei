@@ -1,6 +1,6 @@
-# 村美美综合管理平台 064 功能与权限映射
+# 村美美综合管理平台功能与权限映射
 
-基线 `26bb11d4005c / 062`。新增迁移 `063_platform_governance.sql` 和 `064_memorial_agreement.sql`。15 个一级模块保持扁平结构。六个新增工作区纳入本地浏览器验收，生产上线另行授权。
+基线 `26bb11d4005c / 062`。新增迁移 `063_platform_governance.sql` 、`064_memorial_agreement.sql` 和 `065_internal_operations.sql`。15 个一级模块保持扁平结构。六个新增工作区纳入本地浏览器验收，生产上线另行授权。
 
 ## 本轮六项管理能力
 
@@ -11,7 +11,7 @@
 | 审核管理 / 材料规则 | 普通及行业发布表单 | `/api/v1/material-rule`、`/admin/api/governance/materials`、`platform_material_rules`、`qualification_checks`、`industry_credentials` | 按行业、名称、分组和编号检索。可补充申请条件、材料及专项核验要求。创建、修改和审核按适用状态验证有效资质。现有行业准入、内容审核和线下材料授权规则继续适用。 |
 | 消息管理 / 微信订阅 | 消息页主动订阅下一次审核或预约通知 | `/api/v1/me/notifications/wechat-subscription`、`/admin/api/governance/wechat`、`wechat_notice_grants`、`platform_wechat_policy`、`wechat_notice_deliveries` | 仅审核结果和预约动态，后台显示实际已配置模板并控制启停。外部模板 ID 与字段在服务端绑定。发送记录含微信返回码、时间与重试次数。仅微信明确拒绝令牌时刷新后重试一次。 |
 | 数据统计 / 访问统计 | 31 个注册页面，隐私与显示提供单独开关 | `POST /api/v1/visits`、`GET /admin/api/governance/visits`、`platform_visit_events` | 统计权限可查 PV、按设备去重 UV、按账号去重活跃数、页面和浏览地区、期内首访次日留存。默认关闭，数据从启用后累积。按北京时间计算并分批清理约 400 日前数据。 |
-| 系统管理 / 告警投递 | 后台运行状态与外部值班通知 | `/admin/api/governance/alerts`、`operational_alerts`、`platform_alert_policy`、`platform_alert_deliveries` | 个人超级管理员设置等级和启停，数据库记录首次触发和恢复。同状态更新去重，投递状态和返回码可查。飞书机器人固定域名，地址和签名密钥经服务器注入。 |
+| 系统管理 / 系统告警 | 运行状态、首页总览和管理员通知 | `/admin/api/system/alerts`、`operational_alerts`、`operational_alert_events` | 系统管理权限读取，个人运维账号确认及处理，监测恢复后可归档。 |
 
 品牌、协议、材料与渠道变更经个人账号权限、CSRF 校验、版本校验及操作审计。配置读写和输出均由已有 API 入口处理。
 
@@ -57,4 +57,4 @@
 
 - 分类配置与活动数据分开。关闭或受控分类仍须执行其原有门禁。材料规则补充既有流程，存量已发布内容使用原审核和下架机制。
 - 小程序报告、资料、业务状态和通知以原单为准。全工作区打开与专项动作验证分别记录。样本缺少记录的分支需要现场用合法业务样本补验。
-- 本地回归覆盖适用状态和模拟供应商边界。后台生产 DNS/TLS、真实微信订阅和短信触达、飞书投递、真机和受控运营样本必须另行验收。
+- 本地回归覆盖适用状态和模拟供应商边界。后台生产 DNS/TLS、真实微信订阅和短信触达、真机和受控运营样本必须另行验收。

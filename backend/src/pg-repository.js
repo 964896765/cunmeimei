@@ -250,7 +250,7 @@ function createPgRepository(connectionString, options={}){
  require('./platform-settings').attach(trusted,pool);
  require('./platform-governance').attach(trusted,pool);
  require('./platform-visits').attach(trusted,pool);
- require('./platform-alerts').attach(trusted,pool);
+ require('./system-operations').attach(trusted,pool);
  require('./platform-monitor').attach(trusted,pool);
  require('./report-records').attach(trusted,pool);
  require('./admin-merchant-intake').attach(trusted,pool);

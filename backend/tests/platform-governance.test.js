@@ -40,10 +40,9 @@ test('platform governance connects authorized admin actions to live mini-program
  await control.query('CREATE SCHEMA '+schema);
  const options='-c search_path='+schema,pool=new Pool({connectionString:dsn,options});
  const repo=require('../src/pg-repository').createPgRepository(dsn,{options});
- const wechat=require('../src/wechat-notices'),alerts=require('../src/platform-alerts');
+ const wechat=require('../src/wechat-notices');
  const config={topics:{review:{template:'isolated-template-id-aaaaaaaaaaa',status:'phrase1'}},state:'trial'};
- const channel=alerts.configuration({PLATFORM_ALERT_FEISHU_WEBHOOK:'https://open.feishu.cn/open-apis/bot/v2/hook/'+randomUUID()});
- const app=require('../src/server').createApp({repo,areas:['襄城区'],personalAdminAccounts:true,externalAlerts:channel,
+ const app=require('../src/server').createApp({repo,areas:['襄城区'],personalAdminAccounts:true,
   wechatSubscriptions:config,legalConfig:{contactEmail:'privacy@example.test'}});
  t.after(async()=>{
   if(app.listening){app.closeAllConnections();await new Promise(resolve=>app.close(resolve));}
@@ -166,29 +165,5 @@ test('platform governance connects authorized admin actions to live mini-program
   assert.equal('openid' in history,false);
   await job();
   assert.equal(sends,2);
- });
- await t.test('external alerts deduplicate and record recovery without contacting real services',async()=>{
-  const route=path+'alerts';
-  assert.equal((await request(route,operator)).status,403);
-  assert.equal((await request(route,admin,{enabled:true,minimum:'critical',revision:1,reason})).status,200);
-  await pool.query("INSERT INTO operational_alerts(job_name,code) VALUES('expired_ads','MAINTENANCE_FAILED'),('api_request_health','API_REQUEST_HEALTH')");
-  await pool.query("UPDATE operational_alerts SET updated_at=now() WHERE job_name='api_request_health'");
-  const calls=[];
-  const send=alerts.provider(channel,async(url,options)=>{
-   assert.equal(url,channel.webhook);
-   const body=JSON.parse(options.body);
-   calls.push(body.content.text);
-   return {ok:true,json:async()=>({code:0})};
-  });
-  const job=repo.createAlertDeliveryJob(send);
-  await Promise.all([job(),job()]);
-  assert.equal(calls.length,1);
-  await pool.query("UPDATE operational_alerts SET status='resolved' WHERE job_name='api_request_health'");
-  await job();
-  assert.equal(calls.length,2);
-  assert.match(calls[1],/恢复/);
-  const delivery=(await request(route,admin)).body;
-  assert.deepEqual(delivery.items.map(x=>[x.event,x.delivery]),[['recovered','sent'],['opened','sent']]);
-  assert.equal(JSON.stringify(delivery).includes(channel.webhook),false);
  });
 });

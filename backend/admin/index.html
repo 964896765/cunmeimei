@@ -64,7 +64,7 @@
   <a href="#governance-materials" data-workspace-parent="review" data-workspace-link="governance-materials" data-permissions="accounts" hidden>材料规则</a>
   <a href="#governance-wechat" data-workspace-parent="messages" data-workspace-link="governance-wechat" data-permissions="accounts" hidden>微信订阅</a>
   <a href="#governance-visits" data-workspace-parent="analytics" data-workspace-link="governance-visits" data-permissions="analytics" hidden>访问统计</a>
-  <a href="#governance-alerts" data-workspace-parent="system" data-workspace-link="governance-alerts" data-permissions="accounts" hidden>告警投递</a>
+  <a href="#system-alerts" data-workspace-parent="system" data-workspace-link="system-alerts" data-permissions="system" hidden>系统告警</a>
   <a id="admin-accounts-nav" href="#admin-accounts" data-workspace-parent="system" data-workspace-link="admin-accounts" data-permissions="accounts" hidden><span class="nav-link-label">管理员账号</span></a>
  </nav>
 <section class="workspace-panel" data-workspace="platform-home">
@@ -124,7 +124,6 @@
  <div id="task-list" aria-live="polite"></div><div id="task-paging" class="actions"></div><div id="task-detail" tabindex="-1"></div>
  <details id="workbench-history" hidden><summary>审核档案</summary><form id="history-filters" class="task-filters"><label>事项类型<select id="history-kind"></select></label><label>事项编号<input id="history-id" maxlength="36" required></label><button type="submit">查询记录</button></form><div id="history-list" aria-live="polite"></div></details>
  </section>
- <details class="card workbench-health" id="workbench-system" hidden><summary>运行异常</summary><div id="workbench-health"></div></details>
 </div>
 </section>
 <section class="workspace-panel" data-workspace="review-rechecks" hidden>
@@ -259,7 +258,7 @@
 <section class="workspace-panel" data-workspace="governance-materials" hidden><header class="queue-header"><h2>材料规则</h2></header><div id="governance-materials-body" aria-live="polite"></div></section>
 <section class="workspace-panel" data-workspace="governance-wechat" hidden><header class="queue-header"><h2>微信订阅</h2></header><div id="governance-wechat-body" aria-live="polite"></div></section>
 <section class="workspace-panel" data-workspace="governance-visits" hidden><header class="queue-header"><h2>访问统计</h2></header><div id="governance-visits-body" aria-live="polite"></div></section>
-<section class="workspace-panel" data-workspace="governance-alerts" hidden><header class="queue-header"><h2>告警投递</h2></header><div id="governance-alerts-body" aria-live="polite"></div></section>
+<section class="workspace-panel" data-workspace="system-alerts" hidden><header class="queue-header"><h2>系统告警</h2></header><div id="system-alerts-body" aria-live="polite"></div></section>
 <section class="workspace-panel" data-workspace="admin-accounts" hidden>
  <header class="page-intro"><h1 tabindex="-1">管理员账号</h1><p>维护个人管理员账号与权限。</p></header>
  <details class="card" id="admin-accounts" hidden><summary>管理员账号</summary><div id="admin-accounts-body"></div></details>

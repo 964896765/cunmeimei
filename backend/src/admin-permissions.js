@@ -23,6 +23,7 @@ function requirePermission(session, permission) {
 const credentialKinds = ['qualification', 'merchant', 'advertiser', 'industrycredential', 'memorialauth'];
 function taskPermission(kind) {
   if (credentialKinds.includes(kind)) return 'qualification';
+  if (kind === 'operations') return 'system';
   if (kind === 'privacy') return 'privacy';
   if (['charityrequest','charityparticipation'].includes(kind)) return 'charity';
   return 'operations';
@@ -61,13 +62,17 @@ const routes = [
   ['GET', /^\/admin\/api\/platform\/(?:records\/[a-z]+|audit|search)$/, 'session'],
   ['GET', /^\/admin\/api\/platform\/messages$/, 'system'],
   ['GET', /^\/admin\/api\/settings(?:\/history)?$/, 'administrator-management'],
-  ['GET', /^\/admin\/api\/governance\/(?:brand|agreements|materials|wechat|alerts)$/, 'administrator-management'],
-  ['POST', /^\/admin\/api\/governance\/(?:brand|agreements|materials|wechat|alerts)$/, 'administrator-management'],
+  ['GET', /^\/admin\/api\/governance\/(?:brand|agreements|materials|wechat)$/, 'administrator-management'],
+  ['POST', /^\/admin\/api\/governance\/(?:brand|agreements|materials|wechat)$/, 'administrator-management'],
   ['GET', /^\/admin\/api\/governance\/visits$/, 'analytics'],
   ['POST', /^\/admin\/api\/settings$/, 'administrator-management'],
   ['GET', /^\/admin\/api\/platform\/bookings\/[0-9a-f-]{36}\/history$/i, 'operations'],
   ['POST', /^\/admin\/api\/platform\/services\/[0-9a-f-]{36}\/pause$/i, 'operations'],
-  ['GET', /^\/admin\/api\/system\/status$/, 'system'],
+  ['GET', /^\/admin\/api\/system\/(?:status|alerts|alerts\/[0-9a-f-]{36}|requests)$/i, 'system'],
+  ['POST', /^\/admin\/api\/system\/alerts\/[0-9a-f-]{36}$/i, 'system'],
+  ['POST', /^\/admin\/api\/system\/requests$/, 'administrator-management'],
+  ['POST', /^\/admin\/api\/operations\/run$/, 'system'],
+  ['GET', /^\/admin\/api\/operations\/health$/, 'system'],
   ['GET', /^\/admin\/api\/workbench\/(?:history|rechecks)$/, 'session'],
   ['GET', /^\/admin\/api\/workbench\/[a-z]+\/[0-9a-f-]{36}\/recheck$/i, 'task'],
   ['POST', /^\/admin\/api\/workbench\/[a-z]+\/[0-9a-f-]{36}\/recheck$/i, 'task'],
@@ -93,12 +98,12 @@ const routes = [
   ['GET', /^\/admin\/api\/media\/[0-9a-f-]{36}$/i, 'qualification-or-operations'],
   [
     'GET',
-    /^\/admin\/api\/(?:comments|operations\/health|points\/rules|points\/users\/[0-9a-f-]{36})$/i,
+    /^\/admin\/api\/(?:comments|points\/rules|points\/users\/[0-9a-f-]{36})$/i,
     'operations'
   ],
   [
     'POST',
-    /^\/admin\/api\/(?:regions|regions\/status|categories\/status|review|review-service|review-report|comments\/review|emergency-remove|operations\/run)$/,
+    /^\/admin\/api\/(?:regions|regions\/status|categories\/status|review|review-service|review-report|comments\/review|emergency-remove)$/,
     'operations'
   ],
   ['GET', /^\/admin\/api\/map-locations(?:\/[0-9a-f-]{36})?$/i, 'operations'],

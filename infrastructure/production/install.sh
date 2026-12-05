@@ -400,7 +400,7 @@ save_backup(){
 backup(){
  local active slot result=0
  active=$(current "$base") || fail 'No deployed release'
- systemctl stop "$service"
+ systemctl stop "$service" || fail 'Could not pause API for backup'
  slot=$(save_backup "$active") || result=$?
  systemctl start "$service" && wait_ready || fail "API failed to resume after backup. Backup: ${slot:-incomplete}."
  ((result==0)) || fail 'Backup did not complete'
@@ -426,6 +426,8 @@ prepare_release() (
  stage=$(mktemp -d "$base/releases/.stage.XXXXXX")
  trap 'rm -rf -- "$stage"' EXIT
  cp -a -- "$bundle/backend" "$bundle/miniprogram" "$bundle/RELEASE_MANIFEST.json" "$stage/"
+ install -d "$stage/infrastructure"
+ cp -a -- "$bundle/infrastructure/production" "$stage/infrastructure/"
  chown -R cunmeimei:cunmeimei "$stage"
  (cd "$stage/backend"
   runuser -u cunmeimei -- env PATH="$node_root/node/bin:$PATH" HOME=/var/cache/cunmeimei \
@@ -659,6 +661,113 @@ restore(){
  say "Database restored to $target. Private files and settings staged at $stage"
 }
 
+install_operations_worker(){
+ local active name target template
+ active=$(current "$base") || fail 'No deployed release'
+ regular "$active/infrastructure/production/install.sh" || fail 'Update to the candidate release before enabling the operations worker'
+ for name in cunmeimei-operations.service cunmeimei-operations.timer; do
+  target=/etc/systemd/system/$name
+  template=$bundle/infrastructure/systemd/$name.example
+  regular "$template" || fail 'Missing operations worker unit'
+  if [[ -e "$target" || -L "$target" ]]; then
+   regular "$target" && cmp -s "$target" "$template" || fail 'Existing operations unit differs'
+  fi
+ done
+ for name in cunmeimei-operations.service cunmeimei-operations.timer; do
+  install -m 0644 "$bundle/infrastructure/systemd/$name.example" "/etc/systemd/system/$name"
+ done
+ systemd-analyze verify /etc/systemd/system/cunmeimei-operations.{service,timer}
+ systemctl daemon-reload
+ systemctl enable --now cunmeimei-operations.timer
+}
+
+verify_restore_drill() (
+ local slot release_name release target stage
+ local candidates=("$backups"/backup-*)
+ slot=${candidates[-1]}
+ verify_backup "$slot" || return 1
+ read -r release_name < "$slot/release.txt" || return 1
+ [[ "$release_name" =~ ^[0-9]+\.[0-9]+\.[0-9]+-g[0-9a-f]{12}$ ]] || return 1
+ release=$base/releases/$release_name
+ [[ -d "$release/backend/node_modules/pg" && ! -L "$release" ]] || return 1
+ target=restore_drill_$(date -u +%s)_${BASHPID}
+ admin_psql -c "CREATE DATABASE \"$target\" OWNER cunmeimei_migrate" >/dev/null || return 1
+ stage=''
+ cleanup(){
+  local status=$?
+  trap - EXIT
+  [[ -z "$stage" ]] || rm -rf -- "$stage" || status=1
+  admin_psql -c "DROP DATABASE \"$target\" WITH (FORCE)" >/dev/null || status=1
+  exit "$status"
+ }
+ trap cleanup EXIT
+ ops "$release" restore-db "$slot/database.dump" "$target" || return 1
+ [[ $(ops "$release" restore-schema-state "$target") == current ]] || return 1
+ stage=$(mktemp -d "$backups/.restore-verify.XXXXXX") || return 1
+ tar -xzf "$slot/private.tar.gz" --no-same-owner --no-same-permissions -C "$stage" || return 1
+ [[ -d "$stage/private" && ! -L "$stage/private" ]] || return 1
+ [[ -s "$slot/api.env" && -s "$slot/db-passwords" ]] || return 1
+)
+
+write_ops_marker(){
+ local file=$1 stage
+ stage=$(mktemp "$data/.operations-marker.XXXXXX") || return 1
+ if ! chown root:cunmeimei "$stage" || ! chmod 0640 "$stage" || ! mv -fT -- "$stage" "$file"; then
+  rm -f -- "$stage"
+  return 1
+ fi
+}
+
+operations_worker(){
+ local active claim id operation result previous='no' available=unavailable elapsed stamp
+ local outage=$data/ops-api-outage snapshot=$data/ops-status.json
+ active=$(current "$base") || fail 'No deployed release'
+ if regular "$outage"; then previous=yes; fi
+ if systemctl is-active --quiet "$service" && curl --silent --fail --max-time 8 http://127.0.0.1:3101/api/v1/ready |
+   "$node" -e 'const s=JSON.parse(require("node:fs").readFileSync(0,"utf8")); if(s.ready!==true)process.exit(1)' 2>/dev/null; then
+  available=ready
+ else
+  write_ops_marker "$outage" || fail 'Could not record incomplete API probe'
+ fi
+ if ops "$active" observe-backend-process "$available" "$previous" && [[ "$available" == ready ]]; then
+  rm -f -- "$outage"
+ fi
+ stamp=0
+ if regular "$snapshot"; then stamp=$(stat -c %Y "$snapshot"); fi
+ elapsed=$(( $(date +%s) - stamp ))
+ if (( elapsed >= 1800 )); then operations_snapshot; fi
+
+ claim=$(ops "$active" claim-system-operation) || fail 'Could not read maintenance queue'
+ write_ops_marker "$data/ops-worker-heartbeat" || fail 'Could not publish operations heartbeat'
+ if [[ -z "$claim" ]]; then return 0; fi
+ read -r id operation <<<"$claim"
+ [[ "$id" =~ ^[0-9a-f-]{36}$ ]] || fail 'Invalid maintenance request'
+ result=failed
+ case "$operation" in
+  snapshot) if (operations_snapshot); then result=passed; fi;;
+  backup)
+   systemctl is-active --quiet "$service" || fail 'Cannot back up while API is unavailable'
+   trap 'systemctl start "$service"; exit 1' TERM INT
+   if (backup); then result=passed; fi
+   trap - TERM INT
+   ;;
+  verify_backup) if (backup_status); then result=passed; fi;;
+  restore_drill)
+   if verify_restore_drill; then
+    local marker
+    marker=$(mktemp "$backups/.last-restore-check.XXXXXX")
+    printf '%s\n' "$(date -u +%FT%TZ)" > "$marker"
+    mv -fT -- "$marker" "$backups/last-restore-check"
+    result=passed
+   fi
+   ;;
+  *) fail 'Unknown operation in maintenance queue';;
+ esac
+ ops "$active" finish-system-operation "$id" "$result"
+ write_ops_marker "$data/ops-worker-heartbeat"
+ if [[ "$operation" != snapshot ]]; then operations_snapshot; fi
+}
+
 uninstall(){
  local active
  active=$(current "$base") || fail 'No managed application installation found'
@@ -689,7 +798,7 @@ uninstall(){
 action=${1:-install}
 case "$action" in
  --help|-h)
-  printf '%s\n' 'Usage: sudo bash install.sh [check|bootstrap|init-db|configure|install|deploy|activate-api|deploy-admin|admin-status|healthcheck|update [--apply-migrations]|configure-sms|sms-status|disable-sms|configure-map|map-status|rollback RELEASE_ID|backup|backup-status [BACKUP_DIR]|operations-snapshot|restore BACKUP_DIR restore_drill_NAME|uninstall --confirm]'
+  printf '%s\n' 'Usage: sudo bash install.sh [check|bootstrap|init-db|configure|install|deploy|activate-api|deploy-admin|admin-status|healthcheck|update [--apply-migrations]|configure-sms|sms-status|disable-sms|configure-map|map-status|rollback RELEASE_ID|backup|backup-status [BACKUP_DIR]|operations-snapshot|enable-operations-worker|restore BACKUP_DIR restore_drill_NAME|uninstall --confirm]'
   exit 0;;
 esac
 ((EUID==0)) || fail 'Use sudo to run the production installer'
@@ -718,6 +827,8 @@ case "$action" in
  backup) backup;;
  backup-status) backup_status "${2:-}";;
  operations-snapshot) operations_snapshot;;
+ enable-operations-worker) install_operations_worker;;
+ operations-worker) operations_worker;;
  restore) restore "${2:?Supply a backup directory}" "${3:?Supply a new restore database name}";;
  uninstall) [[ ${2:-} == --confirm ]] || fail 'Use uninstall --confirm to stop and remove managed services'; uninstall;;
  *) fail 'Unknown action. Run install.sh --help.';;

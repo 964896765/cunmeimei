@@ -46,6 +46,7 @@ const checkSource=(session,kind,id)=>{
 };
 const fields='kind,target_id AS "targetId",status,revision,reason,result,updated_at AS "updatedAt"';
 const allowedKinds=session=>Object.keys(sources).filter(kind=>session.permissions.includes(taskPermission(kind)));
+const inboxKinds=session=>session.permissions.includes('system')?[...allowedKinds(session),'systemalert']:allowedKinds(session);
 async function sendAdminNotification(client,accountId,event,kind,id){
  await client.query('INSERT INTO admin_notifications(account_id,event,kind,target_id) VALUES($1,$2,$3,$4)',[accountId,event,kind,id]);
 }
@@ -100,11 +101,12 @@ function attachAdminFollowups(repo,pool){
  };
  repo.adminNotifications=async(session,offset,unreadOnly)=>{
   person(session);
-  const kinds=allowedKinds(session),params=[session.accountId,kinds];
+  const kinds=inboxKinds(session),params=[session.accountId,kinds];
   const [list,count]=await Promise.all([
-   pool.query(`SELECT id,event,kind,target_id AS "targetId",created_at AS "createdAt",read_at AS "readAt"
-    FROM admin_notifications WHERE account_id=$1 AND kind=ANY($2) AND (NOT $3::boolean OR read_at IS NULL)
-    ORDER BY created_at DESC,id DESC LIMIT 21 OFFSET $4`,[...params,unreadOnly,offset]),
+   pool.query(`SELECT n.id,n.event,n.kind,n.target_id AS "targetId",n.created_at AS "createdAt",n.read_at AS "readAt",o.job_name AS job
+    FROM admin_notifications n LEFT JOIN operational_alerts o ON n.kind='systemalert' AND o.id=n.target_id
+    WHERE n.account_id=$1 AND n.kind=ANY($2) AND (NOT $3::boolean OR n.read_at IS NULL)
+    ORDER BY n.created_at DESC,n.id DESC LIMIT 21 OFFSET $4`,[...params,unreadOnly,offset]),
    pool.query('SELECT count(*)::int AS count FROM admin_notifications WHERE account_id=$1 AND kind=ANY($2) AND read_at IS NULL',params)
   ]);
   return {items:list.rows.slice(0,20),unread:count.rows[0].count,hasMore:list.rows.length>20};
@@ -112,7 +114,7 @@ function attachAdminFollowups(repo,pool){
  repo.readAdminNotification=async(id,session)=>{
   person(session);
   if(!uuid(id))throw new ApiError(404,'ADMIN_NOTIFICATION_MISSING','通知不存在');
-  const result=await pool.query('UPDATE admin_notifications SET read_at=coalesce(read_at,clock_timestamp()) WHERE id=$1 AND account_id=$2 AND kind=ANY($3)',[id,session.accountId,allowedKinds(session)]);
+  const result=await pool.query('UPDATE admin_notifications SET read_at=coalesce(read_at,clock_timestamp()) WHERE id=$1 AND account_id=$2 AND kind=ANY($3)',[id,session.accountId,inboxKinds(session)]);
   if(!result.rowCount)throw new ApiError(404,'ADMIN_NOTIFICATION_MISSING','通知不存在');
   return {ok:true};
  };

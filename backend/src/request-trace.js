@@ -13,7 +13,7 @@ function traceRequest(req, res, log) {
   const surface = requestPath.startsWith('/admin/api/')?'admin_api':
     requestPath.startsWith('/admin')?'admin_web':requestPath.startsWith('/api/')?'public_api':'other';
   const method = methods.has(req.method)?req.method:'OTHER';
-  const scope=/^\/api\/(?:v1\/)?auth\/sms\//.test(requestPath)?'sms':
+  const scope=requestPath==='/admin/api/login'?'admin_login':/^\/api\/(?:v1\/)?auth\/sms\//.test(requestPath)?'sms':
     requestPath.startsWith('/api/v1/geo/')?'map':requestPath==='/api/v1/home'?'home':
     requestPath==='/api/v1/auth/wechat'?'wechat':undefined;
   const record = outcome => log({

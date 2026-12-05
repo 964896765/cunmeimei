@@ -130,8 +130,30 @@ async function main(){
   else restoreDrill(dbUrl(secrets,'cunmeimei_migrate',args[1]),args[0]);
   return;
  }
+ if(action==='restore-schema-state'){
+  if(!/^restore_drill_[a-z0-9_]{1,40}$/.test(args[0]||''))throw Error('Choose an isolated restore database');
+  return databaseStatus(backend,dbUrl(secrets,'cunmeimei_migrate',args[0]),'schema-state');
+ }
  const env=readConfig(config);
  if(env.DATABASE_URL!==dbUrl(secrets,'cunmeimei_runtime'))throw Error('Runtime database credentials do not match the managed credentials file');
+ if(['claim-system-operation','finish-system-operation','observe-backend-process'].includes(action)){
+  const {Pool}=require(path.join(backend,'node_modules/pg'));
+  const queue=require(path.join(backend,'src/system-operation-queue'));
+  const pool=new Pool({connectionString:env.DATABASE_URL,max:1,connectionTimeoutMillis:5000});
+  try{
+   if(action==='claim-system-operation'){
+    const item=await queue.claim(pool);
+    if(item)console.log(item.id+' '+item.action);
+   }else if(action==='observe-backend-process'){
+    if(!['yes','no'].includes(args[1]))throw Error('Invalid availability history');
+    await queue.observe(pool,args[0],args[1]==='yes');
+   }else{
+    if(!['passed','failed'].includes(args[1])||!await queue.finish(pool,args[0],args[1]==='passed'))
+     throw Error('Unable to close system operation');
+   }
+  }finally{await pool.end();}
+  return;
+ }
  if(action==='stage-sms-config')return stageSmsConfig(backend,config,args[0],args[1],env);
  if(action==='stage-map-config')return stageMapConfig(backend,config,args[0],env);
  if(action==='preflight')return node(path.join(backend,'src/preflight.js'),[],env);

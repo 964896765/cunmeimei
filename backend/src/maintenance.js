@@ -14,18 +14,29 @@ function attachMaintenance(repo,pool){
   ...(repo.purgeVisits?{expired_visits:()=>repo.purgeVisits()}:{}),
   points_reconciliation:async()=>{const mismatches=await repo.reconcilePoints();if(mismatches.length)throw new ApiError(503,'POINTS_RECONCILIATION_FAILED','积分账本核对异常');return {mismatches:0};}
  };
- repo.runMaintenance=async()=>{
-  const results={};
-  const configuredJobs={...jobs,
+ const configuredJobs=()=>({...jobs,
    ...(repo.checkPlatformRequestHealth?{api_request_health:repo.checkPlatformRequestHealth}:{}),
    ...(repo.checkPlatformSnapshot?{operations_snapshot_health:repo.checkPlatformSnapshot}:{}),
-   ...(repo.deliverPlatformAlerts?{external_alert_delivery:repo.deliverPlatformAlerts}:{}),
-   ...(repo.deliverWechatNotices?{wechat_subscription:repo.deliverWechatNotices}:{})};
-  for(const [name,execute] of Object.entries(configuredJobs)){
+   ...(repo.checkPlatformSecurity?{security_activity:repo.checkPlatformSecurity}:{}),
+   ...(repo.checkPlatformStorage?{storage_capacity:repo.checkPlatformStorage}:{}),
+   ...(repo.checkPlatformBusiness?{business_sla:repo.checkPlatformBusiness}:{}),
+   ...(repo.deliverWechatNotices?{wechat_subscription:repo.deliverWechatNotices}:{})});
+ async function run(entries,retry){
+  const results={};
+  for(const [name,execute] of entries){
    const c=await pool.connect();let locked=false;
    try{
     locked=(await c.query('SELECT pg_try_advisory_lock(hashtext($1)) locked',['maintenance:'+name])).rows[0].locked;
     if(!locked){results[name]={skipped:true};continue;}
+    if(retry){
+     const {systemOperator}=require('./system-operations'),governance=require('./platform-governance');
+     await require('./points-repository').transaction(pool,async client=>{
+      await systemOperator(client,retry.session);
+      const task=(await client.query('SELECT failures FROM maintenance_jobs WHERE name=$1',[name])).rows[0];
+      if(!task?.failures)throw new ApiError(409,'MAINTENANCE_ALREADY_HEALTHY','此任务当前没有可重试的失败记录');
+      await governance.audit(client,retry.session,'system_task_retry','system_operation',{job:name,reason:retry.reason});
+     });
+    }
     await c.query('INSERT INTO maintenance_jobs(name,started_at) VALUES($1,now()) ON CONFLICT(name) DO UPDATE SET started_at=now(),finished_at=NULL',[name]);
     try{
      const detail=await execute();
@@ -46,6 +57,15 @@ function attachMaintenance(repo,pool){
    }finally{try{if(locked)await c.query('SELECT pg_advisory_unlock(hashtext($1))',['maintenance:'+name]);}finally{c.release();}}
   }
   return results;
+ }
+ repo.runMaintenance=()=>run(Object.entries(configuredJobs()));
+ repo.retryMaintenance=async(input,session)=>{
+  const selected=configuredJobs();
+  if(typeof input.job!=='string'||!Object.hasOwn(selected,input.job))
+   throw new ApiError(400,'MAINTENANCE_JOB_INVALID','请选择系统管理中列出的维护任务');
+  const reason=require('./platform-governance').plain(input.reason,500,8);
+  const result=await run([[input.job,selected[input.job]]],{session,reason});
+  return result[input.job];
  };
  repo.operationsHealth=async()=>{
   const [jobs,alerts,recovered]=await Promise.all([

@@ -3,7 +3,7 @@ const {ApiError}=require('./rules');
 const catalog=require('../../miniprogram/utils/classification-contract');
 const {topics}=require('./wechat-notices');
 
-async function routes({p,m,req,res,url,repo,admin,body,json,legalConfig,wechatSubscriptions,externalAlerts}){
+async function routes({p,m,req,res,url,repo,admin,body,json,legalConfig,wechatSubscriptions}){
  const base='/admin/api/governance/';
  if(!p.startsWith(base)||!['GET','POST'].includes(m))return false;
  if(!repo.platformBrand)throw new ApiError(503,'GOVERNANCE_UNAVAILABLE','此功能需要 PostgreSQL 和最新数据库迁移');
@@ -40,12 +40,6 @@ async function routes({p,m,req,res,url,repo,admin,body,json,legalConfig,wechatSu
     const configured=wechatSubscriptions?.topics[topic],row=policy.find(x=>x.topic===topic);
     return {topic,label:data.label,templateId:configured?.template||null,enabled:!!configured&&row?.enabled!==false,revision:row?.revision||0};
    }),items:items.slice(0,20),hasMore:items.length>20};
-   break;
-  }
-  case 'alerts':{
-   if(!read){result=await repo.changeAlertPolicy(input,session,!!externalAlerts);break;}
-   const items=await repo.alertDeliveryHistory((page-1)*20);
-   result={configured:!!externalAlerts,policy:await repo.alertPolicy(),items:items.slice(0,20),hasMore:items.length>20};
    break;
   }
   case 'visits':
