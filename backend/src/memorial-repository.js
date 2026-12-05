@@ -267,8 +267,12 @@ function attachMemorial(repo, pool) {
     });
   repo.memorialSubmit = (uid, id, input) =>
     transaction(pool, async (client) => {
-      const hall = await lockHall(client, uid, id),
-        consent = policy.consent(input.consent);
+      const hall = await lockHall(client, uid, id);
+      const retry = hall.status === "pending_review" && hall.revision === input.revision + 1;
+      const document = retry && hall.submitted_notice?.version === input.consent?.version
+        ? hall.submitted_notice
+        : await require("./platform-governance").resolveBusinessDocument(client, "memorial", true);
+      const consent = policy.consent(input.consent, document);
       if (
         hall.status === "pending_review" &&
         hall.revision === input.revision + 1 &&
@@ -308,7 +312,7 @@ function attachMemorial(repo, pool) {
           [
             id,
             consent.publicRequested,
-            { version: consent.version, content: policy.document().content },
+            { version: consent.version, content: document.content },
           ],
         )
       ).rows[0];

@@ -26,6 +26,7 @@ async function insertSession(client,uid,hash,expiry,consent,method='wechat_minia
  const account=(await client.query('SELECT status FROM app_users WHERE id=$1 FOR SHARE',[uid])).rows[0];
  if(account?.status!=='active')throw new ApiError(403,'ACCOUNT_INACTIVE','账号已关闭或受限');
  await client.query('INSERT INTO app_sessions(token_sha256,user_id,expires_at) VALUES($1,$2,$3)',[hash,uid,expiry]);
+ if(consent)await require('./platform-governance').checkLoginVersions(client,consent);
  if(consent)await client.query('INSERT INTO login_consent_events(user_id,terms_version,privacy_version,document_hash,login_method) VALUES($1,$2,$3,$4,$5)',[uid,consent.termsVersion,consent.privacyVersion,consent.hash,method]);
 }
 function createPgRepository(connectionString, options={}){
@@ -193,6 +194,7 @@ function createPgRepository(connectionString, options={}){
    await client.query('BEGIN');
    const current=(await client.query('SELECT * FROM publications WHERE id=$1 FOR UPDATE',[id])).rows[0];
    if(!current||current.status!=='pending'||expectedRevision!==null&&current.revision!==expectedRevision){await client.query('COMMIT');return false;}
+   if(status==='published')await require('./platform-governance').materialEvidence(client,current.attributes?.categoryId,current.user_id,false);
    if(status==='published'&&checks)require('./publication-records').assertReview(require('./publication-records').reviewRule(current),checks);
    await client.query('UPDATE publications SET status=$2,moderation_reason=$3,reviewed_at=now() WHERE id=$1',[id,status,reason]);
    await client.query('INSERT INTO admin_audit_events(action,target_type,target_id,notes,admin_account_id) VALUES($1,$2,$3,$4,$5)',[status,'publication',id,JSON.stringify({reason,role:actor,revision:current.revision,...(checks?{checks,reviewRule:require('./publication-records').reviewRule(current)}:{})}),accountId]);
@@ -246,6 +248,9 @@ function createPgRepository(connectionString, options={}){
  require('./admin-insights').attach(trusted,pool);
  require('./admin-platform').attach(trusted,pool);
  require('./platform-settings').attach(trusted,pool);
+ require('./platform-governance').attach(trusted,pool);
+ require('./platform-visits').attach(trusted,pool);
+ require('./platform-alerts').attach(trusted,pool);
  require('./platform-monitor').attach(trusted,pool);
  require('./report-records').attach(trusted,pool);
  require('./admin-merchant-intake').attach(trusted,pool);

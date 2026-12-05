@@ -21,7 +21,7 @@ Page({
  },
  contactSettings(e){const id=e.currentTarget.dataset.id,owner=wx.getStorageSync('city_life_user_id');wx.showActionSheet({itemList:['撤回本条公开电话','切换陌生人联系权限'],success:async r=>{try{const settings=await api.request('GET','/api/v1/me/publications/'+id+'/contact-settings',null,true,owner);const next=r.tapIndex===0?{...settings,publicPhone:false}:{...settings,allowMessages:!settings.allowMessages};if(next.publicPhone){wx.showToast({title:'请先撤回公开电话再修改其他联系设置',icon:'none'});return;}await api.request('PUT','/api/v1/me/publications/'+id+'/contact-settings',next,true,owner);wx.showToast({title:'联系设置已更新'});}catch(e){api.showError(e);}}});},
  data:{focusId:'',hasMore:false,nextCursor:'',items:[],online:api.online(),busy:false,editing:false,editForm:null,editDistricts:[],loading:false,loadError:'',fromPublish:false,requiresLogin:false},
- onShow(){require('../../utils/theme').apply(this);if(this._ownerUid!==undefined&&this._ownerUid!==owner()){this._editorVersion=(this._editorVersion||0)+1;this.setData({hasMore:false,nextCursor:'',items:[],editing:false,editForm:null,busy:false,loadError:''});}this._ownerUid=owner();this.refresh();},
+ onShow(){require('../../utils/visit-tracking').record('pages/my-posts/index');require('../../utils/theme').apply(this);if(this._ownerUid!==undefined&&this._ownerUid!==owner()){this._editorVersion=(this._editorVersion||0)+1;this.setData({hasMore:false,nextCursor:'',items:[],editing:false,editForm:null,busy:false,loadError:''});}this._ownerUid=owner();this.refresh();},
  onUnload(){this._disposed=true;},
  more(){return this.refresh(true);},
  async refresh(more=false){more=more===true;if(more&&(this.data.loading||!this.data.hasMore))return;

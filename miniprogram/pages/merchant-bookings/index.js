@@ -10,7 +10,7 @@ Page({
  onLoad(q={}){this.setData({merchantId:q.merchantId||'',bookingId:q.id||''});},
  showAll(){this.setData({bookingId:'',items:[],nextCursor:'',actionError:'',actionNotice:''});return this.load();},
  openBusiness(e){const row=this.data.items.find(x=>x.id===e.currentTarget.dataset.id);if(!row)return;wx.navigateTo({url:'/pages/business/index?'+(row.businessCaseId?'id='+encodeURIComponent(row.businessCaseId):'sourceKind=booking&sourceId='+encodeURIComponent(row.id))});},
- onShow(){require('../../utils/theme').apply(this);this.bindOwner();return this.load();},
+ onShow(){require('../../utils/visit-tracking').record('pages/merchant-bookings/index');require('../../utils/theme').apply(this);this.bindOwner();return this.load();},
  onUnload(){this._disposed=true;this._version=(this._version||0)+1;this._actionTask=null;},
  onPullDownRefresh(){return this.load().finally(()=>wx.stopPullDownRefresh());},
  bindOwner(){const owner=ownerKey();if(this._owner!==undefined&&this._owner!==owner){this._version=(this._version||0)+1;this._actionTask=null;this.setData({items:[],nextCursor:'',canAct:false,busyId:'',error:'',actionError:'',actionNotice:''});}this._owner=owner;},

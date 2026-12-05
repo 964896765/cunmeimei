@@ -27,7 +27,7 @@ Page({
    const workspaceTabs=groups[o.group];
    if(Array.isArray(workspaceTabs)&&workspaceTabs.includes(o.tab))this.setData({workspaceTabs});
   }},
- onShow(){this.disposed=false;this.version=(this.version||0)+1;require('../../utils/theme').apply(this);const uid=flow.owner();if(this.owner!==undefined&&this.owner&&this.owner!==uid)this.reset();const locked=!api.hasSession()&&!this.options.id&&!!(this.options.own||this.options.target||this.options.recoveryId&&uid||!this.options.projectId||this.owner);this.owner=uid;this.setData({busy:false,pending:flow.pending(),privateLocked:locked,...(!api.hasSession()?{items:[],credentials:[],credential:null,responseDrafts:{},hasMore:false}:{})});if(locked&&(this.options.recoveryId||require('../../utils/auth-intent').isReturning(this.route))){this.setData({loading:false,error:''});return;}return this.load();},
+ onShow(){require('../../utils/visit-tracking').record('pages/industry/index');this.disposed=false;this.version=(this.version||0)+1;require('../../utils/theme').apply(this);const uid=flow.owner();if(this.owner!==undefined&&this.owner&&this.owner!==uid)this.reset();const locked=!api.hasSession()&&!this.options.id&&!!(this.options.own||this.options.target||this.options.recoveryId&&uid||!this.options.projectId||this.owner);this.owner=uid;this.setData({busy:false,pending:flow.pending(),privateLocked:locked,...(!api.hasSession()?{items:[],credentials:[],credential:null,responseDrafts:{},hasMore:false}:{})});if(locked&&(this.options.recoveryId||require('../../utils/auth-intent').isReturning(this.route))){this.setData({loading:false,error:''});return;}return this.load();},
  async signin(){try{await flow.login();if(!this.disposed){this.setData({privateLocked:false});return this.load();}}catch(e){if(!this.disposed)this.setData({error:e.message});}},
  onAuthResumed(result){if(result?.entry)this.acceptSavedEntry(result.entry);return this.load();},onHide(){this._recovery?.flush();this.version=(this.version||0)+1;},onUnload(){this._recovery?.dispose();this.disposed=true;this.version=(this.version||0)+1;},
  reset(){this._recovery?.dispose();this._recovery=null;this._recoveryRecord=null;this._recoveryRestored=false;this.loadedClean=false;this.loadedOwn=false;this.setData({mode:'workspace',workflow:null,statusText:'',response:'',entryStatus:'',sourceChanged:false,form:blank(),photos:[],serviceLink:null,managedMerchants:[],merchantNames:[],selectedMerchant:null,items:[],credentials:[],credential:null,publicItem:null,reportOpen:false,reportReceipt:'',evidenceReference:'',subject:'',applicationBody:'',reportReason:'',responseDrafts:{},entryId:'',clientKey:'',revision:0});},
@@ -56,9 +56,13 @@ Page({
   if(this.options.projectId){const w=workflows.workflow(this.options.projectId);if(!w)throw Error('此项目请使用原居民发布表单');
    const gate=require('../../utils/publication-readiness').state(w.projectId,cfg.categories,{industryWorkflows:true,...cfg.features});
    this.setData({publishHold:gate.canStart?'':gate.reason});
-   const form=this.data.form;if(this.choosingCity||!form.cityCode){const b=context.current();form.cityCode=b.cityCode;form.districtCode=b.districtCode;this.choosingCity=false;}if(!form.district&&this.data.areas.length===1)form.district=this.data.areas[0];this.setData({mode:'form',workflow:w,form,clientKey:this.data.clientKey||'industry_'+flow.ticket()});this.renderFields();this.syncRegion();if(!this.loadedClean){this.cleanForm=JSON.stringify(this.data.form);this.loadedClean=true;}this.restoreRecovery();this.updateDirtyAlert(true);if(api.hasSession()){
+   const form=this.data.form;if(this.choosingCity||!form.cityCode){const b=context.current();form.cityCode=b.cityCode;form.districtCode=b.districtCode;this.choosingCity=false;}if(!form.district&&this.data.areas.length===1)form.district=this.data.areas[0];this.setData({mode:'form',workflow:w,form,clientKey:this.data.clientKey||'industry_'+flow.ticket()});this.renderFields();this.syncRegion();if(!this.loadedClean){this.cleanForm=JSON.stringify(this.data.form);this.loadedClean=true;}this.restoreRecovery();this.updateDirtyAlert(true);const material=await api.request('GET','/api/v1/material-rule?project='+encodeURIComponent(w.projectId)).catch(()=>null);
+   if(this.disposed||version!==this.version)return;
+   const materialRule=material?.item||null;
+   this.setData({materialRule,materialRuleUnavailable:!material});
+   if(api.hasSession()){
    this.readSavedPhotos(uid,version);
-   if(w.credential){
+   if(w.credential||materialRule?.requireEvidence){
     const r=await api.request('GET','/api/v1/industry/me/credentials?projectId='+encodeURIComponent(w.projectId),null,true,uid);
     if(flow.alive(this,uid,version))this.setData({credential:credentialView(r.items.find(item=>item.project_id===w.projectId))});
    }
@@ -114,6 +118,10 @@ Page({
   if(credential)this.setData({credential:credentialView(r.result),subject:'',evidenceReference:''});
   await this.load();if(flow.alive(this,uid,version))wx.showToast({title:credential?'主体核验已提交':body.action==='draft'?'草稿已保存':'业务记录已更新',icon:'none'});return r.result;}catch(e){
    require('../../utils/publication-consent').recover(this,e);
+   if(!this.disposed&&e.code==='PROJECT_MATERIAL_REQUIRED'){
+    this.editForm();
+    await this.load();
+   }
    if(!this.disposed&&method==='PUT'&&['INDUSTRY_CHANGED','INDUSTRY_DRAFT_COPY_REQUIRED'].includes(e.code))await this.load();
    api.showError(e);
   }},

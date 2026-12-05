@@ -10,6 +10,7 @@
 - 首期只开放已核验项目和账本时，设置 `CHARITY_PUBLIC_DISCLOSURE=true`、`CHARITY_ENABLED=false`。需开放援助、志愿、投票、监督反馈等业务时，再根据真实协作能力启用 `CHARITY_ENABLED=true`。项目有经核验的官方捐助地址才登记，地址来源仍须列入 `CHARITY_FUNDRAISING_ORIGINS`。小程序复制机构官方链接，资金由机构管理。
 - 定位解析使用服务器侧 `TENCENT_MAP_KEY`。腾讯 WebService Key 若启用了 SN 签名校验，同时在服务器配置 `TENCENT_MAP_SIGNING_KEY`。若采用 IP 校验，核对 ECS 实际出口 IP。重启后使用后台公开地图点位的襄阳定位诊断核对结果。
 - 短信使用已开通的阿里云 RAM 用户。增量更新后，从 Workbench 运行 `sudo bash infrastructure/production/install.sh configure-sms`，在隐藏输入提示中录入 AccessKey ID 和 Secret。命令沿用已有的手机号加密密钥，首次启用时生成独立的验证码摘要密钥。现场确认及回滚步骤见《Workbench 增量更新》。
+- 外部告警支持飞书自定义机器人。机器人应归属于获授权的值班群，优先启用签名校验。在 Workbench 执行 `sudoedit /etc/cunmeimei/api.env`，仅在该文件中填写 `PLATFORM_ALERT_FEISHU_WEBHOOK` 和启用签名时的 `PLATFORM_ALERT_FEISHU_SECRET`。保留已有文件权限。配置变更应备份并在维护窗口重载服务。随后在「系统管理 → 告警投递」核对渠道已配置，再由个人超级管理员选择最低等级并启用。外部消息仅含任务名、严重度和错误码。生产健康异常不应通过人为破坏服务来测试；先用受控隔离环境验证投递和恢复。
 - 微信订阅提醒依赖迁移 056 和同一 AppID 下获准的**一次性**模板。分别对应审核结果和预约动态。申请使用一项短文字字段（微信返回的 `thingN` 或 `phraseN`），可加一个时间字段（`timeN` 或 `dateN`）。在 `/etc/cunmeimei/api.env` 用 `WECHAT_SUBSCRIBE_REVIEW_TEMPLATE_ID`、`WECHAT_SUBSCRIBE_REVIEW_STATUS_FIELD`、`WECHAT_SUBSCRIBE_REVIEW_TIME_FIELD` 填审核模板 ID 和实际字段键，预约对应 `WECHAT_SUBSCRIBE_BOOKING_TEMPLATE_ID`、`WECHAT_SUBSCRIBE_BOOKING_STATUS_FIELD`、`WECHAT_SUBSCRIBE_BOOKING_TIME_FIELD`。只配置已获准的主题，未使用的时间字段留空。使用体验版联调设 `WECHAT_SUBSCRIBE_STATE=trial`，正式发布改为 `formal`。配置核对前 `WECHAT_SUBSCRIBE_ENABLED=false`。开启后用户在「消息 → 通知」逐次授权，后台只处理授权后相应的业务通知。
 - 爱心传递和公开纪念馆按各自的合作及准入达标后开启。
 

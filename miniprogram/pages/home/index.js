@@ -14,7 +14,7 @@ Page({
  onPageScroll(e){pageLayout.scroll(this,e);},
 
   data: {
-    layoutStyle:'',pageCompact:false,region:'选择城市', areas:[], quickItems:[], quickPages:[], quickPage:0,
+    brandName:'青方睐村美美',brandLogo:'/assets/brand-butterfly-transparent.png',layoutStyle:'',pageCompact:false,region:'选择城市', areas:[], quickItems:[], quickPages:[], quickPage:0,
     loading:true, error:'', platformNotice:'', news:[], banners:[], bannerIndex:0, feed:[], featured:[],
     dockPanel:'', recentMerchants:[], merchantLoading:false, merchantStatus:'',
     feedTab:'recommended', failedGuidePhotos:{},
@@ -25,8 +25,12 @@ Page({
       {id:'share', title:'让有用的信息被看见', summary:'免费发布，审核通过后公开展示', action:'去发布', photo:'/assets/home-banners/xiangyang-han-river.jpg'}
     ]
   },
-  onShow() {
-    this.visible = true;pageLayout.show(this,{tabBar:true,threshold:8,dock:'.feed-tabs'});
+  onShow() {require('../../utils/visit-tracking').record('pages/home/index');
+    this.visible = true;
+    if(api.online())api.request('GET','/api/v1/brand').then(brand=>{
+     if(this.visible&&brand.name)this.setData({brandName:brand.name,brandLogo:brand.customLogo?api.brandLogo(brand.revision):'/assets/brand-butterfly-transparent.png'});
+    }).catch(()=>{});
+    pageLayout.show(this,{tabBar:true,threshold:8,dock:'.feed-tabs'});
     require('../../utils/theme').apply(this);
     const list = shortcuts.items(shortcuts.load().slice(0,shortcuts.max));
     const city = geo.current();

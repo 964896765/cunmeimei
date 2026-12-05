@@ -46,7 +46,7 @@ Page({
   this.view=options.view==='history'?'history':'default';
   this.setData({targeted:!!this.applicationId});
  },
- onShow(){
+ onShow(){require('../../utils/visit-tracking').record('pages/merchant/index');
   require('../../utils/theme').apply(this);
   const session=context();
   if(this._session!==session){

@@ -15,7 +15,7 @@ Page({
 
  data:{layoutStyle:'',listScrollTop:0,refreshing:false,tab:'contacts',items:[],contacts:[],visibleContacts:[],visibleNotices:[],pendingContacts:0,contactPage:0,contactsHasMore:false,contactsLoading:false,contactFilter:'all',noticeFilter:'all',query:'',searchOpen:false,expandedId:'',unread:0,page:0,hasMore:false,loading:false,reading:false,error:'',contactBusyId:'',contactError:'',hasSession:api.hasSession()},
  onLoad(options={}){this.noticeLink(options.noticeId);},
- onShow(){
+ onShow(){require('../../utils/visit-tracking').record('pages/messages/index');
   pageLayout.show(this,{tabBar:true});this.disposed=false;require('../../utils/theme').apply(this);
   const entry=wx.getEnterOptionsSync?.();
   if(entry?.path==='pages/messages/index')this.noticeLink(entry.query?.noticeId);

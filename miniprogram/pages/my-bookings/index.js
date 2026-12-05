@@ -11,7 +11,7 @@ Page({
   if(this.data.bookingId)wx.navigateBack({fail:fallback});else fallback();
  },
  showAll(){this.setData({bookingId:'',items:[],hasMore:false,nextCursor:'',actionError:''});return this.refresh();},
- onShow(){require('../../utils/theme').apply(this);this.bindOwner();return this.refresh();},
+ onShow(){require('../../utils/visit-tracking').record('pages/my-bookings/index');require('../../utils/theme').apply(this);this.bindOwner();return this.refresh();},
  onUnload(){this._disposed=true;this._request=(this._request||0)+1;this._epoch=(this._epoch||0)+1;},
  bindOwner(){const uid=owner();if(this._owner!==undefined&&uid!==this._owner){this._epoch=(this._epoch||0)+1;this._cancelTask=null;this.setData({hasMore:false,nextCursor:'',items:[],error:'',actionError:'',cancelingId:'',pendingItems:[],recoveryError:''});}this._owner=uid;},
  loadRecoveries(){

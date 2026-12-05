@@ -56,7 +56,7 @@
      <button id="memorial-authorize" class="memorial-button secondary" bindtap="authorize" disabled="{{busy||!hall||!proofReady}}">提交授权核验</button>
     </view>
     <view class="memorial-card"><view class="memorial-title">资料展示范围</view><view class="memorial-public-choice"><view><text>申请公开展示</text><text class="memorial-muted">审核通过且专区开放后，可被搜索和浏览。</text></view><switch color="{{themeColor}}" checked="{{publicRequested}}" bindchange="publicChanged" disabled="{{busy}}"/></view><text wx:if="{{!publicRequested}}" class="memorial-muted">当前选择仅供本人管理，通过审核后继续保留此范围。</text>
-     <checkbox-group bindchange="consentChanged"><label class="memorial-consent"><checkbox value="agree" checked="{{agreed}}" color="{{themeColor}}" disabled="{{busy}}"/><text>本人已取得必要授权，并确认本次资料内容及展示范围。</text></label></checkbox-group><button class="memorial-link" bindtap="readPolicy">阅读纪念馆创建与资料处理说明</button>
+     <view wx:if="{{policyError}}" class="notice">{{policyError}} <button class="memorial-link" bindtap="loadPolicy">重试读取说明</button></view><checkbox-group bindchange="consentChanged"><label class="memorial-consent"><checkbox value="agree" checked="{{agreed}}" color="{{themeColor}}" disabled="{{busy||!noticeVersion}}"/><text>本人已取得必要授权，并确认本次资料内容及展示范围。</text></label></checkbox-group><button class="memorial-link" bindtap="readPolicy">阅读纪念馆创建与资料处理说明</button>
      <button id="memorial-submit" class="memorial-button" bindtap="submit" disabled="{{busy||!hall||!agreed}}">确认并提交审核</button>
     </view>
     <view wx:if="{{participationEnabled&&hall&&hall.status!=='deleted'}}" class="memorial-card">

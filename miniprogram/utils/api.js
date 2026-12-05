@@ -105,6 +105,8 @@ function hasSession(){const expiry=Number(wx.getStorageSync(EXPIRY)||0);return !
 async function logout(){const started=identity();sessionVersion++;signInPromise=null;require('./auth-intent').cancel();require('./auth-intent').cancelPhone();let serverRevoked=!started.token;try{if(started.token)await raw('POST','/api/v1/auth/logout',{},started.token);serverRevoked=true;}catch(e){if(['SESSION_EXPIRED','LOGIN_REQUIRED'].includes(e.code))serverRevoked=true;}finally{const current=identity();if(current.owner===started.owner&&current.token===started.token&&!signInPromise){wx.removeStorageSync(KEY);wx.removeStorageSync('city_life_user_id');wx.removeStorageSync(EXPIRY);}}return {serverRevoked};}
 function showError(e){wx.showToast({title:e.message||'请求失败',icon:'none',duration:2500});}
 module.exports={online,request,login,completeLogin,logout,hasSession,uploadLicense,uploadMemorialProof,showError};
+module.exports.recordVisit=input=>raw('POST','/api/v1/visits',input,hasSession()?identity().token:'');
+module.exports.brandLogo=revision=>baseUrl()+'/api/v1/brand/logo?v='+encodeURIComponent(revision);
 module.exports.canUsePreviewLogin=canUsePreviewLogin;
 module.exports.requiresDeviceEndpoint=requiresDeviceEndpoint;
 module.exports.sendSmsCode=input=>smsRequest('send',input);

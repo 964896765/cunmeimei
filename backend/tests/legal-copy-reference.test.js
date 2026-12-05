@@ -18,8 +18,8 @@ test('current agreements show the known official contact and omit unconfigured a
  assert.doesNotMatch(docs.terms+docs.privacy,/联系地址：|联系电话：|【填写/);
  assert.ok(!docs.terms.includes('{{'));
  assert.equal(docs.termsVersion,'terms-1.3-20261202');
- assert.equal(docs.privacyVersion,'privacy-1.7-20261204');
- assert.match(docs.privacy,/\*\*版本：V1\.7\*\*\n\*\*更新日期：2026年12月4日\*\*/);
+ assert.equal(docs.privacyVersion,'privacy-1.8-20261205');
+ assert.match(docs.privacy,/\*\*版本：V1\.8\*\*\n\*\*更新日期：2026年12月5日\*\*/);
  assert.match(docs.privacy,/捐助凭证编号或报名志愿服务/);
  assert.match(docs.terms,/当前开放地区为湖北省襄阳市/);
  assert.match(docs.terms,/帮助与反馈/);

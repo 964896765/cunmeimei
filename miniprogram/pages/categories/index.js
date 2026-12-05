@@ -1,7 +1,7 @@
 const shortcuts=require('../../utils/shortcuts'),registry=require('../../utils/classification');
 Page({
  data:{editing:false,selectedIds:[],options:[],max:shortcuts.max,iconPalette:'prism'},
- onLoad(o={}){this.setData({editing:o.mode==='edit'});this.refresh(shortcuts.load());},onShow(){require('../../utils/theme').apply(this);},
+ onLoad(o={}){this.setData({editing:o.mode==='edit'});this.refresh(shortcuts.load());},onShow(){require('../../utils/visit-tracking').record('pages/categories/index');require('../../utils/theme').apply(this);},
  open(e){if(this.data.editing)return this.toggle(e);require('../../utils/navigation').discoverIndustry(e.currentTarget.dataset.id);},
  back(){wx.navigateBack({fail:()=>wx.switchTab({url:'/pages/home/index'})});},
  refresh(ids){const selectedIds=shortcuts.normalize(ids);this.setData({selectedIds,options:registry.categoryItems().map(x=>({...x,homeIcon:shortcuts.hasHomeIcon(x.id),selected:selectedIds.includes(x.id)}))});},

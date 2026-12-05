@@ -4,7 +4,7 @@ const owner=()=>wx.getStorageSync('city_life_user_id')||'guest';
 function savedTime(value){const d=new Date(value);if(!value||isNaN(d))return '保存时间未知';const now=new Date(),pad=x=>String(x).padStart(2,'0');const day=d.toDateString()===now.toDateString()?'今天':d.getFullYear()+'年'+(d.getMonth()+1)+'月'+d.getDate()+'日';return day+' '+pad(d.getHours())+':'+pad(d.getMinutes())+' 保存';}
 Page({
  data:{requiresLogin:false,items:[],loading:false,deleting:false,error:'',cloudError:'',hasItems:false,moreIndustry:false,loadingIndustry:false,industryOffset:0},
- onShow(){require('../../utils/theme').apply(this);this._disposed=false;return this.refresh({prompt:!require('../../utils/auth-intent').isReturning(this.route)});},
+ onShow(){require('../../utils/visit-tracking').record('pages/drafts/index');require('../../utils/theme').apply(this);this._disposed=false;return this.refresh({prompt:!require('../../utils/auth-intent').isReturning(this.route)});},
  signin(){return this.refresh({prompt:true});},
  onHide(){this._request=(this._request||0)+1;},onUnload(){this._disposed=true;this._request=(this._request||0)+1;},
  active(uid,request){return !this._disposed&&owner()===uid&&request===this._request;},

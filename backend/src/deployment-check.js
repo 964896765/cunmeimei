@@ -21,6 +21,7 @@ function validateDeployment(env,root=path.resolve(__dirname,'../..'),{requirePro
  }
  if(env.PERSONAL_ADMIN_ACCOUNTS==='true')add((env.DATA_DRIVER||'postgres')==='postgres','PERSONAL_ADMIN_POSTGRES_REQUIRED');
  try{require('./wechat-notices').configuration(env);}catch(error){errors.push(error.message);}
+ try{require('./platform-alerts').configuration(env);}catch(error){errors.push(error.message);}
  if(env.TENCENT_MAP_SIGNING_KEY?.trim())add(!!env.TENCENT_MAP_KEY?.trim(),'TENCENT_MAP_KEY_REQUIRED_FOR_SIGNING');
  if(env.SMS_AUTH_ENABLED==='true'){
   const sms=require('./aliyun-sms'),settings=sms.smsConfiguration(env);

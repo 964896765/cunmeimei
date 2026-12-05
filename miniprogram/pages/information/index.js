@@ -4,7 +4,7 @@ Page({
  toggleReport(){this.setData({reportOpen:!this.data.reportOpen});},
  data:{id:'',cityCode:'',item:null,report:null,items:[],page:0,hasMore:false,loading:false,busy:false,error:'',feedback:''},
  onLoad(q={}){this.setData({id:q.id||'',reportId:q.reportId||'',cityCode:require('../../utils/geography').serviceCity.code});return this.load(true);},
- onShow(){this.disposed=false;require('../../utils/theme').apply(this);if(this.actionOwner!==undefined&&owner()!==this.actionOwner){this._reportTask=null;this.setData({busy:false,feedback:'',reportOpen:false,reportReceipt:''});}this.actionOwner=owner();if(this.data.reportId&&this.reportOwner!==undefined&&owner()!==this.reportOwner){this.version=(this.version||0)+1;this.setData({report:null,feedback:'',loading:false});this.load(true);}},onUnload(){this.disposed=true;this._reportTask=null;this.version=(this.version||0)+1;},
+ onShow(){require('../../utils/visit-tracking').record('pages/information/index');this.disposed=false;require('../../utils/theme').apply(this);if(this.actionOwner!==undefined&&owner()!==this.actionOwner){this._reportTask=null;this.setData({busy:false,feedback:'',reportOpen:false,reportReceipt:''});}this.actionOwner=owner();if(this.data.reportId&&this.reportOwner!==undefined&&owner()!==this.reportOwner){this.version=(this.version||0)+1;this.setData({report:null,feedback:'',loading:false});this.load(true);}},onUnload(){this.disposed=true;this._reportTask=null;this.version=(this.version||0)+1;},
  onPullDownRefresh(){return this.load(true).finally(()=>wx.stopPullDownRefresh());},retry(){return this.load(true);},more(){return this.load(false);},
  async load(reset=true){if(this.data.loading)return;const version=this.version=(this.version||0)+1;this.setData({loading:true,error:''});
   try{

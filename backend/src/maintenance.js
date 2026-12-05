@@ -11,6 +11,7 @@ function attachMaintenance(repo,pool){
   expired_ads:()=>repo.expireAdCampaigns(),
   ...(repo.purgeSms?{expired_sms:()=>repo.purgeSms()}:{}),
   ...(repo.purgeWechatNotices?{expired_wechat_notices:()=>repo.purgeWechatNotices()}:{}),
+  ...(repo.purgeVisits?{expired_visits:()=>repo.purgeVisits()}:{}),
   points_reconciliation:async()=>{const mismatches=await repo.reconcilePoints();if(mismatches.length)throw new ApiError(503,'POINTS_RECONCILIATION_FAILED','积分账本核对异常');return {mismatches:0};}
  };
  repo.runMaintenance=async()=>{
@@ -18,6 +19,7 @@ function attachMaintenance(repo,pool){
   const configuredJobs={...jobs,
    ...(repo.checkPlatformRequestHealth?{api_request_health:repo.checkPlatformRequestHealth}:{}),
    ...(repo.checkPlatformSnapshot?{operations_snapshot_health:repo.checkPlatformSnapshot}:{}),
+   ...(repo.deliverPlatformAlerts?{external_alert_delivery:repo.deliverPlatformAlerts}:{}),
    ...(repo.deliverWechatNotices?{wechat_subscription:repo.deliverWechatNotices}:{})};
   for(const [name,execute] of Object.entries(configuredJobs)){
    const c=await pool.connect();let locked=false;

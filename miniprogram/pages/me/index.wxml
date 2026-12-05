@@ -18,6 +18,9 @@
   <view class="settings-row"><text class="settings-label">减少动态效果</text><switch color="{{themeColor}}" disabled="{{settingsBusy||!preferencesReady}}" checked="{{preferences.reduceMotion}}" data-field="reduceMotion" bindchange="changePreference" aria-label="减少动态效果"/></view>
   <button id="save-display" class="btn" loading="{{settingsBusy}}" disabled="{{settingsBusy||!preferencesReady}}" bindtap="savePreferences">应用显示设置</button>
  </view>
+ <view wx:if="{{online}}" class="section-card"><view class="settings-row"><text class="settings-label">参与访问统计</text><switch color="{{themeColor}}" checked="{{visitStatistics}}" disabled="{{visitBusy}}" bindchange="changeVisitStatistics" aria-label="参与访问统计"/></view>
+  <view class="notice">开启后记录页面、日期、浏览地区及随机设备标识，用于平台访问趋势和留存统计。登录时统计去重账号。关闭后停止发送，不影响其他服务。</view>
+ </view>
  <view class="section-card"><view class="section-title">公开范围</view><view class="notice">个人简介与所在城市仅在本账号资料页使用，不自动生成公开主页或地图点位。发布内容和联系方式继续按原有审核与联系授权规则展示。</view></view>
  <view class="section-card"><view class="section-title">黑名单</view><view class="notice">已屏蔽的用户无法再向你发起联系申请。</view>
   <button wx:if="{{!hasSession}}" class="btn light" bindtap="openBlockedUsers">登录管理黑名单</button>
@@ -32,7 +35,7 @@
  <view class="section-card"><view class="section-title">联系与通知偏好</view><view class="settings-row"><view><text class="settings-label">接收新的联系申请</text><text class="notice">关闭不影响处理已有申请</text></view><switch color="{{themeColor}}" disabled="{{settingsBusy}}" checked="{{preferences.allowContacts}}" data-field="allowContacts" bindchange="changePreference" aria-label="接收新的联系申请"/></view>
  <view class="settings-row"><view><text class="settings-label">显示通知摘要</text><text class="notice">关闭后，服务器隐藏站内通知标题与摘要</text></view><switch color="{{themeColor}}" disabled="{{settingsBusy}}" checked="{{preferences.notificationPreview}}" data-field="notificationPreview" bindchange="changePreference" aria-label="显示通知摘要"/></view>
  <view class="settings-row"><view><text class="settings-label">预约与审核通知</text><text class="notice">保留必要的站内业务通知，暂不支持单独关闭</text></view></view>
- <view class="settings-row"><view><text class="settings-label">微信订阅提醒</text><text class="notice">暂未接通，不会自动申请微信订阅授权</text></view><text class="center-subtitle">未开放</text></view>
+ <view class="settings-row"><view><text class="settings-label">微信订阅提醒</text><text class="notice">模板开放后，可在消息页主动订阅下一次提醒</text></view><button class="center-link" bindtap="goMessages">前往消息</button></view>
  <button class="btn" loading="{{settingsBusy}}" disabled="{{settingsBusy||!preferencesReady}}" bindtap="savePreferences">保存通知设置</button></view>
  </block>
 <block wx:elif="{{settingsSection==='data'}}">

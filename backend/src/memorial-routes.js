@@ -88,7 +88,7 @@ async function memorialRoutes({
     }
   }
   if (p === "/api/v1/memorial/policy" && m === "GET")
-    return send(200, policy.document());
+    return send(200, (await repo.currentMemorialNotice?.()) || policy.document());
   if (p === "/api/v1/memorial/halls" && m === "GET") {
     publicAccess();
     const q = (url.searchParams.get("q") || "").trim();

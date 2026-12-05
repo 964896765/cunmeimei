@@ -12,7 +12,7 @@ function fingerprint(d){return JSON.stringify([d.kind,d.title,d.detail,d.price,d
 Page({
  data:{publicationConsent:null,consentRevision:0,contactSettings:{publicPhone:false,allowMessages:true,phoneConsent:false},trust:{},loading:true,loadFailed:false,showForm:false,kind:'used',projectName:'信息',breadcrumb:'',title:'',detail:'',price:'',amount:'',district:'',districts:[],attributes:{},photos:[],photoCount:0,canAddPhoto:true,clientKey:'',agreed:false,preview:false,error:'',submitting:false,uploading:false,saving:false,previewFields:[],previewFieldCount:0,publisherName:'',scopeRequired:false,showExitDialog:false,fromDraft:false,draftError:'',publishCityOpen:false,publishCityName:'',administrativeDistricts:[],publishDistrictName:'',focusedField:'',online:api.online()},
  async onLoad(options){this._options=options||{};this._openedFromDraft=['local','account'].includes(this._options.restore);this._sessionImageIds=new Set();await this.initialize();},
- onShow(){require('../../utils/theme').apply(this);if(this._draftOwner)api.request('GET','/api/v1/me/trust',null,true,this._draftOwner).then(trust=>{if(this.active())this.setData({trust});}).catch(()=>{});if(this._draftOwner&&owner()!==this._draftOwner){this._suspended=true;this.setData({error:'账号已切换，请返回后重新打开表单。',showForm:false});}},
+ onShow(){require('../../utils/visit-tracking').record('pages/publish-form/index');require('../../utils/theme').apply(this);if(this._draftOwner)api.request('GET','/api/v1/me/trust',null,true,this._draftOwner).then(trust=>{if(this.active())this.setData({trust});}).catch(()=>{});if(this._draftOwner&&owner()!==this._draftOwner){this._suspended=true;this.setData({error:'账号已切换，请返回后重新打开表单。',showForm:false});}},
  onHide(){this._recovery?.flush();},
  onUnload(){this._recovery?.dispose();this._disposed=true;},
  recovery(){
@@ -44,9 +44,17 @@ Page({
     this.setData({kind,attributes,showForm:true,clientKey:'pub_'+Date.now()+'_'+Math.random().toString(36).slice(2),district:config.areas?.length===1?config.areas[0]:''});
     this.syncFormContext();this.markClean();
    }
-   if(this.active()&&this.data.showForm)this.updatePublishHold(config);
+   if(this.active()&&this.data.showForm){this.updatePublishHold(config);await this.loadMaterialRule();}
   }catch(e){if(!this._disposed)this.setData({error:e.message,loadFailed:!this.data.showForm});}
   finally{if(!this._disposed)this.setData({loading:false});}
+ },
+ async loadMaterialRule(){
+  const id=this.data.attributes.categoryId;
+  if(!id||!api.online())return;
+  try{
+   const result=await api.request('GET','/api/v1/material-rule?project='+encodeURIComponent(id));
+   if(this.active()&&id===this.data.attributes.categoryId)this.setData({materialRule:result.item,materialRuleError:''});
+  }catch(error){if(this.active()&&id===this.data.attributes.categoryId)this.setData({materialRuleError:error.message});}
  },
  updatePublishHold(config){
   const id=this.data.attributes.categoryId;
@@ -173,7 +181,7 @@ Page({
     }
    }catch{/* The server committed; local cleanup failure must not turn it into a failed submission. */}
    this.setData({showForm:false});wx.redirectTo({url:'/pages/my-posts/index'});
-  }catch(e){if(this.active()){require('../../utils/publication-consent').recover(this,e);this.setData({error:e.message});}}
+  }catch(e){if(this.active()){require('../../utils/publication-consent').recover(this,e);this.setData({error:e.message});if(e.code==='PROJECT_MATERIAL_REQUIRED')await this.loadMaterialRule();}}
   finally{if(this.active())this.setData({submitting:false});}
  }
 });

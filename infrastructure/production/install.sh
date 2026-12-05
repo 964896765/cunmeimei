@@ -526,7 +526,7 @@ test_api_public(){
 
 test_admin_public(){
  local path
- for path in admin admin/app.css admin/accounts.js admin/app.js admin/charity.js admin/control-center.js admin/home-content.js \
+ for path in admin admin/brand-butterfly.png admin/app.css admin/accounts.js admin/app.js admin/charity.js admin/control-center.js admin/home-content.js \
   admin/memorial.js admin/publication-records.js admin/review-dialog.js admin/workflows.js; do
   curl -fsS --max-time 8 -o /dev/null "https://$admin_host/$path" || return 1
  done
@@ -601,7 +601,8 @@ deploy_admin(){
  openssl x509 -in "$cert" -noout -checkhost "$admin_host" || fail 'Admin certificate has the wrong hostname'
  if [[ -e "$admin_conf" || -L "$admin_conf" ]]; then
   regular "$admin_conf" && { cmp -s "$admin_conf" "$managed_site" ||
-   cmp -s "$admin_conf" <(sed 's/|control-center//' "$managed_site"); } ||
+   cmp -s "$admin_conf" <(sed 's/brand-butterfly\\.png|//' "$managed_site") ||
+   cmp -s "$admin_conf" <(sed -e 's/brand-butterfly\\.png|//' -e 's/|control-center//' "$managed_site"); } ||
    fail 'An unmanaged admin Nginx configuration exists'
  fi
  id=$(release_id)

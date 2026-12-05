@@ -812,6 +812,7 @@ el('refresh').addEventListener('click',async()=>{
  finally{control.disabled=false;}
 });
 setupWorkspaceNavigation();
+refreshPlatformBrand();
 connected();
 el('merchant-qualification-scope')?.addEventListener('change',()=>loadMerchantRenewals());
 

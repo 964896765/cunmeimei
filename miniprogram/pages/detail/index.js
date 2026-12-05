@@ -30,7 +30,7 @@ Page({
   }
   this.pageOwner=owner;
  },
- onShow(){require('../../utils/theme').apply(this);if(require('../../utils/auth-intent').isReturning(this.route))return;if(this.itemId)return this.refresh();},
+ onShow(){require('../../utils/visit-tracking').record('pages/detail/index');require('../../utils/theme').apply(this);if(require('../../utils/auth-intent').isReturning(this.route))return;if(this.itemId)return this.refresh();},
  onUnload(){this.unloaded=true;this.refreshVersion=(this.refreshVersion||0)+1;},
  refresh(){
   this.syncOwner();const context=sessionKey();

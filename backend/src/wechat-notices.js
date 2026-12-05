@@ -40,10 +40,10 @@ function provider(config,fetcher=fetch){
   if(!r.ok)throw Error('WECHAT_SUBSCRIBE_HTTP');
   return r.json();
  }
- async function token(){
+ async function token(force=false){
   if(cache?.until>Date.now())return cache.value;
   if(!pending)pending=call('https://api.weixin.qq.com/cgi-bin/stable_token',{
-   grant_type:'client_credential',appid:config.appid,secret:config.secret,force_refresh:false,
+   grant_type:'client_credential',appid:config.appid,secret:config.secret,force_refresh:force,
   }).then(data=>{
    if(typeof data.access_token!=='string'||!data.access_token||!Number.isFinite(data.expires_in))throw Error('WECHAT_SUBSCRIBE_TOKEN');
    cache={value:data.access_token,until:Date.now()+Math.max(0,data.expires_in-120)*1000};
@@ -57,7 +57,7 @@ function provider(config,fetcher=fetch){
   const value=item.previewAllowed?statuses.get(item.body)||topics[item.topic].label:topics[item.topic].label;
   const data={[cfg.status]:{value}};
   if(cfg.time)data[cfg.time]={value:cfg.time.startsWith('date')?when.slice(0,10):when};
-  const access=await token();
+  const access=await token(item.forceTokenRefresh===true);
   const result=await call('https://api.weixin.qq.com/cgi-bin/message/subscribe/send?access_token='+encodeURIComponent(access),{
    touser:item.openid,template_id:cfg.template,page:'pages/messages/index?noticeId='+item.id,
    miniprogram_state:config.state,lang:'zh_CN',data,
@@ -69,9 +69,28 @@ function provider(config,fetcher=fetch){
 }
 
 function attach(repo,pool){
+ repo.wechatPolicy=async()=>(await pool.query('SELECT topic,enabled,revision FROM platform_wechat_policy ORDER BY topic')).rows;
+ repo.wechatDeliveryHistory=async offset=>(await pool.query(`SELECT topic,state,provider_code AS "providerCode",retry_count AS "retryCount",
+  claimed_at AS "claimedAt",finished_at AS "finishedAt" FROM wechat_notice_deliveries ORDER BY claimed_at DESC,notification_id LIMIT 21 OFFSET $1`,[offset])).rows;
+ repo.changeWechatPolicy=(input,session,config)=>transaction(pool,async c=>{
+  const {audit,plain,personal,changed}=require('./platform-governance');
+  await personal(c,session);
+  if(!Object.hasOwn(topics,input.topic)||typeof input.enabled!=='boolean'||input.enabled&&!config?.topics[input.topic])throw invalid();
+  const reason=plain(input.reason,500,8);
+  await c.query("SELECT pg_advisory_xact_lock(hashtext($1))",['wechat-policy:'+input.topic]);
+  const previous=(await c.query('SELECT topic,enabled,revision FROM platform_wechat_policy WHERE topic=$1',[input.topic])).rows[0];
+  if((previous?.revision||0)!==input.revision)throw changed();
+  const {rows:[item]}=await c.query(`INSERT INTO platform_wechat_policy(topic,enabled) VALUES($1,$2)
+   ON CONFLICT(topic) DO UPDATE SET enabled=EXCLUDED.enabled,revision=platform_wechat_policy.revision+1 RETURNING *`,[input.topic,input.enabled]);
+  if(!item.enabled)await c.query('DELETE FROM wechat_notice_grants WHERE topic=$1',[item.topic]);
+  await audit(c,session,'platform_wechat_policy_changed','wechat_subscription',{...item,reason});
+  return item;
+ });
+ repo.retryWechatNotice=async id=>(await pool.query("UPDATE wechat_notice_deliveries SET retry_count=1 WHERE notification_id=$1 AND state='sending' AND retry_count=0",[id])).rowCount===1;
  repo.wechatNoticeGrants=async uid=>(await pool.query(
   "SELECT topic,template_id FROM wechat_notice_grants WHERE user_id=$1 AND granted_at>now()-interval '30 days'",[uid])).rows;
  repo.grantWechatNotice=(uid,topic,template,openid)=>transaction(pool,async c=>{
+  if(!(await topicEnabled(c,topic)))throw invalid();
   await require('./account-lifecycle').activeAccount(c,uid);
   const owned=await c.query("SELECT 1 FROM app_identities WHERE user_id=$1 AND provider='wechat_miniapp' AND provider_id=$2",[uid,openid]);
   if(!owned.rowCount)throw new ApiError(403,'WECHAT_NOTICE_ACCOUNT_MISMATCH','请使用当前账号关联的微信订阅');
@@ -83,6 +102,7 @@ function attach(repo,pool){
  });
  repo.revokeWechatNotice=(uid,topic)=>pool.query('DELETE FROM wechat_notice_grants WHERE user_id=$1 AND topic=$2',[uid,topic]);
  repo.claimWechatNotices=(topic,template)=>transaction(pool,async c=>{
+  if(!(await topicEnabled(c,topic)))return [];
   const {kinds,messages,title}=topics[topic];
   const {rows}=await c.query(`SELECT g.user_id,identity.provider_id AS openid,n.id,n.created_at,n.body,
    coalesce(preferences.notification_preview,true) AS "previewAllowed"
@@ -118,8 +138,18 @@ function attach(repo,pool){
  });
 }
 
+async function topicEnabled(client,topic){
+ await client.query('SELECT pg_advisory_xact_lock_shared(hashtext($1))',['wechat-policy:'+topic]);
+ return (await client.query('SELECT enabled FROM platform_wechat_policy WHERE topic=$1',[topic])).rows[0]?.enabled!==false;
+}
+async function effective(repo,config){
+ if(!config||!repo.wechatPolicy)return config;
+ const disabled=new Set((await repo.wechatPolicy()).filter(x=>!x.enabled).map(x=>x.topic));
+ return {...config,topics:Object.fromEntries(Object.entries(config.topics).filter(([topic])=>!disabled.has(topic)))};
+}
 async function available(repo,userId,config){
  if(!config||!repo.wechatNoticeGrants)return [];
+ config=await effective(repo,config);
  const grants=await repo.wechatNoticeGrants(userId);
  return Object.entries(config.topics).map(([topic,item])=>({
   topic,label:topics[topic].label,templateId:item.template,
@@ -129,11 +159,17 @@ async function available(repo,userId,config){
 
 function createDeliveryJob(repo,config,send=provider(config)){
  return async()=>{
-  for(const [topic,{template}] of Object.entries(config.topics)){
+  for(const [topic,{template}] of Object.entries((await effective(repo,config)).topics)){
    const items=await repo.claimWechatNotices(topic,template);
    await Promise.all(items.map(async item=>{
     let result;
-    try{result=await send(item);}catch{result={state:'unknown',code:null};}
+    try{
+     result=await send(item);
+     if(result.state==='rejected'&&[40001,40014,42001].includes(result.code)&&
+      (await effective(repo,config)).topics[topic]&&await repo.retryWechatNotice?.(item.id)){
+      result=await send({...item,forceTokenRefresh:true});
+     }
+    }catch{result={state:'unknown',code:null};}
     await repo.finishWechatNotice(item.id,result);
    }));
   }
@@ -155,7 +191,7 @@ async function routes({p,m,req,res,user,body,json,repo,config,authenticate,limit
  if(m==='DELETE'&&repo.revokeWechatNotice){
   await repo.revokeWechatNotice(uid,topic);json(res,200,{ok:true});return true;
  }
- const cfg=config?.topics[topic];
+ const cfg=(await effective(repo,config))?.topics[topic];
  if(!cfg||!repo.grantWechatNotice)throw new ApiError(503,'WECHAT_NOTICE_UNAVAILABLE','微信订阅暂未开放');
  if(input.accepted!==true||input.templateId!==cfg.template)throw invalid();
  limit(req,'wechat-subscription');
@@ -164,4 +200,4 @@ async function routes({p,m,req,res,user,body,json,repo,config,authenticate,limit
  json(res,200,{ok:true});return true;
 }
 
-module.exports={attach,available,configuration,createDeliveryJob,provider,routes};
+module.exports={topics,attach,available,configuration,createDeliveryJob,provider,routes};

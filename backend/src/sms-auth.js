@@ -11,7 +11,7 @@ const number = value => {
   return value;
 };
 
-function createSmsAuth({ repo, send, pepper, phoneKey, legalDocs, wechatAuthenticate, enabled, budget, allowAccountPhone = false }) {
+function createSmsAuth({ repo, send, pepper, phoneKey, legalDocs, currentLegal=()=>legalDocs, wechatAuthenticate, enabled, budget, allowAccountPhone = false }) {
   const secret = Buffer.from(pepper || '', 'base64');
   if (!enabled || typeof send !== 'function' || secret.length !== 32 || !repo.reserveSms || !repo.completeSmsSignIn
       || Buffer.from(phoneKey || '', 'base64').length !== 32 || !legalDocs.configured) return null;
@@ -25,8 +25,7 @@ function createSmsAuth({ repo, send, pepper, phoneKey, legalDocs, wechatAuthenti
     if (typeof input.deviceId !== 'string' || !/^[\w-]{24,96}$/.test(input.deviceId)) {
       fail(400,'SMS_DEVICE_INVALID','验证环境未就绪，请重新打开页面');
     }
-    if (input.purpose === 'signin') consent(input, legalDocs);
-    else if (input.phoneConsent !== true) fail(400,'SMS_CONSENT_REQUIRED','请先确认手机号验证说明');
+    if (input.purpose !== 'signin' && input.phoneConsent !== true) fail(400,'SMS_CONSENT_REQUIRED','请先确认手机号验证说明');
     return {
       purpose: input.purpose, phone: digest('phone', number(input.phone)),
       device: digest('device', input.deviceId), network: digest('network', address),
@@ -45,7 +44,7 @@ function createSmsAuth({ repo, send, pepper, phoneKey, legalDocs, wechatAuthenti
 
   async function wechatIdentity(input) {
     if (input.purpose !== 'signin') return '';
-    consent(input, legalDocs);
+    consent(input, await currentLegal());
     number(input.phone);
     return wechatAuthenticate(text(input.wechatCode,512,4));
   }
@@ -80,7 +79,7 @@ function createSmsAuth({ repo, send, pepper, phoneKey, legalDocs, wechatAuthenti
     }
     const result = await repo.consumeSms(checks, async (client,expectedPhoneRevision) => {
       if (input.purpose === 'signin') {
-        return repo.completeSmsSignIn(client, openid, input.phone, consent(input, legalDocs),expectedPhoneRevision);
+        return repo.completeSmsSignIn(client, openid, input.phone, consent(input, await currentLegal()),expectedPhoneRevision);
       }
       await repo.completeSmsBind(client, session, input.phone, input.previous?.phone,expectedPhoneRevision);
       return { ok: true };

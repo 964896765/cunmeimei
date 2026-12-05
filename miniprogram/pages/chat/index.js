@@ -14,7 +14,7 @@ Page({
 
  data:{historyHasMore:false,historyCursor:'',historyLoading:false,historyError:'',layoutStyle:'',chatScrollAnchor:'',id:'',chat:null,messages:[],draft:'',loading:false,sending:false,error:'',sendError:'',warning:'',hasSession:false,permissionsReady:false,safetyBusy:false,reportBusy:false,reportDraft:'',reportError:'',reportReceipt:''},
  onLoad(q){const id=q.id||'';this.setData({id});if(!/^[0-9a-f-]{36}$/i.test(id))this.setData({error:'会话标识无效，演示记录不会当作真实聊天发送。'});},
- onShow(){pageLayout.show(this,{keyboard:true,tabBar:false});this._visible=true;require('../../utils/theme').apply(this);this.refresh();clearInterval(this._timer);this._timer=setInterval(()=>{if(this._visible&&!this.data.sending)this.refresh(true);},8000);},
+ onShow(){require('../../utils/visit-tracking').record('pages/chat/index');pageLayout.show(this,{keyboard:true,tabBar:false});this._visible=true;require('../../utils/theme').apply(this);this.refresh();clearInterval(this._timer);this._timer=setInterval(()=>{if(this._visible&&!this.data.sending)this.refresh(true);},8000);},
  onHide(){pageLayout.hide(this);this._visible=false;clearInterval(this._timer);this._version=(this._version||0)+1;this._readPromise=null;},
  onUnload(){pageLayout.hide(this);this._disposed=true;clearInterval(this._timer);this._version=(this._version||0)+1;},
  valid(owner,id=this.data.id){return !this._disposed&&owner===ownerKey()&&id===this.data.id;},

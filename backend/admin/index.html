@@ -1,13 +1,13 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>青方睐村美美 · 综合管理平台</title><link rel="stylesheet" href="/admin/app.css"></head>
 <body>
-<main id="login" class="login-shell"><div class="login-brand"><div class="brand"><span class="brand-mark" aria-hidden="true">村</span><div><strong>青方睐村美美</strong><span>综合管理平台</span></div></div><div class="login-brand-copy"><h1>村美美综合管理平台</h1><p>襄阳市平台管理</p></div></div><section class="login-panel" aria-labelledby="login-heading"><h2 id="login-heading">管理员登录</h2><form id="login-form">
+<main id="login" class="login-shell"><div class="login-brand"><div class="brand"><img class="brand-mark" src="/admin/brand-butterfly.png" alt=""><div><strong data-brand-name>青方睐村美美</strong><span data-brand-subtitle>综合管理平台</span></div></div><div class="login-brand-copy"><h1 data-brand-heading>村美美综合管理平台</h1><p>襄阳市平台管理</p></div></div><section class="login-panel" aria-labelledby="login-heading"><h2 id="login-heading">管理员登录</h2><form id="login-form">
   <div id="personal-login"><label for="admin-username">管理员账号</label><input id="admin-username" autocomplete="username" maxlength="48" required></div>
   <div id="legacy-login" hidden><label for="admin-role">本地开发角色</label><select id="admin-role"><option value="operator">运营审核</option><option value="superadmin">平台超级管理员</option><option value="verifier">业务资质核验</option></select></div>
   <label for="password">密码</label><input id="password" type="password" autocomplete="current-password" maxlength="128" required><button id="login-submit" type="submit">登录后台</button>
  </form></section></main>
 <div id="dashboard" class="admin-layout" hidden>
- <aside id="workspace-sidebar" class="sidebar"><div class="brand"><span class="brand-mark" aria-hidden="true">村</span><div><strong>青方睐村美美</strong><span>综合管理平台</span></div></div><nav class="admin-nav" aria-label="后台功能">
+ <aside id="workspace-sidebar" class="sidebar"><div class="brand"><img class="brand-mark" src="/admin/brand-butterfly.png" alt=""><div><strong data-brand-name>青方睐村美美</strong><span data-brand-subtitle>综合管理平台</span></div></div><nav class="admin-nav" aria-label="后台功能">
   <a href="#platform-home" data-workspace-group="desk" aria-label="首页" title="首页" hidden><span class="nav-icon" data-icon="dashboard" aria-hidden="true"></span><span class="nav-link-label">首页</span></a>
   <a href="#trust-users" data-workspace-group="users" aria-label="用户管理" title="用户管理" hidden><span class="nav-icon" data-icon="person" aria-hidden="true"></span><span class="nav-link-label">用户管理</span></a>
   <a href="#merchant-intake" data-workspace-group="merchants" aria-label="商家管理" title="商家管理" hidden><span class="nav-icon" data-icon="store" aria-hidden="true"></span><span class="nav-link-label">商家管理</span></a>
@@ -59,6 +59,12 @@
   <a id="system-status-nav" href="#system-status" data-workspace-parent="system" data-workspace-link="system-status" data-permissions="system" hidden><span class="nav-link-label">系统状态</span></a>
   <a id="trust-audit-nav" href="#trust-audit" data-workspace-parent="system" data-workspace-link="trust-audit" data-permissions="operations" hidden><span class="nav-link-label">操作日志</span></a>
   <a href="#system-audit" data-workspace-parent="system" data-workspace-link="system-audit" data-permissions="personal system" hidden>后台操作记录</a>
+  <a href="#governance-brand" data-workspace-parent="business" data-workspace-link="governance-brand" data-permissions="accounts" hidden>品牌配置</a>
+  <a href="#governance-agreements" data-workspace-parent="business" data-workspace-link="governance-agreements" data-permissions="accounts" hidden>协议管理</a>
+  <a href="#governance-materials" data-workspace-parent="review" data-workspace-link="governance-materials" data-permissions="accounts" hidden>材料规则</a>
+  <a href="#governance-wechat" data-workspace-parent="messages" data-workspace-link="governance-wechat" data-permissions="accounts" hidden>微信订阅</a>
+  <a href="#governance-visits" data-workspace-parent="analytics" data-workspace-link="governance-visits" data-permissions="analytics" hidden>访问统计</a>
+  <a href="#governance-alerts" data-workspace-parent="system" data-workspace-link="governance-alerts" data-permissions="accounts" hidden>告警投递</a>
   <a id="admin-accounts-nav" href="#admin-accounts" data-workspace-parent="system" data-workspace-link="admin-accounts" data-permissions="accounts" hidden><span class="nav-link-label">管理员账号</span></a>
  </nav>
 <section class="workspace-panel" data-workspace="platform-home">
@@ -248,6 +254,12 @@
  <header class="page-intro workbench-intro"><div><h1 tabindex="-1">系统状态</h1><p>数据库、定时任务与第三方接入条件。</p></div><button id="system-refresh" class="secondary" type="button">重新检查</button></header>
  <div id="system-result" aria-live="polite"></div>
 </section>
+<section class="workspace-panel" data-workspace="governance-brand" hidden><header class="queue-header"><h2>品牌配置</h2></header><div id="governance-brand-body" aria-live="polite"></div></section>
+<section class="workspace-panel" data-workspace="governance-agreements" hidden><header class="queue-header"><h2>协议管理</h2></header><div id="governance-agreements-body" aria-live="polite"></div></section>
+<section class="workspace-panel" data-workspace="governance-materials" hidden><header class="queue-header"><h2>材料规则</h2></header><div id="governance-materials-body" aria-live="polite"></div></section>
+<section class="workspace-panel" data-workspace="governance-wechat" hidden><header class="queue-header"><h2>微信订阅</h2></header><div id="governance-wechat-body" aria-live="polite"></div></section>
+<section class="workspace-panel" data-workspace="governance-visits" hidden><header class="queue-header"><h2>访问统计</h2></header><div id="governance-visits-body" aria-live="polite"></div></section>
+<section class="workspace-panel" data-workspace="governance-alerts" hidden><header class="queue-header"><h2>告警投递</h2></header><div id="governance-alerts-body" aria-live="polite"></div></section>
 <section class="workspace-panel" data-workspace="admin-accounts" hidden>
  <header class="page-intro"><h1 tabindex="-1">管理员账号</h1><p>维护个人管理员账号与权限。</p></header>
  <details class="card" id="admin-accounts" hidden><summary>管理员账号</summary><div id="admin-accounts-body"></div></details>

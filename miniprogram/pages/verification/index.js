@@ -3,7 +3,7 @@ const api=require('../../utils/api'),tabs=require('../../utils/tab-bar');
 Page({
  data:{loading:true,busy:false,error:'',status:{},projectName:'',hasProject:false,permissionResume:false,purpose:'',smsMode:'',actions:[],appeals:[]},
  onLoad(q){this._permissionResume=q.resume==='permission';this.setData({permissionResume:this._permissionResume,purpose:require('../../utils/auth-intent').phoneReason()});this._categoryId=q.categoryId||'';const project=require('../../utils/classification').find(this._categoryId);if(project)this.setData({projectName:project.name,hasProject:true});},
- onShow(){
+ onShow(){require('../../utils/visit-tracking').record('pages/verification/index');
   this._disposed=false;
   if(this._owner&&this._owner!==tabs.context())this.setData({status:{},smsMode:''});
   require('../../utils/theme').apply(this);this.refresh();

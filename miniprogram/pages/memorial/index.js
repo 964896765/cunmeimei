@@ -73,7 +73,7 @@ Page({
       this.setData({ mode: "portal" });
     }
   },
-  onShow() {
+  onShow() {require('../../utils/visit-tracking').record('pages/memorial/index');
     this.disposed = false;
     this.version = (this.version || 0) + 1;
     require("../../utils/theme").apply(this);
@@ -106,7 +106,7 @@ Page({
       });
     }
     this.owner = uid;
-    if (this.formLoaded && this.data.mode === "form") return;
+    if (this.formLoaded && this.data.mode === "form") return this.loadPolicy();
     return this.load();
   },
   onAuthResumed() {
@@ -213,6 +213,7 @@ Page({
           });
           this.formLoaded = true;
           this.clean = JSON.stringify(this.data.form);
+          await this.loadPolicy();
           if (hall.portrait_image_id) {
             const portrait = await api.privateImage(hall.portrait_image_id);
             if (flow.alive(this, this.owner, version))
@@ -561,8 +562,10 @@ Page({
       return result.result;
     } catch (error) {
       if (!this.disposed) {
-        if (error.code === "MEMORIAL_CONSENT_REQUIRED")
-          this.setData({ agreed: false });
+        if (error.code === "MEMORIAL_CONSENT_REQUIRED") {
+          this.setData({ agreed: false, noticeVersion: "" });
+          await this.loadPolicy();
+        }
         this.setData({ error: error.message, pending: flow.pending(this) });
       }
       return null;
@@ -655,6 +658,18 @@ Page({
       await this.load();
     }
   },
+  async loadPolicy() {
+    const version=this.version;
+    try {
+      const document=await api.request("GET","/api/v1/memorial/policy");
+      if (!this.disposed && version === this.version && document.version !== this.data.noticeVersion)
+        this.setData({noticeVersion:document.version,agreed:false,policyError:""});
+      else if(!this.disposed && version === this.version)this.setData({policyError:""});
+    } catch(error) {
+      if (!this.disposed && version === this.version)
+        this.setData({noticeVersion:"",agreed:false,policyError:error.message});
+    }
+  },
   consentChanged(event) {
     this.setData({ agreed: event.detail.value.includes("agree") });
   },
@@ -667,7 +682,7 @@ Page({
   async submit() {
     const hall = this.data.hall;
     if (!hall || this.data.busy) return;
-    if (!this.data.agreed || JSON.stringify(this.data.form) !== this.clean) {
+    if (!this.data.noticeVersion || !this.data.agreed || JSON.stringify(this.data.form) !== this.clean) {
       this.setData({ error: "请先保存资料，并确认授权及本次公开范围。" });
       return;
     }
@@ -678,7 +693,7 @@ Page({
         revision: hall.revision,
         consent: {
           accepted: true,
-          version: policy.noticeVersion,
+          version: this.data.noticeVersion,
           publicRequested: this.data.publicRequested,
         },
       },

@@ -36,7 +36,7 @@ Page({
    Number(opts.sourceRadius)>0||opts.sourceSort==='distance'?'已带入发现页筛选，距离条件改为按地图视野查询。':'';
   this.setData({type,pinChannel:spatial,spatial,channelName:channelName(type),refinements:selected,q:useMapChannel?'':scope.q,categoryId:useMapChannel?'':categoryInChannel(scope.categoryId,type),filterOptions:filterChoices(type,spatial),filters:value,filterCount:countFilters(value,selected),scopeNotice});
  },
- onShow(){
+ onShow(){require('../../utils/visit-tracking').record('pages/map/index');
   this.visible=true;
   require('../../utils/theme').apply(this);
   if(this.chooseCityAfterSearch){

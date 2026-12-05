@@ -8,7 +8,7 @@ Page({
   this.returnToPrevious=opts.returnTo==='previous';
   this.setData({profileOnly:opts.purpose==='profile'});
  },
- onShow(){
+ onShow(){require('../../utils/visit-tracking').record('pages/regions/index');
   require('../../utils/theme').apply(this);
   this.setData({selectedDistrict:context.current().districtCode});
  },

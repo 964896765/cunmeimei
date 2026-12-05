@@ -1,5 +1,5 @@
 <view class="theme-root home-page {{pageCompact?'home-compact':''}} {{themeClass}}" style="{{themeStyle}};{{layoutStyle}}">
- <page-header id="navigation-header" title="青方睐村美美" collapsed="{{pageCompact}}" bind:measure="headerMeasured" logo-src="/assets/brand-butterfly-transparent.png" subtitle="同城生活 · 便民服务 · 信息发布" align="start" brand-height="{{48}}" large-text="{{displayPreferences.largeText}}"/>
+ <page-header id="navigation-header" title="{{brandName}}" collapsed="{{pageCompact}}" bind:measure="headerMeasured" logo-src="{{brandLogo}}" subtitle="同城生活 · 便民服务 · 信息发布" align="start" brand-height="{{48}}" large-text="{{displayPreferences.largeText}}"/>
  <view class="container portal-page">
   <view class="home-search-slot {{pageCompact?'is-compact pinned-surface':''}}">
    <view class="home-search-row">

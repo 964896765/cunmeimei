@@ -22,7 +22,7 @@ Page({
  data:{id:'',signedIn:false,loading:false,error:'',items:[],item:null,nextCursor:null,
   sourceLabels:sources.map(x=>x[1]),stateLabels:states.map(x=>x[1]),sourceIndex:0,stateIndex:0},
  onLoad(options={}){this.setData({id:options.id||''});},
- onShow(){
+ onShow(){require('../../utils/visit-tracking').record('pages/reports/index');
   require('../../utils/theme').apply(this);
   const key=context();
   if(this.account!==key)this.setData({items:[],item:null,nextCursor:null});

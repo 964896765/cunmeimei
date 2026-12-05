@@ -9,7 +9,7 @@ Page({
   this.memorialTheme=this.kind==='memorial';
   this.setData({title:titles[this.kind]});
  },
- onShow(){require('../../utils/theme').apply(this);return this.load();},
+ onShow(){require('../../utils/visit-tracking').record('pages/legal/index');require('../../utils/theme').apply(this);return this.load();},
  onUnload(){this.disposed=true;},
  async load(){
   this.setData({loading:true,error:''});

@@ -673,9 +673,10 @@ async function loadPlatformOverview(){
  overviewChartObserver?.disconnect();
  const root=el('platform-overview'),session=csrf,version=++overviewGeneration;
  workspaceNotice(root,'正在读取平台数据…');
- const [analytics,queue,system]=await Promise.allSettled([
+ const [analytics,queue,system,visits]=await Promise.allSettled([
   canAdmin('analytics')?api('/admin/api/analytics?days=7'):null,api('/admin/api/workbench?size=1'),
-  canAdmin('system')?api('/admin/api/system/status'):null
+  canAdmin('system')?api('/admin/api/system/status'):null,
+  canAdmin('analytics')?api('/admin/api/governance/visits?overview=1'):null
  ]);
  if(csrf!==session||version!==overviewGeneration)return;
  const cards=cell('section','','metric-strip platform-metrics'),stats=analytics.value,tasks=queue.value;
@@ -683,7 +684,8 @@ async function loadPlatformOverview(){
   ['注册用户',stats?.registeredUsers,'trust-users'],['有效商家',stats?.verifiedMerchants,'merchant-intake'],
   ['发布信息',stats?.publishedPublications,'information-records'],['近7日预约',stats?.bookings,'booking-records'],
   ['待处理事项',tasks?.summary.count,'audit-center'],['高风险',tasks?.summary.high,'audit-center'],
-  ['公益项目',stats?.charity?.projects,'charity-console'],['已提交纪念馆',stats?.memorial?.submitted,'memorial-register']
+  ['公益项目',stats?.charity?.projects,'charity-console'],['已提交纪念馆',stats?.memorial?.submitted,'memorial-register'],
+  ['近7日页面访问',visits.value?.pv,'governance-visits'],['近7日独立访客',visits.value?.uv,'governance-visits']
  ];
  for(const [label,value,target] of values){
   const permitted=!!document.querySelector('[data-workspace-link="'+target+'"]:not([hidden])');
@@ -767,7 +769,8 @@ function drawPlatformTrend(canvas,rows,series){
   ctx.fillStyle='#646972';ctx.textAlign='right';ctx.fillText(i*step,padding.left-7,y);
  }
  ctx.textAlign='center';
- rows.forEach((row,i)=>ctx.fillText(row.date.slice(5),time(i),bottom+16));
+ const interval=Math.ceil(rows.length/8);
+ rows.forEach((row,i)=>{if(i%interval===0)ctx.fillText((row.date||row.day).slice(5),time(i),bottom+16);});
  for(const [,key,color] of series){
   ctx.strokeStyle=color;ctx.lineWidth=2;ctx.beginPath();
   rows.forEach((row,i)=>{
@@ -819,6 +822,7 @@ function loadPlatformAudit(){
 }
 let platformRecordSelection;
 function loadPlatformWorkspace(key){
+ if(key.startsWith('governance-'))return loadGovernance(key.slice(11));
  if(key==='platform-home')return loadPlatformOverview();
  if(key==='platform-settings')return loadPlatformSettings();
  if(key==='message-overview')return loadMessageOverview();
@@ -955,4 +959,218 @@ function openPlatformSearch(){
  });
  dialog.addEventListener('close',()=>{request?.abort();dialog.remove();previous?.focus();});
  document.body.append(dialog);dialog.showModal();query.focus();
+}
+
+const governancePath='/admin/api/governance/';
+const governanceDelivery={pending:'待投递',sending:'发送中',sent:'渠道已接受',rejected:'拒绝或已取消',unknown:'结果未知'};
+const governanceAgreements={terms:'用户协议',privacy:'隐私政策',publication:'发布须知',memorial:'纪念馆资料处理说明'};
+let governanceRead=0;
+async function refreshPlatformBrand(){
+ if(!document.querySelectorAll)return;
+ try{
+  const brand=await api('/admin/api/brand');
+  for(const node of document.querySelectorAll('[data-brand-name]'))node.textContent=brand.name;
+  for(const node of document.querySelectorAll('[data-brand-subtitle]'))node.textContent=brand.subtitle;
+  for(const node of document.querySelectorAll('[data-brand-heading]'))node.textContent=brand.name+brand.subtitle;
+  for(const logo of document.querySelectorAll('.brand-mark'))logo.src=brand.customLogo?'/admin/api/brand/logo?v='+brand.revision:'/admin/brand-butterfly.png';
+ }catch{}
+}
+function policyEditor(root,label,save){
+ const form=cell('form','','editor-form'),submit=cell('button',label);
+ submit.type='submit';
+ root.append(form);
+ form.addEventListener('submit',async event=>{
+  event.preventDefault();
+  if(submit.disabled)return;
+  submit.disabled=true;
+  try{await save();}catch(error){notify(error.message);}finally{submit.disabled=false;}
+ });
+ return {form,submit};
+}
+function policyField(form,label,type,value,max){
+ const input=cell(type==='textarea'?'textarea':'input');
+ if(type!=='textarea')input.type=type;
+ if(type==='checkbox')input.checked=value===true;
+ else input.value=value??'';
+ if(max)input.maxLength=max;
+ return accountField(form,label,input);
+}
+function policySelect(form,label,options,selected){
+ const input=cell('select');
+ for(const [value,name] of options)input.append(new Option(name,value));
+ input.value=selected;
+ return accountField(form,label,input);
+}
+function policyTable(root,headers,rows,empty='暂无记录'){
+ if(!rows.length){root.append(cell('p',empty,'muted'));return;}
+ const wrap=cell('div','','governance-table'),table=cell('table'),head=cell('thead'),title=cell('tr'),body=cell('tbody');
+ for(const label of headers){const th=cell('th',label);th.scope='col';title.append(th);}
+ head.append(title);
+ for(const values of rows){
+  const tr=cell('tr');
+  for(const value of values){const td=cell('td');if(value instanceof Node)td.append(value);else td.textContent=value??'—';tr.append(td);}
+  body.append(tr);
+ }
+ table.append(head,body);wrap.append(table);root.append(wrap);
+}
+async function loadGovernance(kind,state={}){
+ const root=el('governance-'+kind+'-body'),session=csrf,seq=++governanceRead;
+ const live=()=>session===csrf&&seq===governanceRead;
+ const reload=next=>loadGovernance(kind,{...state,...next});
+ const page=state.page||1,params=new URLSearchParams({page});
+ if(kind==='agreements')params.set('kind',state.agreement||'terms');
+ if(kind==='materials'){if(state.project)params.set('project',state.project);else params.set('q',state.q||'');}
+ if(kind==='visits')for(const key of ['days','route','region'])if(state[key])params.set(key,state[key]);
+ const path=governancePath+kind;
+ root.replaceChildren(cell('p','正在读取…','muted'));
+ try{
+  const data=await api(path+'?'+params);
+  if(!live())return;
+  root.replaceChildren();
+  const save=async value=>{
+   await api(path,'POST',value);
+   if(!live())return;
+   notify('已保存');
+   if(kind==='brand')await refreshPlatformBrand();
+   await reload();
+  };
+  if(kind==='brand')drawBrandPolicy(root,data,save);
+  if(kind==='agreements')drawLegalPolicy(root,data,state.agreement||'terms',page,reload,save);
+  if(kind==='materials')drawMaterialPolicy(root,data,state,page,reload,save);
+  if(kind==='wechat')drawWechatPolicy(root,data,page,reload,save);
+  if(kind==='alerts')drawAlertPolicy(root,data,page,reload,save);
+  if(kind==='visits')drawVisitReport(root,data,state,reload);
+ }catch(error){if(live())workspaceNotice(root,error.message,()=>reload());}
+}
+function drawBrandPolicy(root,data,save){
+ let name,subtitle,logo,reset;
+ const {form,submit}=policyEditor(root,'保存品牌配置',async()=>{
+  const file=logo.files[0];
+  if(file&&(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>19000))throw Error('请选择小于 19KB 的 PNG、JPEG 或 WebP。');
+  const image=file?await new Promise((resolve,reject)=>{
+   const reader=new FileReader();
+   reader.onload=()=>resolve(reader.result);
+   reader.onerror=()=>reject(Error('读取图标失败'));
+   reader.readAsDataURL(file);
+  }):undefined;
+  await save({name:name.value,subtitle:subtitle.value,revision:data.revision,logo:image,resetLogo:reset.checked});
+ });
+ const preview=cell('img');preview.className='brand-mark';preview.alt='当前品牌图标';
+ preview.src=data.customLogo?'/admin/api/brand/logo?v='+data.revision:'/admin/brand-butterfly.png';
+ const previewRow=cell('div','','brand-preview');previewRow.append(preview,cell('span','当前图标','muted'));
+ form.append(previewRow);
+ name=policyField(form,'平台名称','text',data.name,40);name.required=true;
+ subtitle=policyField(form,'后台副标题','text',data.subtitle,60);subtitle.required=true;
+ logo=policyField(form,'替换图标（最多 19KB）','file');logo.accept='image/png,image/jpeg,image/webp';
+ reset=policyField(form,'恢复默认蝴蝶标识','checkbox',false);
+ form.append(submit);
+}
+function drawLegalPolicy(root,data,kind,page,reload,save){
+ const tabs=cell('div','','workspace-tabs');
+ tabs.setAttribute('aria-label','协议类型');
+ for(const [key,label] of Object.entries(governanceAgreements)){
+  const item=button(label,()=>reload({agreement:key,page:1}));item.setAttribute('aria-pressed',String(kind===key));tabs.append(item);
+ }
+ root.append(tabs,cell('p','生效版本 '+data.active.version,'muted'));
+ let content,reason,confirmed;
+ const {form,submit}=policyEditor(root,'确认并发布新版本',()=>save({kind,expectedVersion:data.active.version,
+  content:content.value,reason:reason.value,confirmed:confirmed.checked}));
+ content=policyField(form,'协议正文','textarea',data.active.content);
+ content.required=true;content.rows=12;
+ reason=policyField(form,'发布依据','text','',500);reason.required=true;reason.minLength=8;
+ confirmed=policyField(form,'我已核准正文、适用范围和生效条件','checkbox',false);confirmed.required=true;
+ form.append(submit);
+ root.append(cell('h3','历史版本'));
+ const entries=data.items.map(item=>{
+  const detail=cell('details');detail.append(cell('summary','查看正文'),cell('pre',item.content,'governance-document'));
+  detail.append(button('复制到编辑框',()=>{content.value=item.content;content.focus();}));
+  return [item.version,shortDate(item.publishedAt),item.actor,item.reason,detail];
+ });
+ policyTable(root,['版本','发布时间','管理员','发布依据','正文'],entries);
+ followupPages(root,page,data.hasMore,p=>reload({page:p}));
+ root.append(cell('h3','确认记录汇总'));
+ policyTable(root,['版本','确认次数','最近确认'],data.confirmations.map(x=>[x.version,x.count,shortDate(x.lastAt)]));
+}
+function drawMaterialPolicy(root,data,state,page,reload,save){
+ if(data.project){
+  root.append(button('返回分类检索',()=>reload({project:''})),cell('h3',[data.project.category,data.project.group,data.project.name].join(' · ')));
+  let conditions,materials,required,reason;
+  const item=data.item||{};
+  const {form,submit}=policyEditor(root,'保存材料规则',()=>save({projectId:data.project.id,revision:item.revision||0,
+   conditions:conditions.value,materials:materials.value,requireEvidence:required.checked,reason:reason.value}));
+  conditions=policyField(form,'申请条件','textarea',item.conditions,1000);
+  materials=policyField(form,'所需材料与提交方式','textarea',item.materials,1000);
+  required=policyField(form,'提交及通过审核前必须完成本项目专项资质核验','checkbox',item.requireEvidence);
+  reason=policyField(form,'变更依据','text','',500);reason.required=true;reason.minLength=8;
+  form.append(submit);
+  return;
+ }
+ let query;
+ const {form,submit}=policyEditor(root,'查询',()=>reload({q:query.value.trim(),page:1}));
+ form.className='task-filters';
+ query=policyField(form,'分类名称、行业、分组或编号','search',state.q,80);form.append(submit);
+ policyTable(root,['项目','行业','分组','操作'],data.items.map(x=>[x.name,x.category,x.group,button('材料规则',()=>reload({project:x.id}))]));
+ followupPages(root,page,data.hasMore,p=>reload({page:p}));
+}
+function drawWechatPolicy(root,data,page,reload,save){
+ root.append(cell('p','模板由微信审核并在服务端绑定。订阅需由用户确认，关闭后清除尚未使用的本地订阅授权。','muted'));
+ policyTable(root,['触发场景','绑定模板','状态','操作'],data.topics.map(x=>[x.label,x.templateId||'等待外部授权',
+  x.enabled?'已启用':'已停用',x.templateId?button(x.enabled?'停用':'启用',async()=>{
+   const reason=await adminPrompt('填写渠道状态变更依据（至少8字）');
+   if(reason)await save({topic:x.topic,enabled:!x.enabled,revision:x.revision,reason});
+  }):'—']));
+ root.append(cell('h3','投递记录'));
+ policyTable(root,['场景','投递状态','微信返回码','重试次数','发起时间','完成时间'],data.items.map(x=>[
+  data.topics.find(t=>t.topic===x.topic)?.label,governanceDelivery[x.state],x.providerCode,x.retryCount,shortDate(x.claimedAt),shortDate(x.finishedAt)
+ ]));
+ followupPages(root,page,data.hasMore,p=>reload({page:p}));
+}
+function drawAlertPolicy(root,data,page,reload,save){
+ root.append(cell('p',data.configured?'飞书机器人已配置':'飞书机器人待在服务器配置','muted'));
+ let enabled,minimum,reason;
+ const {form,submit}=policyEditor(root,'保存投递规则',()=>save({enabled:enabled.checked,minimum:minimum.value,
+  revision:data.policy.revision,reason:reason.value}));
+ enabled=policyField(form,'启用外部投递','checkbox',data.policy.enabled);
+ enabled.disabled=!data.configured&&!data.policy.enabled;
+ minimum=policySelect(form,'最低投递级别',[['warning','警告'],['critical','严重']],data.policy.minimum);
+ reason=policyField(form,'变更依据','text','',500);reason.required=true;reason.minLength=8;
+ form.append(submit);
+ root.append(cell('h3','投递和恢复记录'));
+ policyTable(root,['对象','级别','事件','投递状态','返回结果','发生时间','完成时间'],data.items.map(x=>[
+  x.job,x.severity==='critical'?'严重':'警告',x.event==='opened'?'触发':'恢复',governanceDelivery[x.delivery],
+  x.result,shortDate(x.createdAt),shortDate(x.finishedAt)
+ ]));
+ followupPages(root,page,data.hasMore,p=>reload({page:p}));
+}
+const visitNames={home:'首页',discover:'发现',publish:'发布',messages:'消息',me:'我的',regions:'地区选择',detail:'信息详情',
+ booking:'服务预约','my-posts':'我的发布','my-bookings':'我的预约',merchant:'商家入驻',chat:'联系会话',
+ 'merchant-services':'商家服务','merchant-bookings':'商家预约','merchant-team':'商家成员',search:'搜索',categories:'行业分类',
+ map:'地图','publish-form':'发布表单',drafts:'发布草稿',verification:'身份核验',information:'便民资讯',commerce:'权益与商业',
+ industry:'行业业务',login:'登录',legal:'协议',business:'业务办理',memorial:'悼念专区',reports:'举报与反馈',charity:'爱心传递'};
+const visitPageLabel=route=>visitNames[route.split('/').at(-2)]||'行业分类入口';
+function drawVisitReport(root,data,state,reload){
+ let days,route,region;
+ const {form,submit}=policyEditor(root,'查询',()=>reload({days:days.value,route:route.value,region:region.value}));
+ form.className='task-filters';
+ days=policySelect(form,'统计期间',[7,30,90,365].map(days=>[days,'最近 '+days+' 日']),state.days||30);
+ route=policySelect(form,'页面',[['','全部页面'],...data.filters.pages.map(x=>[x,visitPageLabel(x)])],state.route||'');
+ region=policySelect(form,'地区',[['','全部地区'],...data.filters.regions.map(x=>[x.code,x.name])],state.region||'');
+ form.append(submit);
+ root.append(cell('p','按北京时间统计已同意的访问。UV 按设备标识去重，活跃用户按已登录账号去重。','muted'));
+ const t=data.totals;
+ policyTable(root,['页面访问量（PV）','独立访客（UV）','活跃账号'],[[t.pv,t.uv,t.active]]);
+ root.append(cell('h3','访问趋势'));
+ if(data.trend.length){
+  const chart=cell('canvas','','platform-trend');chart.setAttribute('aria-label','访问统计趋势');
+  root.append(chart);drawPlatformTrend(chart,data.trend,[['浏览','pv','#81364d'],['访客','uv','#327374']]);
+ }
+ policyTable(root,['日期','PV','UV','活跃账号'],data.trend.map(x=>[x.day,x.pv,x.uv,x.active]),'当前条件下暂无访问数据');
+ root.append(cell('h3','页面访问'));
+ policyTable(root,['页面','PV','UV','活跃账号'],data.pages.map(x=>[visitPageLabel(x.page),x.pv,x.uv,x.active]));
+ root.append(cell('h3','地区分布'));
+ policyTable(root,['地区','PV','UV','活跃账号'],data.regions.map(x=>[x.label,x.pv,x.uv,x.active]));
+ root.append(cell('h3','次日留存'));
+ policyTable(root,['期内首访日期','首访设备','次日再次访问','次日留存率'],data.retention.map(x=>[
+  x.day,x.visitors,x.returned,(100*x.returned/x.visitors).toFixed(1)+'%'
+ ]));
 }

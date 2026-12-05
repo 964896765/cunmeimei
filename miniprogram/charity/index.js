@@ -149,7 +149,7 @@ Page({
  onLoad({tab,recordId}={}){
   if(['requests','donations','volunteer'].includes(tab)&&recordIdValid(recordId))this.recordTarget={tab,id:recordId.toLowerCase()};
  },
- onShow(){
+ onShow(){require('../utils/visit-tracking').record('charity/index');
   theme.apply(this);
   this.setData({charityStyle:charityPalette(theme.current())});
   this.syncAccount();

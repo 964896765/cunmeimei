@@ -34,13 +34,14 @@ function assertReview(rule, checks) {
 }
 
 async function persist(client, uid, row, consent, {kind='publication',contactSettings={}} = {}) {
- const accepted = notice.validate(consent);
+ const document=await require('./platform-governance').resolvePublication(client,true);
+ const accepted = notice.validate(consent,document);
  const content = snapshot(row,contactSettings);
  const media = (await client.query('SELECT id,content_sha256 AS hash FROM content_images WHERE id=ANY($1::uuid[]) ORDER BY id',[content.imageIds])).rows;
  content.media = media;
  const revision = row.revision || (await client.query('SELECT coalesce(max(content_revision),0)+1 AS revision FROM publication_confirmations WHERE publication_id=$1 AND target_kind=$2',[row.id,kind])).rows[0].revision;
  await client.query(`INSERT INTO publication_confirmations(user_id,publication_id,target_kind,content_revision,notice_version,notice_hash,notice_content,content_snapshot,content_hash,review_rule)
-  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,[uid,row.id,kind,revision,accepted.version,accepted.hash,notice.document().content,content,hash(content),reviewRule(row)]);
+  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,[uid,row.id,kind,revision,accepted.version,accepted.hash,document.content,content,hash(content),reviewRule(row)]);
 }
 
 function attach(repo,pool) {

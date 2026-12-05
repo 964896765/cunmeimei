@@ -20,7 +20,7 @@ Page({
    this.focus={kind,id:o.focusId.toLowerCase(),legacy:kind==='campaign'&&o.focusKind!=='campaign'};
   }
  },
- onShow(){
+ onShow(){require('../../utils/visit-tracking').record('pages/commerce/index');
   this.disposed=false;this.version=(this.version||0)+1;
   require('../../utils/theme').apply(this);
   const uid=flow.owner(),locked=!api.hasSession();

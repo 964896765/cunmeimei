@@ -9,7 +9,7 @@ Page({
   if(api.online()&&!/^[0-9a-f-]{36}$/i.test(this.serviceId)){this.setData({loadingItem:false,itemError:'服务标识无效，请返回重新选择。'});return;}
   return this.load();
  },
- onShow(){
+ onShow(){require('../../utils/visit-tracking').record('pages/booking/index');
   require('../../utils/theme').apply(this);const changed=this.bindOwner(),date=clock.today();this.setData({minDate:date});
   if(changed){this.restorePending();return this.load();}
   if(this.data.date<date&&!this.locked())return this.chooseDate({detail:{value:date}});

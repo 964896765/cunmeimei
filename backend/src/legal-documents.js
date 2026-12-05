@@ -7,7 +7,7 @@ const BRAND = '青方睐村美美';
 const OPERATOR = '东莞市石排青方睐软件中心（个体工商户）';
 const OFFICIAL_EMAIL = 'chenjun@qingfanglai.cn';
 const TERMS = 'terms-1.3-20261202';
-const PRIVACY = 'privacy-1.7-20261204';
+const PRIVACY = 'privacy-1.8-20261205';
 const termsTemplate = fs.readFileSync(path.join(__dirname,'../legal/user-service-agreement.md'),'utf8');
 const privacyTemplate = fs.readFileSync(path.join(__dirname,'../legal/privacy-policy.md'),'utf8');
 

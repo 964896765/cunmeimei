@@ -23,7 +23,7 @@ Page({
   sortNames: ['最新发布', '价格从低到高', '价格从高到低'],sortCode:'latest',sortLabel:'最新发布',sortOpen:false,filterOpen:false,sortBusy:false,sortError:'',sortOptions:discoverySorts.options('job'), online: api.online()
  },
  heroImageFailed(){this.setData({heroImageFailed:true});},
- onShow() {
+ onShow() {require('../../utils/visit-tracking').record('pages/discover/index');
   require('../../utils/theme').apply(this);
   pageLayout.show(this,{tabBar:true,sentinel:'.discover-sticky-sentinel',dock:'.discover-sticky'});this.active=true;this.restoreNavigation();
   return this.initialize();

@@ -6,6 +6,11 @@
   <button wx:if="{{loadFailed}}" class="secondary" bindtap="initialize">重新加载</button>
   <block wx:if="{{showForm&&!loading}}">
    <view wx:if="{{publishHold}}" id="resident-publication-hold" class="form-hint" role="status">{{publishHold}}</view>
+   <view wx:if="{{materialRule.conditions||materialRule.materials||materialRule.requireEvidence}}" class="form-hint">
+    <view class="form-label">分类申请条件与材料</view><view wx:if="{{materialRule.conditions}}">{{materialRule.conditions}}</view>
+    <view wx:if="{{materialRule.materials}}">{{materialRule.materials}}</view><view wx:if="{{materialRule.requireEvidence}}">提交前须完成本项目专项核验。</view>
+   </view>
+   <view wx:if="{{materialRuleError}}" class="form-hint">{{materialRuleError}}<button class="secondary" bindtap="loadMaterialRule">重新读取材料规则</button></view>
    <view wx:if="{{preview}}" class="publication-preview">
     <view class="preview-notice">仅预览 · 当前内容尚未发布</view>
     <swiper duration="{{displayPreferences.reduceMotion?0:250}}" wx:if="{{photoCount>0}}" class="preview-gallery" indicator-dots="{{photoCount>1}}"><swiper-item wx:for="{{photos}}" wx:key="id"><image class="preview-image" src="{{item.path}}" mode="aspectFit" data-path="{{item.path}}" bindtap="previewPhoto" aria-label="查看信息照片"/></swiper-item></swiper>

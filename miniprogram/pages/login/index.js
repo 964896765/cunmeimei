@@ -11,7 +11,7 @@ function privacyRequired(){
 Page({
  data:{docs:null,loading:true,loadError:'',canRetry:true,busy:false,error:'',reason:'',needPrivacy:false},
  onLoad(){this.intent=auth.restore();this.setData({reason:this.intent.reason});},
- onShow(){require('../../utils/theme').apply(this);if(!this.data.busy&&(!this.data.docs||this.data.loadError))return this.load();},
+ onShow(){require('../../utils/visit-tracking').record('pages/login/index');require('../../utils/theme').apply(this);if(!this.data.busy&&(!this.data.docs||this.data.loadError))return this.load();},
  onUnload(){this.disposed=true;if(!this.finishing)auth.leave(this.intent?.nonce);},
  async load(){
   if(this.loading||this.disposed)return;

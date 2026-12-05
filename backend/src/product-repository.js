@@ -58,10 +58,11 @@ function attachProductRepository(repo,pool){
  repo.listFeed=async args=>decorate(await oldFeed(args));
  repo.getItem=async(id,{includeTest=false}={})=>{const marker=await one('SELECT is_test FROM publications WHERE id=$1 UNION ALL SELECT is_test FROM service_catalog WHERE id=$1 UNION ALL SELECT is_test FROM verified_merchants WHERE id=$1',[id]);if(marker?.is_test&&!includeTest)return null;let item=await oldItem(id);if(!item){const m=await one("SELECT m.* FROM verified_merchants m JOIN service_regions r ON r.name=m.district AND r.enabled WHERE m.id=$1 AND merchant_subject_current(m.id)",[id]);if(m){item={id:m.id,type:'merchant',kind:'merchant',title:m.name,description:m.category,desc:m.category,detail:m.category,district:m.district,category:'本地商家',price:'',createdAt:m.created_at,services:(await query("SELECT id,title,price FROM service_catalog WHERE merchant_id=$1 AND status='published' AND public_service_source_ok(id) ORDER BY created_at DESC",[id])).rows};}}return item?(await decorate([item]))[0]:null;};
  repo.createPublication=async(uid,v)=>tx(async c=>{
-  require('./publication-notice').validate(v.publicationConsent);
+  require('./publication-notice').validate(v.publicationConsent,await require('./platform-governance').resolvePublication(c));
   await c.query('SELECT pg_advisory_xact_lock(hashtext($1))',['draft:'+uid]);
   if(v.clientKey){await c.query('SELECT pg_advisory_xact_lock(hashtext($1))',['publication:'+uid+':'+v.clientKey]);const replay=(await c.query('SELECT * FROM publications WHERE user_id=$1 AND client_key=$2',[uid,v.clientKey])).rows[0];if(replay){if(replay.title!==v.title||replay.description!==v.description||replay.type!==v.type||replay.price!==v.price||replay.district!==v.district||!require('node:util').isDeepStrictEqual(replay.attributes,v.attributes||{})||!require('node:util').isDeepStrictEqual(replay.image_ids,v.imageIds||[]))throw new ApiError(409,'REQUEST_KEY_REUSED','提交标识已用于其他内容，请重新打开表单');return {...replay,userId:replay.user_id,detail:replay.description,imageIds:replay.image_ids};}}
   const settings=await require('./platform-settings').submissionSettings(c,'pausePublications',v.attributes?.categoryId);
+  await require('./platform-governance').materialEvidence(c,v.attributes?.categoryId,uid,false);
   const trust=await require('./trust-repository').guard(c,uid,'publish',{...v,newSubmission:true},repo.trustOptions||{});
   if(!trust.localTest){const count=(await c.query("SELECT count(*)::int n FROM publications WHERE user_id=$1 AND created_at>now()-interval '1 day'",[uid])).rows[0].n;if(count>=Math.min(trust.risk==='suspicious'?1:trust.newUser?3:10,settings.dailyPublicationLimit))throw new ApiError(429,'PUBLICATION_LIMIT','今日发布数量已达上限');}
   if(require('./trust-policy').signals(v.title+' '+v.description+' '+JSON.stringify(v.attributes||{})).includes('contact_in_content'))throw new ApiError(400,'CONTACT_IN_CONTENT','请勿将手机号写入正文；公开电话请使用单独联系设置');
@@ -87,7 +88,7 @@ function attachProductRepository(repo,pool){
  });
  // Updating structured fields, photos and moderation state is one owner-locked transaction.
  repo.updatePublication=async(uid,id,v,revision)=>tx(async c=>{
-  require('./publication-notice').validate(v.publicationConsent);
+  require('./publication-notice').validate(v.publicationConsent,await require('./platform-governance').resolvePublication(c));
   // Match account lifecycle lock order before locking the publication.
   await c.query('SELECT id FROM app_users WHERE id=$1 FOR NO KEY UPDATE',[uid]);
   const current=(await c.query('SELECT * FROM publications WHERE id=$1 AND user_id=$2 FOR UPDATE',[id,uid])).rows[0];
@@ -95,6 +96,7 @@ function attachProductRepository(repo,pool){
   if(current.revision!==revision)return {error:'revision_conflict'};
   const extras=publicationEditExtras(current,v),ids=extras.imageIds;
   const settings=await require('./platform-settings').submissionSettings(c,'pausePublications',extras.attributes?.categoryId);
+  await require('./platform-governance').materialEvidence(c,extras.attributes?.categoryId,uid,false);
   await require('./trust-repository').guard(c,uid,'publish',{...v,attributes:extras.attributes},repo.trustOptions||{});
   if(require('./trust-policy').signals(v.title+' '+v.description+' '+JSON.stringify(extras.attributes)).includes('contact_in_content'))throw new ApiError(400,'CONTACT_IN_CONTENT','公开正文不能填写手机号');
   const photos=await c.query('SELECT id FROM content_images WHERE user_id=$1 AND id=ANY($2::uuid[]) FOR SHARE',[uid,ids]);

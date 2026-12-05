@@ -4,7 +4,7 @@ const context=()=>owner()+':'+(wx.getStorageSync('city_life_v2_auth_token')||'')
 const live=(page,uid)=>!page._disposed&&owner()===uid;
 Page({data:{items:[],nextCursor:'',title:'',description:'',price:'面议',editingId:'',merchantId:'',focusId:'',canEdit:false,photos:[],uploading:false,saving:false,error:'',loading:false,loadError:'',online:api.online()},
  onLoad(q){this._ownerUid=owner();this.setData({merchantId:q.merchantId||'',focusId:q.serviceId||''});},
- onShow(){require('../../utils/theme').apply(this);if(this._ownerUid!==undefined&&this._ownerUid!==owner()){this._editorVersion=(this._editorVersion||0)+1;this.serviceBusy=false;this.setData({items:[],nextCursor:'',canEdit:false,editingId:'',title:'',description:'',price:'面议',photos:[],uploading:false,saving:false,error:''});}this._ownerUid=owner();if(this.data.merchantId||this.data.focusId)this.load();},
+ onShow(){require('../../utils/visit-tracking').record('pages/merchant-services/index');require('../../utils/theme').apply(this);if(this._ownerUid!==undefined&&this._ownerUid!==owner()){this._editorVersion=(this._editorVersion||0)+1;this.serviceBusy=false;this.setData({items:[],nextCursor:'',canEdit:false,editingId:'',title:'',description:'',price:'面议',photos:[],uploading:false,saving:false,error:''});}this._ownerUid=owner();if(this.data.merchantId||this.data.focusId)this.load();},
  onUnload(){this._disposed=true;},
  moreServices(){if(this.data.nextCursor&&!this.data.loading)return this.load(true);},
  openServiceRecord(e){

@@ -54,10 +54,10 @@ function revision(value) {
     fail("MEMORIAL_REVISION_REQUIRED", "请重新读取当前纪念馆版本");
   return value;
 }
-function consent(value) {
+function consent(value, current = document()) {
   if (
     value?.accepted !== true ||
-    value.version !== shared.noticeVersion ||
+    value.version !== current.version ||
     typeof value.publicRequested !== "boolean"
   )
     fail(
