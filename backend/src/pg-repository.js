@@ -241,6 +241,7 @@ function createPgRepository(connectionString, options={}){
   return {token,expiresIn,userId};
  };
  require('./review-workbench').attachWorkbench(trusted,pool);
+ require('./admin-followups').attachAdminFollowups(trusted,pool);
  require('./admin-insights').attach(trusted,pool);
  require('./report-records').attach(trusted,pool);
  require('./admin-merchant-intake').attach(trusted,pool);

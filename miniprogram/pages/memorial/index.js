@@ -1,6 +1,12 @@
 const api = require("../../utils/api");
 const flow = require("../../utils/workflow-client");
 const policy = require("../../utils/memorial-policy");
+const memorialApi = "/api/v1/memorial";
+const participationModes = {
+  shared: { path: "/me/shared", title: "受邀纪念馆" },
+  comments: { path: "/me/comments", title: "我的纪念馆留言" },
+};
+const commentStates = { pending: "待审核", approved: "已通过", rejected: "未通过", removed: "已撤下" };
 const blank = () => ({
   name: "",
   birthDate: "",
@@ -18,6 +24,20 @@ Page({
     busy: false,
     error: "",
     publicEnabled: false,
+    participationEnabled: false,
+    memberDetail: false,
+    memberOpen: false,
+    memberItems: [],
+    inviteItems: [],
+    inviteToken: "",
+    sharedToken: "",
+    comments: [],
+    commentBody: "",
+    commentStatus: "",
+    commentError: "",
+    commentsLoading: false,
+    commentPage: 1,
+    commentHasMore: false,
     today: new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10),
     privateLocked: false,
     form: blank(),
@@ -73,6 +93,15 @@ Page({
         relationship: "",
         agreed: false,
         publicRequested: false,
+        memberDetail: false,
+        memberOpen: false,
+        memberItems: [],
+        inviteItems: [],
+        inviteToken: "",
+        sharedToken: "",
+        comments: [],
+        commentBody: "",
+        commentStatus: "",
         mode: "portal",
       });
     }
@@ -96,11 +125,37 @@ Page({
   },
   async load() {
     const version = this.version;
-    this.setData({ loading: true, error: "", pending: flow.pending(this) });
+    this.setData({ loading: true, error: "", commentsLoading: false, pending: flow.pending(this) });
+    if (this.options.sharedId) this.setData({ hall: null, comments: [] });
     try {
       const config = await api.request("GET", "/api/v1/config");
       if (this.disposed || version !== this.version) return;
-      this.setData({ publicEnabled: config.features?.memorialPublic === true });
+      const participationEnabled = config.features?.memorialParticipation === true;
+      this.setData({ publicEnabled: config.features?.memorialPublic === true, participationEnabled });
+      const participation = participationModes[this.options.mode];
+      if (this.options.sharedId || participation) {
+        if (!participationEnabled) throw Error("此功能尚未开放");
+        if (!api.hasSession()) {
+          this.setData({ privateLocked: true });
+          await api.login();
+          return;
+        }
+        const uid = flow.owner();
+        if (participation) {
+          const record = this.options.mode === "comments" && this.options.commentId;
+          const list = await api.request("GET", memorialApi + participation.path + (record ? "/" + encodeURIComponent(record) : ""), null, true, uid);
+          if (flow.alive(this, uid, version)) this.setData({
+            mode: this.options.mode, pageTitle: participation.title, items: this.formatParticipation(record ? [list.item] : list.items),
+            page: 1, hasMore: !record && list.hasMore, privateLocked: false
+          });
+          return;
+        }
+        const result = await api.request("GET", memorialApi + "/me/shared/" + encodeURIComponent(this.options.sharedId), null, true, uid);
+        if (!flow.alive(this, uid, version)) return;
+        this.setData({ mode: "detail", pageTitle: "受邀纪念馆", hall: result.hall, memberDetail: true, portrait: "", reportOpen: false, privateLocked: false });
+        await this.loadComments();
+        return;
+      }
       if (this.options.id) {
         const result = await api.request(
           "GET",
@@ -115,8 +170,10 @@ Page({
             result.hall.portraitUrl,
           ),
           reportOpen: false,
+          memberDetail: false,
           tributeFeedback: "",
         });
+        if (participationEnabled) await this.loadComments();
         return;
       }
       if (
@@ -243,7 +300,7 @@ Page({
     if (
       this.data.loading ||
       !this.data.hasMore ||
-      !["browse", "manage", "memories"].includes(this.data.mode)
+      !["browse", "manage", "memories", "shared", "comments"].includes(this.data.mode)
     )
       return;
     const version = this.version,
@@ -251,6 +308,12 @@ Page({
       page = this.data.page + 1;
     this.setData({ loading: true });
     try {
+      const participation = participationModes[this.data.mode];
+      if (participation) {
+        const result = await api.request("GET",memorialApi + participation.path + "?page=" + page,null,true,uid);
+        if (flow.alive(this,uid,version)) this.setData({items:[...this.data.items,...this.formatParticipation(result.items)],page,hasMore:result.hasMore});
+        return;
+      }
       const result = await api.request(
         "GET",
         this.data.mode === "browse"
@@ -291,6 +354,123 @@ Page({
       this.setData({ error: error.message });
     }
   },
+  formatParticipation(items) {
+    return items.map(item => ({ ...item, commentStatusText: commentStates[item.status] || "" }));
+  },
+  openShared() {
+    wx.navigateTo({url:"/pages/memorial/index?mode=shared"});
+  },
+  openSharedHall(event) {
+    wx.navigateTo({url:"/pages/memorial/index?sharedId="+encodeURIComponent(event.currentTarget.dataset.id)});
+  },
+  openOwnComments() {
+    wx.navigateTo({url:"/pages/memorial/index?mode=comments"});
+  },
+  async withParticipation(action) {
+    if (this.data.busy) return;
+    this.setData({busy:true});
+    try {
+      return await action();
+    } catch (error) {
+      if (!this.disposed) api.showError(error);
+    } finally {
+      if (!this.disposed) this.setData({busy:false});
+    }
+  },
+  acceptInvite() {
+    return this.withParticipation(async()=>{
+      const uid=flow.owner(),version=this.version;
+      const token=this.data.sharedToken.trim();
+      if (!token) throw Error("请输入邀请凭证");
+      const {hallId}=await api.request("POST",memorialApi+"/me/invitations/accept",{token},true,uid);
+      if(!flow.alive(this,uid,version))return;
+      this.setData({sharedToken:""});
+      wx.navigateTo({url:"/pages/memorial/index?sharedId="+encodeURIComponent(hallId)});
+    });
+  },
+  memberPath() {
+    return memorialApi+"/me/halls/"+encodeURIComponent(this.data.hall.id);
+  },
+  async loadMembers() {
+    const uid=flow.owner(),version=this.version,id=this.data.hall.id;
+    const data=await api.request("GET",this.memberPath()+"/members",null,true,uid);
+    if(flow.alive(this,uid,version)&&this.data.hall?.id===id)
+      this.setData({memberItems:data.members.map(item=>({...item,shortId:item.id.slice(-8)})),inviteItems:data.invites});
+  },
+  toggleMembers() {
+    if (this.data.memberOpen) {
+      this.setData({memberOpen:false,inviteToken:""});
+      return;
+    }
+    return this.withParticipation(async()=>{
+      const version=this.version;
+      await this.loadMembers();
+      if(!this.disposed&&this.version===version)this.setData({memberOpen:true});
+    });
+  },
+  createInvite() {
+    return this.withParticipation(async()=>{
+      const uid=flow.owner(),version=this.version;
+      const allowed=await flow.confirm("成员可在授权有效期间阅读已审核的生平文字和成员留言。请确认已有权向受邀亲友分享这些资料。");
+      if(!allowed||!flow.alive(this,uid,version))return;
+      const {token}=await api.request("POST",this.memberPath()+"/members",{},true,uid);
+      if(!flow.alive(this,uid,version))return;
+      this.setData({inviteToken:token});
+      await this.loadMembers();
+    });
+  },
+  copyInvite() {
+    if(this.data.inviteToken)wx.setClipboardData({data:this.data.inviteToken});
+  },
+  revokeAccess(event) {
+    const {id,type}=event.currentTarget.dataset;
+    return this.withParticipation(async()=>{
+      const uid=flow.owner(),version=this.version;
+      const answer=await new Promise(resolve=>wx.showModal({title:"撤销访问",content:"撤销后，此成员或邀请凭证将无法访问纪念馆。",success:resolve,fail:()=>resolve({confirm:false})}));
+      if(!answer.confirm||!flow.alive(this,uid,version))return;
+      await api.request("DELETE",this.memberPath()+"/"+type+"/"+encodeURIComponent(id),null,true,uid);
+      if(!flow.alive(this,uid,version))return;
+      this.setData({inviteToken:""});
+      await this.loadMembers();
+    });
+  },
+  commentPath() {
+    return memorialApi+(this.data.memberDetail?"/me/shared/":"/halls/")+encodeURIComponent(this.data.hall.id)+"/comments";
+  },
+  async loadComments(event) {
+    if(!this.data.hall||this.data.commentsLoading)return;
+    const more=event?.currentTarget?.dataset?.more;
+    const page=more?this.data.commentPage+1:1,version=this.version,uid=flow.owner(),id=this.data.hall.id;
+    const current=()=>!this.disposed&&this.version===version&&flow.owner()===uid&&this.data.hall?.id===id;
+    this.setData({commentsLoading:true,commentError:""});
+    try{
+      const result=await api.request("GET",this.commentPath()+"?page="+page,null,this.data.memberDetail,uid);
+      if(current())
+        this.setData({comments:[...(more?this.data.comments:[]),...result.items],commentPage:page,commentHasMore:result.hasMore});
+    }catch(error){
+      if(current())this.setData({commentError:error.message,comments:more?this.data.comments:[]});
+    }finally{
+      if(current())this.setData({commentsLoading:false});
+    }
+  },
+  submitComment() {
+    return this.withParticipation(async()=>{
+      const body=this.data.commentBody.trim();
+      if(body.length<2)throw Error("请至少填写两个字");
+      if(!api.hasSession()){
+        await api.login();
+        return;
+      }
+      const uid=flow.owner(),version=this.version;
+      const path=this.commentPath(),saved=this.commentRequest;
+      const clientKey=saved?.body===body&&saved.path===path&&saved.uid===uid?saved.clientKey:"memorial_comment_"+flow.ticket();
+      this.commentRequest={body,path,uid,clientKey};
+      await api.request("POST",path,{body,clientKey},true,uid);
+      if(!flow.alive(this,uid,version))return;
+      this.commentRequest=null;
+      this.setData({commentBody:"",commentStatus:"留言已提交，审核结果可在我的留言查看。"});
+    });
+  },
   openCreate() {
     wx.navigateTo({ url: "/pages/memorial/index?mode=create" });
   },
@@ -322,7 +502,7 @@ Page({
       this.setData({ ["form." + key]: event.detail.value, agreed: false });
       this.dirtyChanged();
     } else if (
-      ["relationship", "statement", "query", "reportReason"].includes(key)
+      ["relationship", "statement", "query", "reportReason", "sharedToken", "commentBody"].includes(key)
     )
       this.setData({ [key]: event.detail.value });
   },

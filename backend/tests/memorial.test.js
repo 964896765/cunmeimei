@@ -168,11 +168,12 @@ test(
             devUser: "memorial-fixture-visitor",
           })
         ).data;
-      const login = async (role, password) => {
+      const login = async (role, password, closed=false) => {
         const result = await request("/admin/api/login", "POST", {
           role,
           password,
-        });
+        },{},closed);
+        assert.equal(result.status,200);
         return { cookie: result.cookie, csrf: result.data.csrf };
       };
       const operator = await login("operator", "isolated-memorial-operator"),
@@ -233,6 +234,63 @@ test(
           await readOwn();
           assert.equal(hall.public_review_state,'approved');
         }
+      };
+      const testParticipation=async()=>{
+        const closedOperator=await login("operator","isolated-memorial-operator",true);
+        const closedVerifier=await login("verifier","isolated-memorial-verifier",true);
+        const other=(await request("/api/v1/dev/login","POST",{devUser:"memorial-fixture-other"})).data;
+        const members="/api/v1/memorial/me/halls/"+hall.id+"/members";
+        const shared="/api/v1/memorial/me/shared/"+hall.id;
+        const comment=shared+"/comments";
+        const accept="/api/v1/memorial/me/invitations/accept";
+        const draft={body:"隔离亲友追思留言供审核核查使用。",clientKey:"memorial_member_comment_fixture"};
+        assert.equal((await request(shared,"GET",undefined,visitor,true)).status,404);
+        assert.equal((await request(members,"POST",{},visitor,true)).status,404);
+        const invitation=await request(members,"POST",{},owner,true);
+        assert.equal(invitation.status,201,JSON.stringify(invitation.data));
+        const invites=await request(members,"GET",undefined,owner,true);
+        assert.ok(!JSON.stringify(invites.data).includes(invitation.data.token));
+        const use=await request(accept,"POST",{token:invitation.data.token},visitor,true);
+        assert.equal(use.status,200,JSON.stringify(use.data));
+        assert.equal((await request(accept,"POST",{token:invitation.data.token},other,true)).status,404);
+        const privateResult=await request(shared,"GET",undefined,visitor,true);
+        assert.equal(privateResult.status,200);
+        assert.equal(privateResult.data.hall.portraitUrl,"");
+        assert.ok(!Object.hasOwn(privateResult.data.hall,"authorization"));
+        assert.equal((await request("/api/v1/memorial/me/halls/"+hall.id,"GET",undefined,visitor,true)).status,404);
+        assert.equal((await request(comment,"POST",{...draft,body:"电话13800000001"},visitor,true)).status,400);
+        assert.equal((await request(comment,"POST",draft,other,true)).status,404);
+        const posted=await request(comment,"POST",draft,visitor,true);
+        assert.equal(posted.status,201,JSON.stringify(posted.data));
+        assert.equal((await request(comment,"POST",draft,visitor,true)).data.item.id,posted.data.item.id);
+        assert.equal((await request(comment,"GET",undefined,owner,true)).data.items.length,0);
+        const id=posted.data.item.id,moderate="/admin/api/memorial/comments/"+id;
+        assert.equal((await request(moderate,"GET",undefined,closedVerifier,true)).status,403);
+        assert.equal((await request("/admin/api/workbench?kind=memorialcomment","GET",undefined,closedOperator,true)).data.total,1);
+        const decision={status:"approved",revision:1,response:"已核查留言且仅限授权成员查看",confirmed:true};
+        const reviews=await Promise.all([1,2].map(()=>request(moderate,"POST",decision,closedOperator,true)));
+        assert.deepEqual(reviews.map(x=>x.status).sort(),[200,409]);
+        assert.equal((await request(comment,"GET",undefined,visitor,true)).data.items[0].body,draft.body);
+        assert.equal((await request(publicRoute()+"/comments")).data.items.length,0);
+        assert.equal((await request(publicRoute()+"/comments","GET",undefined,{},true)).status,404);
+        const own="/api/v1/memorial/me/comments/"+id;
+        assert.equal((await request(own,"GET",undefined,other,true)).status,404);
+        assert.equal((await request(own,"GET",undefined,visitor,true)).data.item.status,"approved");
+        assert.equal((await pool.query("SELECT count(*)::int AS n FROM user_notifications WHERE target_kind='memorial-comment' AND target_id=$1",[id])).rows[0].n,1);
+        assert.equal((await request(members+"/"+visitor.userId,"DELETE",undefined,owner,true)).status,200);
+        assert.equal((await request(shared,"GET",undefined,visitor,true)).status,404);
+        assert.equal((await request(comment,"GET",undefined,owner,true)).data.items.length,0);
+        assert.equal((await request(moderate,"POST",{...decision,status:"removed",revision:2},closedOperator,true)).status,200);
+        assert.equal((await request(own,"GET",undefined,visitor,true)).data.item.status,"removed");
+        const publicComment=publicRoute()+"/comments";
+        const publicPosted=await request(publicComment,"POST",{...draft,clientKey:"memorial_public_comment_fixture"},visitor);
+        assert.equal(publicPosted.status,201,JSON.stringify(publicPosted.data));
+        assert.equal((await request(publicComment)).data.items.length,0);
+        const publicModerate="/admin/api/memorial/comments/"+publicPosted.data.item.id;
+        assert.equal((await request(publicModerate,"POST",decision,closedOperator,true)).status,404);
+        assert.equal((await request(publicModerate,"POST",decision,operator)).status,200);
+        assert.equal((await request(publicComment)).data.items[0].body,draft.body);
+        assert.equal((await request(comment,"GET",undefined,owner,true)).data.items.length,0);
       };
       await t.test(
         "default public entry, search, portraits and interactions remain closed",
@@ -693,7 +751,6 @@ test(
             400,
           );
           for (const route of [
-            "comments",
             "messages",
             "payments",
             "tips",
@@ -712,6 +769,7 @@ test(
             );
         },
       );
+      await t.test("member invitations and moderated private comments preserve public gates",testParticipation);
       await t.test(
         "hiding revokes search, portrait and public detail access immediately",
         async () => {

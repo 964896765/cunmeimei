@@ -67,6 +67,7 @@ const publicValue = (hall) => ({
 });
 
 function attachMemorial(repo, pool) {
+  require("./memorial-participation").attachMemorialParticipation(repo,pool,{active,lockHall,audit,publicValue});
   const one = async (sql, args) =>
     (await pool.query(sql, args)).rows[0] || null;
   repo.memorialSave = (uid, id, input) =>

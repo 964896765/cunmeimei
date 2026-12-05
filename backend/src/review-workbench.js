@@ -57,8 +57,10 @@ const tasks=`
   FROM memorial_halls WHERE status='published' AND public_review_state='pending'
  UNION ALL SELECT 'memorialreport',id,created_at,'纪念馆争议待处理',NULL::uuid,0,jsonb_build_object('revision',revision,'hallId',hall_id)
   FROM memorial_reports WHERE status='pending'
+ UNION ALL SELECT 'memorialcomment',id,created_at,'纪念馆留言待审核',NULL::uuid,1,jsonb_build_object('revision',revision,'hallId',hall_id)
+  FROM memorial_comments WHERE status='pending'
 `;
-const kinds=['publication','risk','qualification','merchant','report','appeal','privacy','contact','service','operations','points','rewardappeal','homecontent','homereport','benefit','promotion','advertiser','industry','industrycredential','industryreport','businesscase','charityrequest','charityparticipation','memorialauth','memorialhall','memorialpublic','memorialreport'];
+const kinds=['publication','risk','qualification','merchant','report','appeal','privacy','contact','service','operations','points','rewardappeal','homecontent','homereport','benefit','promotion','advertiser','industry','industrycredential','industryreport','businesscase','charityrequest','charityparticipation','memorialauth','memorialhall','memorialpublic','memorialreport','memorialcomment'];
 const reports=['report','homereport','industryreport','memorialreport'];
 const versionOf=alias=>`coalesce(${alias}.metadata->>'revision',${alias}.metadata->>'version',extract(epoch FROM ${alias}.created_at)::text)`;
 const deadline=`t.created_at+make_interval(hours=>CASE WHEN t.priority<=1 THEN 24 WHEN t.priority=2 THEN 72 ELSE 120 END)`;
@@ -131,6 +133,7 @@ function attachWorkbench(repo,pool){
    if(['publication','qualification'].includes(kind))detail=(await c.query('SELECT title,description,revision,type,image_ids AS "imageIds" FROM publications WHERE id=$1',[id])).rows[0];
    if(kind==='service'){const {serviceReviewRevision}=require('./publication-records');detail=(await c.query(`SELECT title,description,image_ids AS "imageIds",${serviceReviewRevision('s')} AS "reviewRevision" FROM service_catalog s WHERE id=$1`,[id])).rows[0];const l=(await c.query('SELECT l.*,e.project_id,e.payload,public_service_source_ok(l.service_id) AS eligible FROM industry_service_links l JOIN industry_entries e ON e.id=l.entry_id WHERE l.service_id=$1',[id])).rows[0];if(l)detail.industryLink=l;}
    if(kind==='appeal')detail=(await c.query('SELECT reason,response,revision FROM trust_appeals WHERE id=$1',[id])).rows[0];
+   if(kind==='memorialcomment')detail=await repo.memorialAdminComment(id);
    if(kind==='memorialreport')detail=(await c.query('SELECT id,hall_id,kind,reason,status,revision FROM memorial_reports WHERE id=$1',[id])).rows[0];
    if(kind==='contact')detail={description:'发布者超过48小时未处理。平台不代替用户接受联系；如存在投诉，请通过举报或风险处置流程核查。'};
    if(kind==='operations')detail={description:'任务：'+task.metadata.job+'；异常代码：'+task.metadata.code+'。请核对服务和账本，任务恢复正常后自动结案；不要直接修改积分余额。'};
@@ -202,6 +205,7 @@ function attachWorkbench(repo,pool){
      [kind,id,sourceVersion,assigneeId]);
     await c.query(`INSERT INTO admin_audit_events(action,target_type,target_id,notes,admin_account_id)
      VALUES('workbench_transfer',$1,$2,$3,$4)`,[kind,id,JSON.stringify({from:current,to:assigneeId}),session.accountId]);
+    await require('./admin-followups').sendAdminNotification(c,assigneeId,'review_transfer',kind,id);
     return {ok:true};
    }
    const args=[kind,id,sourceVersion,session.accountId];

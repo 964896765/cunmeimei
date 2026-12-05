@@ -144,7 +144,7 @@ function createApp({repo,areas,charityEnabled=false,charityPublicDisclosure=fals
   if(await require('./business-case-routes').businessCaseRoutes({req,res,p,m,url,repo,user,admin,body,json}))return;
   if(m==='GET'&&p==='/api/v1/health'){return json(res,200,{ok:true,...releaseIdentity});}
   if(m==='GET'&&p==='/api/v1/ready'){try{await repo.ping();if(typeof repo.verifySchema==='function'){await repo.verifySchema();}return json(res,200,{ready:true,...(repo.verifySchema&&releaseIdentity.expectedMigration?{migration:releaseIdentity.expectedMigration}:{})});}catch{return json(res,503,{ready:false,error:'DEPENDENCY_UNAVAILABLE'});}}
-  if(m==='GET'&&p==='/api/v1/config'){const regions=await allRegions();const categories=await repo.listCategories();return json(res,200,{areas:regions.filter(r=>r.enabled).map(r=>r.name),categories,features:{memorialPublic:memorialPublicEnabled&&!!repo.memorialSave,forumPublishing:!!repo.saveIndustryEntry,publicInteractions:false,practicalInformation:true,benefitMode:'points_only',bookingPurpose:'service_request',businessProgressPurpose:'mutual_progress_record',publishingApproved:!production||platformPublishApproved,industryWorkflows:!!repo.saveIndustryEntry,businessProgress:!!repo.createBusinessCase,industryServiceBooking:!!repo.connectIndustryService,benefitRedemption:!!repo.redeemBenefit,selfPromotion:!!repo.applyPromotion,jobs:!!repo.saveIndustryEntry,payments:false,realtimeChat:false,textContactChat:!!repo.sendChat,phoneVerification:phoneConfigured,smsVerification:!!smsAuth,identityVerification:'manual_external_evidence',machineImageReview:'not_configured_manual_required',merchantCertification:'manual_review',merchantOperations:true,reports:true,licenseUpload:production?'disabled_pending_security_review':'private_development',bookingSlots:'single_capacity_30min_hold'}});}
+  if(m==='GET'&&p==='/api/v1/config'){const regions=await allRegions();const categories=await repo.listCategories();return json(res,200,{areas:regions.filter(r=>r.enabled).map(r=>r.name),categories,features:{memorialParticipation:!!repo.memorialIssueInvite,memorialPublic:memorialPublicEnabled&&!!repo.memorialSave,forumPublishing:!!repo.saveIndustryEntry,publicInteractions:false,practicalInformation:true,benefitMode:'points_only',bookingPurpose:'service_request',businessProgressPurpose:'mutual_progress_record',publishingApproved:!production||platformPublishApproved,industryWorkflows:!!repo.saveIndustryEntry,businessProgress:!!repo.createBusinessCase,industryServiceBooking:!!repo.connectIndustryService,benefitRedemption:!!repo.redeemBenefit,selfPromotion:!!repo.applyPromotion,jobs:!!repo.saveIndustryEntry,payments:false,realtimeChat:false,textContactChat:!!repo.sendChat,phoneVerification:phoneConfigured,smsVerification:!!smsAuth,identityVerification:'manual_external_evidence',machineImageReview:'not_configured_manual_required',merchantCertification:'manual_review',merchantOperations:true,reports:true,licenseUpload:production?'disabled_pending_security_review':'private_development',bookingSlots:'single_capacity_30min_hold'}});}
   if(m==='GET'&&p==='/api/v1/publication-notice')return json(res,200,require('./publication-notice').document());
   if(m==='GET'&&/^\/admin\/api\/publication-records\/[0-9a-f-]{36}$/i.test(p)){admin(req);const records=await repo.publicationRecords(p.split('/').at(-1));if(!records)fail(404,'NOT_FOUND','发布信息不存在');return json(res,200,records);}
   if(m==='GET'&&p==='/api/v1/legal')return json(res,200,{...legalDocs,wechatAvailable:!!wechatAppId&&!!wechatSecret,smsAvailable:!!smsAuth,localPreviewAvailable:localPreviewLogin(req)});
@@ -590,6 +590,25 @@ function createApp({repo,areas,charityEnabled=false,charityPublicDisclosure=fals
   }
   if(m==='POST'&&p==='/admin/api/operations/run'){const session=admin(req,true);if(!hasRole(session.role,'operator'))fail(403,'OPERATOR_REQUIRED','重试维护需要运营审核权限');if(!repo.runMaintenance)fail(503,'DATABASE_REQUIRED','此功能需要持久化数据库');return json(res,200,await repo.runMaintenance());}
   if(m==='GET'&&p==='/admin/api/operations/health'){admin(req);if(!repo.operationsHealth)fail(503,'DATABASE_REQUIRED','此功能需要持久化数据库');return json(res,200,await repo.operationsHealth());}
+  if(m==='GET'&&['/admin/api/notifications','/admin/api/workbench/rechecks'].includes(p)){
+   const session=admin(req),page=Number(url.searchParams.get('page')||1);
+   if(!Number.isSafeInteger(page)||page<1||page>500)fail(400,'INVALID_PAGE','页码无效');
+   if(!repo.adminNotifications)fail(503,'DATABASE_REQUIRED','管理记录需要持久化数据库');
+   const offset=(page-1)*20;
+   return json(res,200,p.endsWith('/rechecks')
+    ?await repo.reviewRecheckQueue(url.searchParams.get('status')||'open',offset,session)
+    :await repo.adminNotifications(session,offset,url.searchParams.get('unread')==='1'));
+  }
+  if(m==='POST'&&/^\/admin\/api\/notifications\/[0-9a-f-]{36}\/read$/i.test(p)){
+   const session=admin(req,true);
+   if(!repo.readAdminNotification)fail(503,'DATABASE_REQUIRED','管理通知需要持久化数据库');
+   return json(res,200,await repo.readAdminNotification(p.split('/')[4],session));
+  }
+  if(['GET','POST'].includes(m)&&/^\/admin\/api\/workbench\/[a-z]+\/[0-9a-f-]{36}\/recheck$/i.test(p)){
+   const session=admin(req,m==='POST'),[kind,id]=p.split('/').slice(4);
+   if(!repo.reviewRecheck)fail(503,'DATABASE_REQUIRED','复核工单需要持久化数据库');
+   return json(res,200,m==='POST'?await repo.reviewChangeRecheck(kind,id,await body(req),session):await repo.reviewRecheck(kind,id,session));
+  }
   if(m==='GET'&&p==='/admin/api/workbench/history'){
    const session=admin(req);
    if(!repo.reviewHistory)fail(503,'DATABASE_REQUIRED','审核档案需要持久化数据库');

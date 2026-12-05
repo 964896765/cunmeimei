@@ -98,7 +98,7 @@ test('real PostgreSQL launch foundation: workbench, immutable consent, points co
    vm.runInContext(fs.readFileSync(require.resolve('../admin/app.js'),'utf8'),context);
    await new Promise(r=>setTimeout(r,50));
    elements.get('password').value='isolated-launch-password';elements.get('admin-role').value='operator';await elements.get('login-form').listeners.submit({preventDefault(){}});
-   assert.equal(elements.get('dashboard').hidden,false);assert.equal(elements.get('charity-console').hidden,true);assert.ok(elements.get('task-counts').textContent.includes('联系超时 1'));assert.ok(elements.get('task-list').children.length);assert.ok(routes.some(x=>x.startsWith('/admin/api/workbench?')));
+   assert.equal(elements.get('dashboard').hidden,false);assert.equal(elements.get('charity-console').hidden,true);assert.ok(elements.get('stats').textContent.includes('当前待办'));assert.ok(elements.get('task-list').textContent.includes('联系超时'));assert.ok(elements.get('task-list').children.length);assert.ok(routes.some(x=>x.startsWith('/admin/api/workbench?')));
    assert.equal(elements.get('points-rules').children.length,5);assert.ok(elements.get('points-rules').textContent.includes('保存并启用'));assert.ok(routes.includes('/admin/api/points/rules'));
    await vm.runInContext(`openTask('publication','${pubs[3]}')`,context);assert.ok(elements.get('task-detail').textContent.includes('审核通过'));assert.ok(elements.get('task-detail').textContent.includes('紧急下架'));assert.equal(elements.get('password').value,'');
   });

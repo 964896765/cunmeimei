@@ -2,7 +2,7 @@
 
 const clock = new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 const actionLabels={risk:'复核风险',merchant:'核验商家',qualification:'核验房源',industrycredential:'核验资质',
- report:'处理举报',industryreport:'核查举报',memorialreport:'处理争议',appeal:'复核申诉',rewardappeal:'复核申诉',
+ report:'处理举报',industryreport:'核查举报',memorialreport:'处理争议',memorialcomment:'审核留言',appeal:'复核申诉',rewardappeal:'复核申诉',
  charityrequest:'办理申请',charityparticipation:'核验凭证',memorialauth:'核验授权',memorialhall:'审核内容',memorialpublic:'审核公开',
  homereport:'核对纠错',operations:'查看异常',businesscase:'处理争议',privacy:'办理请求',contact:'查看超时',
  benefit:'核销权益',advertiser:'核验主体',points:'复核积分'};
@@ -57,22 +57,33 @@ function queueRows(root,items){
   const target=cell('div');
   target.append(cell('strong',item.title||taskNames[item.kind]),cell('small',taskNames[item.kind],'muted'));
   const current={needs_documents:'待补材料',delivery_issue:'履行异常',in_review:'初审中'}[item.metadata?.status];
+  const state=cell('span',item.overdue?'已逾期':current||'待处理','queue-status');
+  state.dataset.late=String(item.overdue);
   return [rank,target,item.metadata?.district||'—',clock.format(new Date(item.createdAt)),waiting(item.waitingSeconds),item.assignee||'未认领',
-   item.overdue?'已逾期':current||'待处理',button(actionLabels[item.kind]||'审核',()=>openTask(item.kind,item.id))];
+   state,button(actionLabels[item.kind]||'审核',()=>openTask(item.kind,item.id))];
  });
+}
+const queueViews={all:['',''],mine:['','mine'],high:['high',''],overdue:['overdue','']};
+function selectQueueView(focus,owner='',reset=false){
+ if(reset)el('task-filters').reset();
+ el('task-focus').value=focus;
+ el('task-owner').value=owner;
+ return refreshQueue();
+}
+function syncQueueViews(){
+ const focus=el('task-focus').value,owner=el('task-owner').value;
+ const active=focus==='reports'?'':focus|| (owner==='mine'?'mine':'all');
+ for(const key of Object.keys(queueViews))el('workbench-'+key).setAttribute('aria-pressed',String(active===key));
 }
 function queueMetrics(data){
  const root=el('stats');
- if(!data){root.replaceChildren(cell('p','暂时无法读取待办指标','muted'));return;}
- const metrics=[['当前待办','count','','rose'],['高风险','high','high','rose'],['已逾期','overdue','overdue','gold'],['待处理举报','reports','reports','blue']];
- root.replaceChildren(...metrics.map(([label,key,filter,tone])=>{
-  const card=button(label,()=>{
-   el('task-filters').reset();el('task-focus').value=filter;
-   return refreshQueue();
-  });
-  card.className='card metric-card';card.dataset.tone=tone;
-  card.append(cell('span',data.summary[key],'value'));
-  return card;
+ if(!data){root.replaceChildren(cell('p','暂时无法读取待办指标','muted'));el('workbench-updated').textContent='';return;}
+ const metrics=[['当前待办','count',''],['高风险','high','high'],['已逾期','overdue','overdue'],['待处理举报','reports','reports']];
+ root.replaceChildren(...metrics.map(([label,key,filter])=>{
+  const item=button(label,()=>selectQueueView(filter,'',true));
+  item.className='metric-item';item.dataset.metric=key;
+  item.append(cell('span',data.summary[key],'value'));
+  return item;
  }));
  el('workbench-updated').textContent='更新于 '+clock.format(new Date(data.asOf));
 }
@@ -226,15 +237,17 @@ async function loadSystemStatus(){
 }
 
 function setupControlCenter(){
+ setupAdminFollowups();
  el('task-filters').addEventListener('submit',event=>{event.preventDefault();refreshQueue();});
- el('task-filters').addEventListener('reset',()=>setTimeout(refreshQueue,0));
+ el('task-reset').addEventListener('click',()=>selectQueueView('','',true));
  el('task-advanced-toggle').addEventListener('click',event=>{
-  const expanded=el('task-filters').classList.toggle('advanced-open');
-  event.currentTarget.setAttribute('aria-expanded',String(expanded));
+  const panel=el('task-advanced');
+  panel.hidden=!panel.hidden;
+  event.currentTarget.setAttribute('aria-expanded',String(!panel.hidden));
  });
- el('workbench-mine').addEventListener('click',()=>{
-  el('task-owner').value=el('task-owner').value==='mine'?'':'mine';refreshQueue();
- });
+ for(const [key,[focus,owner]] of Object.entries(queueViews)){
+  el('workbench-'+key).addEventListener('click',()=>selectQueueView(focus,owner));
+ }
  el('analytics-filters').addEventListener('submit',event=>{event.preventDefault();loadAnalytics();});
  el('project-catalog-form').addEventListener('submit',event=>{event.preventDefault();projectPage=1;loadProjectCatalog();});
  el('system-refresh').addEventListener('click',loadSystemStatus);
@@ -269,6 +282,147 @@ function setupControlCenter(){
    if(data.items.length)table(root,['时间','动作','操作人'],data.items,
     x=>[clock.format(new Date(x.createdAt)),x.action,x.actor||'历史记录']);
    else workspaceNotice(root,'该事项暂无审核档案。');
+   if(currentAdminAccount&&/^[0-9a-f-]{36}$/i.test(args.get('id'))){
+    const panel=cell('div','','directory-detail');
+    root.append(panel);
+    await drawRecheck(panel,args.get('kind'),args.get('id'),loadRechecks);
+   }
   }catch(error){if(session===csrf)workspaceNotice(root,error.message);}
+ });
+}
+
+let recheckPage=1,inboxPage=1;
+let recheckGeneration=0,inboxGeneration=0;
+function resetAdminFollowups(){
+ recheckPage=1;inboxPage=1;recheckGeneration++;inboxGeneration++;
+ el('admin-inbox-button').hidden=!currentAdminAccount;
+ el('admin-inbox-count').textContent='';
+ for(const id of ['admin-inbox-list','recheck-list','recheck-detail','history-list','memorial-comment-list'])el(id).replaceChildren();
+}
+function inboxCount(unread){
+ el('admin-inbox-count').textContent=unread?' '+(unread>99?'99+':unread):'';
+}
+async function refreshAdminInboxCount(){
+ if(!currentAdminAccount)return;
+ const session=csrf;
+ try{
+  const data=await api('/admin/api/notifications?unread=1');
+  if(session===csrf)inboxCount(data.unread);
+ }catch{if(session===csrf)el('admin-inbox-count').textContent='';}
+}
+function followupPages(root,page,hasMore,load){
+ const actions=cell('div','','actions');
+ if(page>1)actions.append(button('上一页',()=>load(page-1)));
+ if(hasMore)actions.append(button('下一页',()=>load(page+1)));
+ root.append(actions);
+}
+async function drawRecheck(root,kind,id,after){
+ const session=csrf,path='/admin/api/workbench/'+kind+'/'+id+'/recheck';
+ workspaceNotice(root,'正在读取复核状态…');
+ try{
+  const {item,eligible}=await api(path);
+  if(session!==csrf||!root.isConnected)return;
+  root.replaceChildren();
+  if(item){
+   root.append(cell('h3',item.status==='open'?'待复核':'复核已办结'),cell('p','重开原因 · '+item.reason),cell('p',item.result));
+  }
+  if(item?.status!=='open'&&!eligible){
+   if(!item)workspaceNotice(root,'该原单当前没有可重开的已审结事项。');
+   return;
+  }
+  const action=item?.status==='open'?'close':'reopen';
+  const label=action==='close'?'记录结论并办结':'重开复核';
+  root.append(button(label,async()=>{
+   const reason=await adminPrompt(action==='close'?'填写本次复核事实、结论和后续处置（至少8字）':'填写重开原因和复核目标（至少8字）');
+   if(!reason||session!==csrf||!root.isConnected)return;
+   await api(path,'POST',{action,revision:item?.revision||0,reason});
+   notify(action==='close'?'复核已办结':'复核工单已重开');
+   await drawRecheck(root,kind,id,after);
+   await after();
+   refreshAdminInboxCount();
+  }));
+ }catch(error){if(session===csrf&&root.isConnected)workspaceNotice(root,error.message,()=>drawRecheck(root,kind,id,after));}
+}
+async function openRecheck(kind,id){
+ activateWorkspace('review-rechecks',true);
+ const root=el('recheck-detail');
+ root.replaceChildren(cell('h3',taskNames[kind]||kind),cell('p',id,'muted'));
+ const detail=cell('div','','directory-detail');
+ root.append(detail,button('查看原审核档案',async()=>{
+  activateWorkspace('audit-center',true);
+  el('workbench-history').open=true;
+  el('history-kind').value=kind;
+  el('history-id').value=id;
+  el('history-filters').requestSubmit();
+  el('workbench-history').scrollIntoView({block:'center'});
+ }));
+ await drawRecheck(detail,kind,id,()=>loadRechecks());
+ if(root.contains(detail)&&activeWorkspace==='review-rechecks')root.focus();
+}
+async function loadRechecks(page=recheckPage){
+ if(!currentAdminAccount)return;
+ const generation=++recheckGeneration,session=csrf,root=el('recheck-list');
+ recheckPage=page;
+ workspaceNotice(root,'正在查询复核工单…');
+ try{
+  const data=await api('/admin/api/workbench/rechecks?status='+el('recheck-status').value+'&page='+page);
+  if(session!==csrf||generation!==recheckGeneration)return;
+  if(!data.items.length&&page>1)return loadRechecks(page-1);
+  root.replaceChildren();
+  if(data.items.length)table(root,['事项','原单编号','重开原因','更新时间','操作'],data.items,
+   x=>[taskNames[x.kind],x.targetId,x.reason,clock.format(new Date(x.updatedAt)),button('查看复核',()=>openRecheck(x.kind,x.targetId))]);
+  else workspaceNotice(root,'当前没有符合条件的复核工单。');
+  followupPages(root,page,data.hasMore,loadRechecks);
+ }catch(error){if(session===csrf&&generation===recheckGeneration)workspaceNotice(root,error.message,()=>loadRechecks(page));}
+}
+async function loadAdminInbox(page=inboxPage){
+ if(!currentAdminAccount)return;
+ const generation=++inboxGeneration,session=csrf,root=el('admin-inbox-list');
+ inboxPage=page;
+ workspaceNotice(root,'正在读取管理通知…');
+ const unread=el('admin-inbox-unread').checked;
+ try{
+  const data=await api('/admin/api/notifications?page='+page+(unread?'&unread=1':''));
+  if(session!==csrf||generation!==inboxGeneration)return;
+  inboxCount(data.unread);
+  if(!data.items.length&&page>1)return loadAdminInbox(page-1);
+  root.replaceChildren();
+  if(!data.items.length)workspaceNotice(root,unread?'暂无未读管理通知。':'暂无管理通知。');
+  for(const item of data.items){
+   const title=item.event==='review_reopened'?'复核工单已重开':'有待办转交给你';
+   const r=row(root,title,(taskNames[item.kind]||item.kind)+' · '+clock.format(new Date(item.createdAt))+' · '+(item.readAt?'已读':'未读'));
+   r.append(button('查看事项',async()=>{
+    if(!item.readAt)await api('/admin/api/notifications/'+item.id+'/read','POST',{});
+    if(session!==csrf)return;
+    refreshAdminInboxCount();
+    if(item.event==='review_reopened')await openRecheck(item.kind,item.targetId);
+    else {
+     try{await openTask(item.kind,item.targetId);}
+     catch(error){
+      if(error.status!==409)throw error;
+      activateWorkspace('audit-center',true);
+      el('workbench-history').open=true;
+      el('history-kind').value=item.kind;
+      el('history-id').value=item.targetId;
+      el('history-filters').requestSubmit();
+     }
+    }
+   }));
+   if(!item.readAt)r.append(button('标记已读',async()=>{
+    await api('/admin/api/notifications/'+item.id+'/read','POST',{});
+    if(session===csrf)await loadAdminInbox();
+   }));
+  }
+  followupPages(root,page,data.hasMore,loadAdminInbox);
+ }catch(error){if(session===csrf&&generation===inboxGeneration)workspaceNotice(root,error.message,()=>loadAdminInbox(page));}
+}
+function setupAdminFollowups(){
+ el('admin-inbox-button').addEventListener('click',()=>activateWorkspace('admin-inbox',true));
+ el('admin-inbox-unread').addEventListener('change',()=>loadAdminInbox(1));
+ el('recheck-filter').addEventListener('submit',event=>{
+  event.preventDefault();el('recheck-detail').replaceChildren();loadRechecks(1);
+ });
+ el('memorial-comment-filters').addEventListener('submit',event=>{
+  event.preventDefault();loadMemorialComments(1);
  });
 }

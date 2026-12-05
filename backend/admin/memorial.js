@@ -231,3 +231,39 @@ async function loadMemorialConsole() {
     root.append(cell("p", "纪念馆工作区读取失败：" + error.message));
   }
 }
+
+let memorialCommentPage=1,memorialCommentGeneration=0;
+const memorialCommentStates={pending:'待审核',approved:'已通过',rejected:'未通过',removed:'已撤下'};
+function renderMemorialComment(root,item,after=loadMemorialComments){
+ const session=csrf;
+ const card=row(root,memorialCommentStates[item.status],(item.audience==='public'?'公开范围':'仅授权成员')+' · '+clock.format(new Date(item.createdAt)),item.body);
+ card.append(cell('p','纪念馆编号 · '+item.hallId,'muted'));
+ if(item.response)card.append(cell('p',item.response));
+ const options={pending:[['approved','核查后通过'],['rejected','退回留言']],approved:[['removed','撤下留言']]}[item.status]||[];
+ const detail=cell('div');
+ card.append(button('查看关联纪念馆',()=>memorialDetail(detail,item.hallId,false,after)),detail);
+ for(const [status,label] of options)card.append(button(label,async()=>{
+  const reason=await adminPrompt('填写已核查的事实和审核答复（至少8字，用户可见）');
+  if(!reason)return;
+  const confirmed=status==='approved'&&await adminConfirm('已核对留言、隐私及访问授权，确认在指定范围展示？');
+  if(status==='approved'&&!confirmed||session!==csrf||!card.isConnected)return;
+  await api('/admin/api/memorial/comments/'+item.id,'POST',{status,revision:item.revision,response:reason,confirmed});
+  notify('留言处理结果已保存');
+  await after();
+ },status==='removed'));
+}
+async function loadMemorialComments(page=memorialCommentPage){
+ if(!canAdmin('operations'))return;
+ const session=csrf,generation=++memorialCommentGeneration,root=el('memorial-comment-list');
+ memorialCommentPage=page;
+ workspaceNotice(root,'正在读取纪念馆留言…');
+ try{
+  const data=await api('/admin/api/memorial/comments?status='+el('memorial-comment-status').value+'&page='+page);
+  if(session!==csrf||generation!==memorialCommentGeneration)return;
+  if(!data.items.length&&page>1)return loadMemorialComments(page-1);
+  root.replaceChildren();
+  for(const item of data.items)renderMemorialComment(root,item);
+  if(!data.items.length)workspaceNotice(root,'暂无符合条件的纪念馆留言。');
+  followupPages(root,page,data.hasMore,loadMemorialComments);
+ }catch(error){if(session===csrf&&generation===memorialCommentGeneration)workspaceNotice(root,error.message,()=>loadMemorialComments(page));}
+}

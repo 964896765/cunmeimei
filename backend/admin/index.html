@@ -8,40 +8,87 @@
  </form></section></main>
 <div id="dashboard" class="admin-layout" hidden>
  <aside id="workspace-sidebar" class="sidebar"><div class="brand"><span class="brand-mark" aria-hidden="true">村</span><div><strong>青方睐村美美</strong><span>运营后台</span></div></div><nav class="admin-nav" aria-label="后台功能">
-<div class="nav-group"><p>运营工作台</p><a id="review-workbench-nav" href="#review-workbench" data-workspace-link="review-workbench"><span class="nav-icon" data-icon="dashboard" aria-hidden="true"></span><span class="nav-link-label">工作台</span></a></div>
-<div class="nav-group"><p>内容管理</p><a id="home-console-nav" href="#home-console" data-workspace-link="home-console" data-permissions="operations" hidden><span class="nav-icon" data-icon="image" aria-hidden="true"></span><span class="nav-link-label">首页与资讯</span></a><a id="publications-nav" href="#publications" data-workspace-link="publications" data-permissions="operations qualification" hidden><span class="nav-icon" data-icon="records" aria-hidden="true"></span><span class="nav-link-label">内容审核</span></a></div>
-<div class="nav-group"><p>审核中心</p><a id="audit-center-nav" href="#audit-center" data-workspace-link="audit-center" data-shared-workspace="review-workbench"><span class="nav-icon" data-icon="check" aria-hidden="true"></span><span class="nav-link-label">统一审核</span></a></div>
-<div class="nav-group"><p>用户管理</p><a id="trust-users-nav" href="#trust-users" data-workspace-link="trust-users" data-permissions="operations qualification privacy" hidden><span class="nav-icon" data-icon="person" aria-hidden="true"></span><span class="nav-link-label">用户管理</span></a><a id="privacy-directory-nav" href="#privacy-directory" data-workspace-link="privacy-directory" data-permissions="privacy" hidden><span class="nav-icon" data-icon="lock" aria-hidden="true"></span><span class="nav-link-label">个人数据办理</span></a></div>
-<div class="nav-group"><p>商家管理</p><a id="merchant-intake-nav" href="#merchant-intake" data-workspace-link="merchant-intake" data-permissions="operations qualification" hidden><span class="nav-icon" data-icon="store" aria-hidden="true"></span><span class="nav-link-label">商家入驻</span></a><a id="trust-qualifications-nav" href="#trust-qualifications" data-workspace-link="trust-qualifications" data-permissions="qualification" hidden><span class="nav-icon" data-icon="check" aria-hidden="true"></span><span class="nav-link-label">资质核验</span></a></div>
-<div class="nav-group"><p>业务服务</p><a id="workflow-console-nav" href="#workflow-console" data-workspace-link="workflow-console" data-permissions="operations qualification" hidden><span class="nav-icon" data-icon="layers" aria-hidden="true"></span><span class="nav-link-label">权益与行业业务</span></a></div>
-<div class="nav-group"><p>地区与地图</p><a id="categories-nav" href="#categories" data-workspace-link="categories" data-permissions="operations" hidden><span class="nav-icon" data-icon="layers" aria-hidden="true"></span><span class="nav-link-label">地区与分类</span></a><a id="map-directory-nav" href="#map-directory" data-workspace-link="map-directory" data-permissions="operations" hidden><span class="nav-icon" data-icon="pin" aria-hidden="true"></span><span class="nav-link-label">公开地图点位</span></a></div>
-<div class="nav-group"><p>公益与悼念</p><a id="charity-nav" href="#charity-console" data-workspace-link="charity-console" data-permissions="charity" hidden><span class="nav-icon" data-icon="heart" aria-hidden="true"></span><span class="nav-link-label">爱心传递</span></a><a id="memorial-console-nav" href="#memorial-console" data-workspace-link="memorial-console" data-permissions="operations qualification" hidden><span class="nav-icon" data-icon="records" aria-hidden="true"></span><span class="nav-link-label">悼念专区审核</span></a></div>
-<div class="nav-group"><p>平台治理</p><a id="report-directory-nav" href="#report-directory" data-workspace-link="report-directory" data-permissions="operations" hidden><span class="nav-icon" data-icon="flag" aria-hidden="true"></span><span class="nav-link-label">举报与申诉</span></a><a id="trust-risks-nav" href="#trust-risks" data-workspace-link="trust-risks" data-permissions="operations" hidden><span class="nav-icon" data-icon="shield" aria-hidden="true"></span><span class="nav-link-label">风险管理</span></a></div>
-<div class="nav-group"><p>数据中心</p><a id="data-center-nav" href="#data-center" data-workspace-link="data-center" data-permissions="analytics" hidden><span class="nav-icon" data-icon="dashboard" aria-hidden="true"></span><span class="nav-link-label">运营数据</span></a></div>
-<div class="nav-group"><p>系统管理</p><a id="system-status-nav" href="#system-status" data-workspace-link="system-status" data-permissions="system" hidden><span class="nav-icon" data-icon="shield" aria-hidden="true"></span><span class="nav-link-label">系统状态</span></a><a id="trust-audit-nav" href="#trust-audit" data-workspace-link="trust-audit" data-permissions="operations qualification privacy" hidden><span class="nav-icon" data-icon="records" aria-hidden="true"></span><span class="nav-link-label">操作日志</span></a><a id="admin-accounts-nav" href="#admin-accounts" data-workspace-link="admin-accounts" data-permissions="accounts" hidden><span class="nav-icon" data-icon="lock" aria-hidden="true"></span><span class="nav-link-label">管理员账号</span></a></div></nav></aside>
+  <a href="#review-workbench" data-workspace-group="desk" aria-label="工作台" title="工作台" hidden><span class="nav-icon" data-icon="dashboard" aria-hidden="true"></span><span class="nav-link-label">工作台</span></a>
+  <a href="#audit-center" data-workspace-group="review" aria-label="审核中心" title="审核中心" hidden><span class="nav-icon" data-icon="check" aria-hidden="true"></span><span class="nav-link-label">审核中心</span></a>
+  <a href="#publications" data-workspace-group="content" aria-label="内容管理" title="内容管理" hidden><span class="nav-icon" data-icon="records" aria-hidden="true"></span><span class="nav-link-label">内容管理</span></a>
+  <a href="#trust-users" data-workspace-group="users" aria-label="用户管理" title="用户管理" hidden><span class="nav-icon" data-icon="person" aria-hidden="true"></span><span class="nav-link-label">用户管理</span></a>
+  <a href="#merchant-intake" data-workspace-group="merchants" aria-label="商家管理" title="商家管理" hidden><span class="nav-icon" data-icon="store" aria-hidden="true"></span><span class="nav-link-label">商家管理</span></a>
+  <a href="#workflow-console" data-workspace-group="business" aria-label="业务管理" title="业务管理" hidden><span class="nav-icon" data-icon="layers" aria-hidden="true"></span><span class="nav-link-label">业务管理</span></a>
+  <a href="#categories" data-workspace-group="places" aria-label="地区与地图" title="地区与地图" hidden><span class="nav-icon" data-icon="pin" aria-hidden="true"></span><span class="nav-link-label">地区与地图</span></a>
+  <a href="#charity-console" data-workspace-group="charity" aria-label="爱心传递" title="爱心传递" hidden><span class="nav-icon" data-icon="heart" aria-hidden="true"></span><span class="nav-link-label">爱心传递</span></a>
+  <a href="#memorial-console" data-workspace-group="memorial" aria-label="悼念专区" title="悼念专区" hidden><span class="nav-icon" data-icon="records" aria-hidden="true"></span><span class="nav-link-label">悼念专区</span></a>
+  <a href="#report-directory" data-workspace-group="governance" aria-label="平台治理" title="平台治理" hidden><span class="nav-icon" data-icon="shield" aria-hidden="true"></span><span class="nav-link-label">平台治理</span></a>
+  <a href="#data-center" data-workspace-group="analytics" aria-label="数据中心" title="数据中心" hidden><span class="nav-icon" data-icon="chart" aria-hidden="true"></span><span class="nav-link-label">数据中心</span></a>
+  <a href="#system-status" data-workspace-group="system" aria-label="系统管理" title="系统管理" hidden><span class="nav-icon" data-icon="settings" aria-hidden="true"></span><span class="nav-link-label">系统管理</span></a>
+ </nav></aside>
  <button id="nav-scrim" class="nav-scrim" type="button" aria-label="关闭导航" hidden></button>
- <main class="workspace-main"><header class="workspace-bar"><div class="workspace-location"><button class="menu-button secondary" id="nav-toggle" type="button" aria-label="打开导航" aria-controls="workspace-sidebar" aria-expanded="false"><span aria-hidden="true"></span></button><span class="workspace-root">运营后台</span><span class="breadcrumb-divider" aria-hidden="true">/</span><strong id="workspace-name">工作台</strong></div><div class="header-actions"><label class="workspace-search"><span class="sr-only">筛选导航</span><input id="workspace-search" type="search" placeholder="搜索菜单" maxlength="40"></label><span id="workspace-environment" class="environment-tag" hidden></span><span id="current-admin" class="account-name" hidden></span><button id="refresh" type="button" class="secondary" hidden>刷新</button><button id="logout" type="button" class="logout-button" hidden>退出</button></div></header>
+ <main class="workspace-main"><header class="workspace-bar"><div class="workspace-location"><button class="menu-button secondary" id="nav-toggle" type="button" aria-label="打开导航" aria-controls="workspace-sidebar" aria-expanded="false"><span aria-hidden="true"></span></button><span class="workspace-root">运营后台</span><span class="breadcrumb-divider" aria-hidden="true">/</span><strong id="workspace-name">工作台</strong></div><div class="header-actions"><label class="workspace-search"><span class="sr-only">筛选导航</span><input id="workspace-search" type="search" placeholder="搜索菜单" maxlength="40"></label><span id="workspace-environment" class="environment-tag" hidden></span><span id="current-admin" class="account-name" hidden></span><button id="admin-inbox-button" type="button" class="secondary" hidden>通知<span id="admin-inbox-count"></span></button><button id="refresh" type="button" class="secondary" hidden>刷新</button><button id="logout" type="button" class="logout-button" hidden>退出</button></div></header>
  <div class="workspace-content">
+ <nav id="workspace-subnav" class="workspace-subnav" aria-label="当前模块功能" hidden>
+  <a id="review-workbench-nav" href="#review-workbench" data-workspace-parent="desk" data-workspace-link="review-workbench"><span class="nav-link-label">工作台</span></a>
+  <a id="audit-center-nav" href="#audit-center" data-workspace-parent="review" data-workspace-link="audit-center" data-shared-workspace="review-workbench"><span class="nav-link-label">待审事项</span></a>
+  <a href="#review-rechecks" data-workspace-parent="review" data-workspace-link="review-rechecks" data-permissions="personal" hidden>复核工单</a>
+  <a id="publications-nav" href="#publications" data-workspace-parent="content" data-workspace-link="publications" data-permissions="operations qualification" hidden><span class="nav-link-label">内容审核</span></a>
+  <a id="home-console-nav" href="#home-console" data-workspace-parent="content" data-workspace-link="home-console" data-permissions="operations" hidden><span class="nav-link-label">首页与资讯</span></a>
+  <a id="trust-users-nav" href="#trust-users" data-workspace-parent="users" data-workspace-link="trust-users" data-permissions="operations qualification privacy" hidden><span class="nav-link-label">用户档案</span></a>
+  <a id="privacy-directory-nav" href="#privacy-directory" data-workspace-parent="users" data-workspace-link="privacy-directory" data-permissions="privacy" hidden><span class="nav-link-label">个人数据办理</span></a>
+  <a id="merchant-intake-nav" href="#merchant-intake" data-workspace-parent="merchants" data-workspace-link="merchant-intake" data-permissions="operations qualification" hidden><span class="nav-link-label">商家入驻</span></a>
+  <a id="trust-qualifications-nav" href="#trust-qualifications" data-workspace-parent="merchants" data-workspace-link="trust-qualifications" data-permissions="qualification" hidden><span class="nav-link-label">资质核验</span></a>
+  <a id="workflow-console-nav" href="#workflow-console" data-workspace-parent="business" data-workspace-link="workflow-console" data-permissions="operations qualification" hidden><span class="nav-link-label">权益与行业业务</span></a>
+  <a id="categories-nav" href="#categories" data-workspace-parent="places" data-workspace-link="categories" data-permissions="operations" hidden><span class="nav-link-label">地区与分类</span></a>
+  <a id="map-directory-nav" href="#map-directory" data-workspace-parent="places" data-workspace-link="map-directory" data-permissions="operations" hidden><span class="nav-link-label">公开地图点位</span></a>
+  <a id="charity-nav" href="#charity-console" data-workspace-parent="charity" data-workspace-link="charity-console" data-permissions="charity" hidden><span class="nav-link-label">爱心传递</span></a>
+  <a id="memorial-console-nav" href="#memorial-console" data-workspace-parent="memorial" data-workspace-link="memorial-console" data-permissions="operations qualification" hidden><span class="nav-link-label">纪念馆审核</span></a>
+  <a href="#memorial-comments" data-workspace-parent="memorial" data-workspace-link="memorial-comments" data-permissions="operations" hidden>留言审核</a>
+  <a id="report-directory-nav" href="#report-directory" data-workspace-parent="governance" data-workspace-link="report-directory" data-permissions="operations" hidden><span class="nav-link-label">举报与申诉</span></a>
+  <a id="trust-risks-nav" href="#trust-risks" data-workspace-parent="governance" data-workspace-link="trust-risks" data-permissions="operations" hidden><span class="nav-link-label">风险管理</span></a>
+  <a id="data-center-nav" href="#data-center" data-workspace-parent="analytics" data-workspace-link="data-center" data-permissions="analytics" hidden><span class="nav-link-label">运营数据</span></a>
+  <a id="system-status-nav" href="#system-status" data-workspace-parent="system" data-workspace-link="system-status" data-permissions="system" hidden><span class="nav-link-label">系统状态</span></a>
+  <a id="trust-audit-nav" href="#trust-audit" data-workspace-parent="system" data-workspace-link="trust-audit" data-permissions="operations qualification privacy" hidden><span class="nav-link-label">操作日志</span></a>
+  <a href="#admin-inbox" data-workspace-parent="system" data-workspace-link="admin-inbox" data-permissions="personal" hidden>通知中心</a>
+  <a id="admin-accounts-nav" href="#admin-accounts" data-workspace-parent="system" data-workspace-link="admin-accounts" data-permissions="accounts" hidden><span class="nav-link-label">管理员账号</span></a>
+ </nav>
 <section class="workspace-panel" data-workspace="review-workbench">
-<header class="page-intro workbench-intro"><div><h1 id="workbench-title" tabindex="-1">运营工作台</h1><p>襄阳市 · <time id="workbench-date"></time></p></div><span id="workbench-updated" class="muted" aria-live="polite"></span></header>
-<div id="stats" class="grid metric-grid" aria-label="运营指标" aria-live="polite"><p class="muted">正在读取运营数据…</p></div>
-<div class="workbench-grid" id="review-workbench">
- <section class="card queue-card"><header class="queue-header"><div><h2>统一待办</h2><p>由原业务状态实时生成</p></div><button id="workbench-mine" class="secondary" type="button">我的任务</button></header>
+<header class="page-intro workbench-intro"><div><h1 id="workbench-title" tabindex="-1">工作台</h1><p>襄阳市 · <time id="workbench-date"></time></p></div><span id="workbench-updated" class="muted" aria-live="polite"></span></header>
+<div id="stats" class="metric-strip" aria-label="待办统计" aria-live="polite"><p class="muted">正在读取运营数据…</p></div>
+<div id="review-workbench">
+ <section class="card queue-card" aria-label="统一待办">
+ <div class="queue-views" role="group" aria-label="待办视图">
+  <button id="workbench-all" type="button" aria-pressed="true">全部待办</button>
+  <button id="workbench-mine" type="button" aria-pressed="false">我的任务</button>
+  <button id="workbench-high" type="button" aria-pressed="false">高风险</button>
+  <button id="workbench-overdue" type="button" aria-pressed="false">已逾期</button>
+ </div>
  <form id="task-filters" class="task-filters">
-  <label>搜索事项<input id="task-query" type="search" maxlength="80" placeholder="对象或编号"></label>
-  <label>类型<select id="task-kind"><option value="">全部待办</option></select></label>
-  <label>优先级<select id="task-focus"><option value="">全部</option><option value="high">高风险</option><option value="overdue">已逾期</option><option value="reports">待处理举报</option></select></label>
-  <label class="task-advanced">责任人<select id="task-owner"><option value="">全部</option><option value="mine">我的任务</option><option value="unassigned">未认领</option></select></label>
-  <label class="task-advanced">时间<select id="task-days"><option value="">全部</option><option value="1">近 24 小时</option><option value="7">近 7 天</option><option value="30">近 30 天</option></select></label>
-  <label class="task-advanced">区县<input id="task-district" maxlength="40" placeholder="全部区县" list="admin-districts"><datalist id="admin-districts"></datalist></label>
-  <label class="task-advanced">排序<select id="task-sort"><option value="">优先级</option><option value="due">处理时限</option><option value="recent">最新提交</option></select></label>
-  <div class="filter-actions"><button type="button" class="secondary" id="task-advanced-toggle" aria-expanded="false">更多筛选</button><button type="submit">筛选</button><button type="reset" class="secondary">重置</button></div>
+  <label>搜索事项<input id="task-query" type="search" maxlength="80" placeholder="搜索对象或编号"></label>
+  <label>类型<select id="task-kind"><option value="">全部类型</option></select></label>
+  <input type="hidden" id="task-focus" value="">
+  <div class="filter-actions"><button type="submit">查询</button><button type="button" class="secondary" id="task-advanced-toggle" aria-controls="task-advanced" aria-expanded="false">高级筛选</button><button type="button" id="task-reset" class="secondary">重置</button></div>
+  <div id="task-advanced" class="task-advanced" hidden>
+  <label>责任人<select id="task-owner"><option value="">全部</option><option value="mine">我的任务</option><option value="unassigned">未认领</option></select></label>
+  <label>时间<select id="task-days"><option value="">全部</option><option value="1">近 24 小时</option><option value="7">近 7 天</option><option value="30">近 30 天</option></select></label>
+  <label>区县<input id="task-district" maxlength="40" placeholder="全部区县" list="admin-districts"><datalist id="admin-districts"></datalist></label>
+  <label>排序<select id="task-sort"><option value="">优先级</option><option value="due">处理时限</option><option value="recent">最新提交</option></select></label>
+  </div>
  </form>
  <div id="task-list" aria-live="polite"></div><div id="task-paging" class="actions"></div><div id="task-detail" tabindex="-1"></div>
- <details id="workbench-history"><summary>审核档案</summary><form id="history-filters" class="task-filters"><label>事项类型<select id="history-kind"></select></label><label>事项编号<input id="history-id" maxlength="36" required></label><button type="submit">查询记录</button></form><div id="history-list" aria-live="polite"></div></details>
+ <details id="workbench-history" hidden><summary>审核档案</summary><form id="history-filters" class="task-filters"><label>事项类型<select id="history-kind"></select></label><label>事项编号<input id="history-id" maxlength="36" required></label><button type="submit">查询记录</button></form><div id="history-list" aria-live="polite"></div></details>
  </section>
- <aside class="queue-breakdown"><details class="card" open><summary>待办分布</summary><div id="task-counts"></div></details><details class="card" id="workbench-system" hidden><summary>运行异常</summary><div id="workbench-health"></div></details></aside>
+ <details class="card workbench-health" id="workbench-system" hidden><summary>运行异常</summary><div id="workbench-health"></div></details>
 </div>
+</section>
+<section class="workspace-panel" data-workspace="review-rechecks" hidden>
+ <header class="page-intro"><h1 tabindex="-1">复核工单</h1><p>跟进已审事项的复核，原审核结论仍按原业务流程处理。</p></header>
+ <section class="card"><form id="recheck-filter" class="task-filters"><label>办理状态<select id="recheck-status"><option value="open">待复核</option><option value="closed">已办结</option></select></label><button type="submit">查询</button></form><div id="recheck-list" aria-live="polite"></div><div id="recheck-detail" tabindex="-1"></div></section>
+</section>
+<section class="workspace-panel" data-workspace="admin-inbox" hidden>
+ <header class="page-intro"><h1 tabindex="-1">通知中心</h1></header>
+ <section class="card"><label><input id="admin-inbox-unread" type="checkbox">只看未读</label><div id="admin-inbox-list" aria-live="polite"></div></section>
+</section>
+<section class="workspace-panel" data-workspace="memorial-comments" hidden>
+ <header class="page-intro"><h1 tabindex="-1">留言审核</h1><p>核对留言、相关授权和展示范围。</p></header>
+ <section class="card"><form id="memorial-comment-filters" class="task-filters"><label>审核状态<select id="memorial-comment-status"><option value="pending">待审核</option><option value="approved">已通过</option><option value="rejected">未通过</option><option value="removed">已撤下</option></select></label><button type="submit">查询</button></form>
+ <div id="memorial-comment-list" aria-live="polite"></div></section>
 </section>
 <section class="workspace-panel" data-workspace="publications" hidden>
  <header class="page-intro"><h1 tabindex="-1">内容审核</h1><p>核对发布内容、预约服务和历史留言。</p></header>
@@ -128,7 +175,7 @@
  <details class="card" id="charity-console" hidden><summary>爱心传递</summary><div id="charity-console-body"></div></details>
 </section>
 <section class="workspace-panel" data-workspace="memorial-console" hidden>
- <header class="page-intro"><h1 tabindex="-1">悼念专区审核</h1><p>复核家属授权、公开资料和举报。</p></header>
+ <header class="page-intro"><h1 tabindex="-1">悼念专区</h1><p>复核家属授权、公开资料和举报。</p></header>
  <details class="card memorial-admin" id="memorial-console"><summary>悼念专区内部审核</summary><p class="muted">公开入口默认关闭。家属授权材料由核验角色读取，生平与纪念照片由运营角色独立审核。完成开放条件核查后再配置公开入口。</p><div id="memorial-console-body"></div></details>
 </section>
 <section class="workspace-panel" data-workspace="categories" hidden>

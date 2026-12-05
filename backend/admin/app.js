@@ -1,43 +1,39 @@
 'use strict';
 let taskPage=1,taskGeneration=0;
-const taskNames={businesscase:'业务争议',publication:'内容审核',risk:'风险及重复信息',qualification:'特殊资质',merchant:'商家核验',report:'举报',appeal:'申诉',privacy:'数据权利',contact:'联系超时',service:'服务审核',operations:'系统异常',points:'贡献积分复核',rewardappeal:'积分申诉',homecontent:'首页内容审核',homereport:'首页内容纠错',benefit:'权益核销',promotion:'推广素材',advertiser:'广告主体',industry:'行业业务',industrycredential:'项目主体资质',industryreport:'行业举报',memorialauth:'纪念馆授权',memorialhall:'纪念馆内容',memorialpublic:'纪念馆公开审核',memorialreport:'纪念馆争议',charityrequest:'公益申请与监督',charityparticipation:'公益参与'};
+const taskNames={businesscase:'业务争议',publication:'内容审核',risk:'风险及重复信息',qualification:'特殊资质',merchant:'商家核验',report:'举报',appeal:'申诉',privacy:'数据权利',contact:'联系超时',service:'服务审核',operations:'系统异常',points:'贡献积分复核',rewardappeal:'积分申诉',homecontent:'首页内容审核',homereport:'首页内容纠错',benefit:'权益核销',promotion:'推广素材',advertiser:'广告主体',industry:'行业业务',industrycredential:'项目主体资质',industryreport:'行业举报',memorialauth:'纪念馆授权',memorialhall:'纪念馆内容',memorialpublic:'纪念馆公开审核',memorialreport:'纪念馆争议',memorialcomment:'纪念馆留言',charityrequest:'公益申请与监督',charityparticipation:'公益参与'};
 const signalNames={duplicate_content:'重复正文',duplicate_image:'重复图片',image_manual_review_required:'图片需人工检查',contact_in_content:'正文含联系方式',external_contact:'外部联系引导',transfer_request:'资金转账风险',credential_request:'验证码或密码风险',same_phone:'互动双方绑定同一号码',shared_phone_history:'双方存在近期共用号码历史',reciprocal_interaction:'双方相互互动',new_account_burst:'新账号短时跨作者互动',account_restricted:'账号仍有严重行为限制',account_risk:'账号风险待核对',publication_risk:'信息风险待复核',recipient_unverified:'贡献作者号码未验证',actor_unverified:'互动账号号码未验证',insufficient_reversal_balance:'余额不足，待冲正'};
 let taskRequest,taskDetailGeneration=0;
 async function loadTasks(){
  const generation=++taskGeneration, session=csrf;
  taskRequest?.abort();
  const request=taskRequest=new AbortController();
- const counts=el('task-counts'), list=el('task-list'), paging=el('task-paging');
+ const list=el('task-list'), paging=el('task-paging');
  const filter=el('task-kind'), history=el('history-kind');
  for(const select of [filter,history]){
   const value=select.value;
   select.replaceChildren();
-  if(select===filter)select.append(new Option('全部待办',''));
+  if(select===filter)select.append(new Option('全部类型',''));
   for(const [kind,label] of Object.entries(taskNames)){
    if(canAdmin(taskPermissionFor(kind)))select.append(new Option(label,kind));
   }
   if([...select.options].some(option=>option.value===value))select.value=value;
  }
  el('workbench-mine').disabled=!currentAdminAccount;
- el('workbench-mine').setAttribute('aria-pressed',String(el('task-owner').value==='mine'));
+ syncQueueViews();
  if(!list.children.length)workspaceNotice(list,'正在读取待办…');
  try{
   const query=boardParams();
+  const hasFilters=query.size>0;
   query.set('page',taskPage);
-  const data=await api('/admin/api/workbench?'+query,'GET',null,request.signal);
+  const [items,metrics]=await Promise.allSettled([
+   api('/admin/api/workbench?'+query,'GET',null,request.signal),
+   hasFilters?api('/admin/api/workbench?size=1','GET',null,request.signal):null
+  ]);
   if(generation!==taskGeneration||session!==csrf)return;
+  if(items.status==='rejected')throw items.reason;
+  const data=items.value;
   if(taskPage>1&&!data.items.length){taskPage--;return loadTasks();}
-  counts.replaceChildren();
-  for(const [kind,label] of Object.entries(taskNames)){
-   if(!data.counts[kind])continue;
-   const control=button(label+' ',()=>{filter.value=filter.value===kind?'':kind;return refreshQueue();});
-   control.className='badge';
-   control.setAttribute('aria-pressed',String(filter.value===kind));
-   control.append(cell('span',data.counts[kind],'task-count'));
-   counts.append(control);
-  }
-  if(!counts.children.length)counts.append(cell('p','当前筛选无待办','muted'));
-  queueMetrics(data);
+  queueMetrics(hasFilters?metrics.value:data);
   list.replaceChildren();paging.replaceChildren();
   if(data.items.length)queueRows(list,data.items);
   else workspaceNotice(list,'当前筛选没有待处理事项。');
@@ -46,7 +42,7 @@ async function loadTasks(){
   if(taskPage*data.size<data.total)paging.append(button('下一页',()=>{taskPage++;return loadTasks();}));
  }catch(error){
   if(generation!==taskGeneration||session!==csrf||request.signal.aborted)return;
-  queueMetrics(null);counts.replaceChildren();paging.replaceChildren();
+  queueMetrics(null);paging.replaceChildren();
   workspaceNotice(list,'待办读取失败。'+error.message,loadTasks);
  }
 }
@@ -75,6 +71,10 @@ async function openTask(kind,id){
  if(['memorialauth','memorialhall','memorialpublic'].includes(kind)){
   const specialty=cell('div');root.append(specialty);
   await memorialDetail(specialty,id,kind==='memorialauth',async()=>{root.replaceChildren();await reload();});
+  return;
+ }
+ if(kind==='memorialcomment'){
+  renderMemorialComment(root,d,async()=>{root.replaceChildren();await reload();});
   return;
  }
  if(kind==='memorialreport'){
@@ -219,16 +219,29 @@ function activateWorkspace(requested,navigate=false){
   if(link===selected)link.setAttribute('aria-current','page');
   else link.removeAttribute('aria-current');
  }
+ const group=selected.dataset.workspaceParent;
+ const tabs=links.filter(link=>link.dataset.workspaceParent===group&&!link.hidden);
+ const subnav=el('workspace-subnav');
+ subnav.hidden=tabs.length<2;
+ for(const link of links)link.dataset.currentGroup=String(link.dataset.workspaceParent===group);
+ for(const primary of document.querySelectorAll('[data-workspace-group]')){
+  if(primary.dataset.workspaceGroup===group)primary.setAttribute('aria-current','page');
+  else primary.removeAttribute('aria-current');
+ }
  const panels=[...document.querySelectorAll('[data-workspace]')];
  for(const panel of panels)panel.hidden=panel.dataset.workspace!==panelKey;
- el('workbench-title').textContent=target==='audit-center'?'审核中心':'运营工作台';
+ el('workbench-title').textContent=target==='audit-center'?'审核中心':'工作台';
+ el('workbench-history').hidden=target!=='audit-center';
  if(changed&&target==='data-center')loadAnalytics();
  if(changed&&target==='system-status')loadSystemStatus();
  if(changed&&target==='categories')loadProjectCatalog();
  if(changed&&target==='home-console')loadHomeConsole();
  if(changed&&target==='workflow-console')loadWorkflowConsole();
  if(changed&&target==='memorial-console')loadMemorialConsole();
- el('workspace-name').textContent=selected.textContent.trim();
+ if(changed&&target==='memorial-comments')loadMemorialComments();
+ if(changed&&target==='review-rechecks')loadRechecks();
+ if(changed&&target==='admin-inbox')loadAdminInbox();
+ el('workspace-name').textContent=document.querySelector('[data-workspace-group][aria-current]')?.getAttribute('aria-label')||selected.textContent.trim();
  const primary=el(target);
  if(primary?.tagName==='DETAILS'&&!primary.hidden)primary.open=true;
  if(navigate&&changed&&window.location.hash!=='#'+target)window.history.pushState(null,'','#'+target);
@@ -240,17 +253,21 @@ function activateWorkspace(requested,navigate=false){
 }
 function filterWorkspaceMenu(){
  const query=el('workspace-search').value.trim().toLowerCase();
- for(const link of document.querySelectorAll('[data-workspace-link]')){
-  const group=link.closest('.nav-group');
-  link.dataset.menuMatch=String(!query||(link.textContent+' '+group.querySelector('p').textContent).toLowerCase().includes(query));
+ const links=[...document.querySelectorAll('[data-workspace-link]')].filter(link=>!link.hidden);
+ for(const group of document.querySelectorAll('[data-workspace-group]')){
+  const children=links.filter(link=>link.dataset.workspaceParent===group.dataset.workspaceGroup);
+  group.hidden=!children.length;
+  const groupLabel=group.getAttribute('aria-label');
+  const match=children.find(link=>link.textContent.toLowerCase().includes(query));
+  group.dataset.menuMatch=String(!query||groupLabel.toLowerCase().includes(query)||!!match);
+  if(children.length)group.href=(query&&match?match:children[0]).getAttribute('href');
  }
- for(const group of document.querySelectorAll('.nav-group'))group.hidden=!group.querySelector('a:not([hidden]):not([data-menu-match="false"])');
 }
 function syncWorkspacePermissions(){
  if(!document.querySelectorAll)return;
  for(const link of document.querySelectorAll('[data-workspace-link]')){
   const required=link.dataset.permissions;
-  link.hidden=!!required&&!required.split(' ').some(permission=>permission==='accounts'?!!currentAdminAccount&&canRole('superadmin'):canAdmin(permission));
+  link.hidden=!!required&&!required.split(' ').some(permission=>permission==='accounts'?!!currentAdminAccount&&canRole('superadmin'):permission==='personal'?!!currentAdminAccount:canAdmin(permission));
  }
  for(const panel of document.querySelectorAll('[data-section-permissions]')){
   panel.hidden=!panel.dataset.sectionPermissions.split(' ').some(canAdmin);
@@ -265,6 +282,12 @@ function setupWorkspaceNavigation(){
   link.addEventListener('click',event=>{
    if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
    event.preventDefault();activateWorkspace(link.dataset.workspaceLink,true);
+  });
+ }
+ for(const link of document.querySelectorAll('[data-workspace-group]')){
+  link.addEventListener('click',event=>{
+   if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
+   event.preventDefault();activateWorkspace(link.hash.slice(1),true);
   });
  }
  const navToggle=el('nav-toggle');
@@ -631,7 +654,9 @@ async function loadMerchantRenewals(cursor=''){
 }
 async function reload(){
  const specialty={categories:()=>loadProjectCatalog(), 'data-center':()=>loadAnalytics(), 'system-status':()=>loadSystemStatus(),
-  'home-console':()=>loadHomeConsole(), 'workflow-console':()=>loadWorkflowConsole(), 'memorial-console':()=>loadMemorialConsole()};
+  'home-console':()=>loadHomeConsole(), 'workflow-console':()=>loadWorkflowConsole(), 'memorial-console':()=>loadMemorialConsole(),
+  'memorial-comments':()=>loadMemorialComments(), 'review-rechecks':()=>loadRechecks(), 'admin-inbox':()=>loadAdminInbox()};
+ refreshAdminInboxCount();
  const results=await Promise.allSettled([loadTasks(),reloadBusinessSections(),specialty[activeWorkspace]?.()]);
  if(results[1].status==='rejected')notify(results[1].reason.message);
 }
@@ -710,6 +735,7 @@ async function connected(){
   for(const id of ['dashboard','refresh','logout','current-admin','admin-accounts'])el(id).hidden=true;
   await loadMerchantRenewals();
   el('admin-accounts-body').replaceChildren();
+  resetAdminFollowups();
   el('current-admin').textContent='';
   el('login').hidden=false;
   if(error.status!==401){notify(error.message);return;}
@@ -726,7 +752,9 @@ async function connected(){
  for(const id of ['dashboard','refresh','logout'])el(id).hidden=false;
  el('current-admin').textContent=result.account?.displayName||'';el('current-admin').hidden=!result.account;
  el('admin-accounts').hidden=!(result.account&&result.role==='superadmin');
+ resetAdminFollowups();
  syncWorkspacePermissions();
+ refreshAdminInboxCount();
  activateWorkspace(globalThis.location?.hash.slice(1)||defaultWorkspace);
  if(!el('admin-accounts').hidden){try{await loadAdminAccounts(result.account.id);}catch(error){notify(error.message);}}
  try{await reload();}catch(error){notify(error.message);}

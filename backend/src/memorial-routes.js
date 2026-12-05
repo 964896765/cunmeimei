@@ -48,6 +48,45 @@ async function memorialRoutes({
     return (value - 1) * 20;
   };
   let match;
+  if (p === "/api/v1/memorial/me/shared" && m === "GET")
+    return send(200,await repo.memorialSharedList(await user(req),offset()));
+  if (p === "/api/v1/memorial/me/invitations/accept" && m === "POST") {
+    const uid=await user(req);
+    return send(200,await repo.memorialAcceptInvite(uid,(await body(req)).token));
+  }
+  if ((match=/^\/api\/v1\/memorial\/me\/comments\/([0-9a-f-]{36})$/i.exec(p)) && m === "GET")
+    return send(200,{item:await repo.memorialOwnComment(await user(req),match[1])});
+  if (p === "/api/v1/memorial/me/comments" && m === "GET")
+    return send(200,await repo.memorialOwnComments(await user(req),offset()));
+  if ((match=/^\/api\/v1\/memorial\/me\/shared\/([0-9a-f-]{36})$/i.exec(p)) && m === "GET")
+    return send(200,{hall:await repo.memorialSharedHall(await user(req),match[1])});
+  if ((match=/^\/api\/v1\/memorial\/me\/halls\/([0-9a-f-]{36})\/members$/i.exec(p))) {
+    const id=match[1];
+    if(m==="GET")return send(200,await repo.memorialManageMembers(await user(req),id));
+    if(m==="POST")return send(201,await repo.memorialIssueInvite(await user(req),id));
+  }
+  if ((match=/^\/api\/v1\/memorial\/me\/halls\/([0-9a-f-]{36})\/(members|invitations)\/([0-9a-f-]{36})$/i.exec(p)) && m==="DELETE")
+    return send(200,await repo.memorialRevokeMember(await user(req),...match.slice(1)));
+  if ((match=/^\/api\/v1\/memorial\/(halls|me\/shared)\/([0-9a-f-]{36})\/comments$/i.exec(p))) {
+    const [,scope,id]=match,audience=scope==="halls"?"public":"members";
+    if(audience==="public")publicAccess();
+    if(m==="GET")return send(200,await repo.memorialReadComments(audience==="public"?null:await user(req),id,audience,enabled,offset()));
+    if(m==="POST")return send(201,{item:await repo.memorialPostComment(await user(req),id,audience,enabled,await body(req))});
+  }
+  if (p === "/admin/api/memorial/comments" && m === "GET") {
+    admin(req);
+    return send(200,await repo.memorialCommentQueue(url.searchParams.get("status")||"pending",offset()));
+  }
+  if ((match=/^\/admin\/api\/memorial\/comments\/([0-9a-f-]{36})$/i.exec(p))) {
+    if(m==="GET"){
+      admin(req);
+      return send(200,{item:await repo.memorialAdminComment(match[1])});
+    }
+    if(m==="POST"){
+      const session=admin(req,true);
+      return send(200,{item:await repo.memorialReviewComment(match[1],await body(req),session,enabled)});
+    }
+  }
   if (p === "/api/v1/memorial/policy" && m === "GET")
     return send(200, policy.document());
   if (p === "/api/v1/memorial/halls" && m === "GET") {
