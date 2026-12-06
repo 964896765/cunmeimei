@@ -23,7 +23,7 @@ server {
 
     location = / { return 302 /admin; }
     location = /admin { try_files /admin/index.html =404; }
-    location ~ ^/admin/(brand-butterfly\.png|app\.css|(?:accounts|app|charity|control-center|home-content|memorial|publication-records|review-dialog|workflows)\.js)$ {
+    location ~ ^/admin/(admin-landscape\.webp|brand-butterfly\.png|app\.css|(?:accounts|app|charity|control-center|home-content|memorial|publication-records|review-dialog|workflows)\.js)$ {
         try_files $uri =404;
     }
     location ^~ /admin/api/ {

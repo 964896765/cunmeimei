@@ -65,7 +65,19 @@ test('real PostgreSQL launch foundation: workbench, immutable consent, points co
    assert.equal((await fetch(base+'/admin/api/workbench?size=999',{headers:{Cookie:cookie}})).status,400);assert.equal((await fetch(base+'/admin/api/workbench',{headers:{Cookie:cookie}})).status,200);
    assert.equal((await fetch(base+'/admin/api/workbench/publication/'+pubs[3],{headers:{Cookie:cookie}})).status,200);
    assert.equal((await fetch(base+'/admin/api/emergency-remove',{method:'POST',headers:{Cookie:cookie,'Content-Type':'application/json'},body:JSON.stringify({id:pubs[1],reason:'核实风险后下架测试内容'})})).status,403);
-   assert.equal((await fetch(base+'/admin/api/emergency-remove',{method:'POST',headers:{Cookie:cookie,'X-CSRF-Token':auth.csrf,'Content-Type':'application/json'},body:JSON.stringify({id:pubs[1],reason:'核实风险后下架测试内容'})})).status,200);assert.equal(await repo.getItem(pubs[1]),null);
+   const initial=await repo.ownPublication(owner,pubs[1]),reason='核实风险后下架测试内容';
+   const remove=revision=>fetch(base+'/admin/api/emergency-remove',{method:'POST',
+    headers:{Cookie:cookie,'X-CSRF-Token':auth.csrf,'Content-Type':'application/json'},
+    body:JSON.stringify({id:pubs[1],reason,revision})});
+   assert.equal((await remove(initial.revision+1)).status,409);
+   const responses=await Promise.all([remove(initial.revision),remove(initial.revision)]);
+   assert.deepEqual(responses.map(r=>r.status).sort(),[200,409]);
+   assert.equal(await repo.getItem(pubs[1]),null);
+   const closed=await repo.ownPublication(owner,pubs[1]);
+   assert.equal(closed.status,'closed');
+   assert.equal(closed.moderationReason,reason);
+   const notices=await pool.query("SELECT user_id,target_kind FROM user_notifications WHERE target_id=$1 AND title='发布信息已下架'",[pubs[1]]);
+   assert.deepEqual(notices.rows,[{user_id:owner,target_kind:'publication-record'}]);
   });
   await t.test('actual admin script renders the unified queue and opens a review without changing pages',async()=>{
    const fs=require('node:fs'),vm=require('node:vm');
@@ -91,7 +103,7 @@ test('real PostgreSQL launch foundation: workbench, immutable consent, points co
    class Option extends Element{constructor(label,value){super('option');this.value=value;this.textContent=label;}}
    const html=fs.readFileSync(require.resolve('../admin/index.html'),'utf8'),elements=new Map([...html.matchAll(/id="([^"]+)"/g)].map(x=>[x[1],new Element('div')]));
    let cookie='';const routes=[],base='http://127.0.0.1:'+app.address().port;
-   const context=vm.createContext({Option,Node:Element,AbortController,URLSearchParams,document:{getElementById:id=>{assert.ok(elements.has(id),'real HTML contains '+id);return elements.get(id);},createElement:tag=>new Element(tag),createTextNode:t=>({textContent:t})},fetch:async(route,options={})=>{routes.push(route);const r=await fetch(base+route,{...options,headers:{...options.headers,...(cookie?{Cookie:cookie}:{})}});if(r.headers.get('set-cookie'))cookie=r.headers.get('set-cookie').split(';')[0];return r;},confirm:()=>false,prompt:()=>null,console});
+   const context=vm.createContext({Option,Node:Element,AbortController,URLSearchParams,window:{innerWidth:1440},document:{querySelector:()=>null,getElementById:id=>{assert.ok(elements.has(id),'real HTML contains '+id);return elements.get(id);},createElement:tag=>new Element(tag),createTextNode:t=>({textContent:t})},fetch:async(route,options={})=>{routes.push(route);const r=await fetch(base+route,{...options,headers:{...options.headers,...(cookie?{Cookie:cookie}:{})}});if(r.headers.get('set-cookie'))cookie=r.headers.get('set-cookie').split(';')[0];return r;},confirm:()=>false,prompt:()=>null,console});
    vm.runInContext(fs.readFileSync(require.resolve('../admin/charity.js'),'utf8'),context);
    vm.runInContext(fs.readFileSync(require.resolve('../admin/publication-records.js'),'utf8'),context);
    vm.runInContext(fs.readFileSync(require.resolve('../admin/control-center.js'),'utf8'),context);

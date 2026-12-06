@@ -48,7 +48,9 @@ const tasks=`
  UNION ALL SELECT 'advertiser',id,created_at,name,user_id,2,jsonb_build_object('revision',revision) FROM advertisers WHERE status='pending'
  UNION ALL SELECT 'industry',id,created_at,payload->>'title',user_id,2,jsonb_build_object('revision',revision,'projectId',project_id,'district',payload->>'district','summary',left(payload->>'detail',160)) FROM industry_entries WHERE status='pending'
  UNION ALL SELECT 'industrycredential',id,created_at,'项目主体与专项资质待核验',user_id,2,jsonb_build_object('revision',revision,'projectId',project_id) FROM industry_credentials WHERE status='pending'
- UNION ALL SELECT 'industryreport',id,created_at,'行业项目举报待核查',user_id,0,jsonb_build_object('revision',revision,'entryId',entry_id) FROM industry_reports WHERE status='pending'
+ UNION ALL SELECT 'industryreport',r.id,r.created_at,coalesce(r.source_snapshot->>'title',e.payload->>'title','行业项目举报待核查'),r.user_id,0,
+  jsonb_build_object('revision',r.revision,'entryId',r.entry_id,'projectId',e.project_id,'district',coalesce(r.source_snapshot->>'district',e.payload->>'district'))
+  FROM industry_reports r JOIN industry_entries e ON e.id=r.entry_id WHERE r.status='pending'
  UNION ALL SELECT 'businesscase',id,updated_at,snapshot->>'title',applicant_id,0,jsonb_build_object('revision',revision,'sourceKind',source_kind) FROM business_cases WHERE status='disputed'
  UNION ALL SELECT 'charityrequest',id,updated_at,CASE kind WHEN 'aid' THEN '援助办理' WHEN 'oversight' THEN '公益监督反馈' ELSE '公益提议' END,NULL::uuid,
   CASE WHEN status='delivery_issue' OR kind='oversight' THEN 0 ELSE 2 END,jsonb_build_object('status',status,'revision',revision,'kind',kind)
@@ -90,7 +92,7 @@ function attachWorkbench(repo,pool){
   if(!kinds.includes(kind)||!require('./rules').uuid(id))throw invalidFilter();
   requirePermission(session,taskPermission(kind));
   const directKinds={qualification:'publication',service:'service',merchant:'merchant',industry:'industry',
-   privacy:'privacy_request',report:'report',homecontent:'home_content',risk:'risk'};
+   privacy:'privacy_request',report:'report',industryreport:'industry',homecontent:'home_content',risk:'risk'};
   const events=(await pool.query(`SELECT e.action,e.created_at AS "createdAt",a.display_name AS actor
     FROM admin_audit_events e LEFT JOIN admin_accounts a ON a.id=e.admin_account_id
     WHERE e.target_type=ANY($1::text[]) AND e.target_id=$2 ORDER BY e.created_at DESC,e.id DESC LIMIT 50`,
@@ -122,10 +124,11 @@ function attachWorkbench(repo,pool){
     WHERE t.kind=$1 AND t.id=$2`,[kind,id])).rows[0];
    if(!task)throw new ApiError(409,'TASK_CHANGED','任务已处理，请刷新待办');
    let detail={};
-   if(kind==='businesscase'){if(!hasRole(role,'operator'))detail={description:'双方私密约定和争议仅运营处理角色按需读取。'};else detail=await repo.adminBusinessCase(id);}
+   if(kind==='businesscase'){if(!hasRole(role,'operator'))detail={description:'双方私密约定和争议仅运营处理角色按需读取。'};else detail=await repo.adminBusinessCase(id,{client:c,accountId});}
    if(['benefit','promotion','advertiser','industry','industrycredential','industryreport'].includes(kind)){
     const table={benefit:'benefit_orders',promotion:'ad_campaigns',advertiser:'advertisers',industry:'industry_entries',industrycredential:'industry_credentials',industryreport:'industry_reports'}[kind];
-    detail=(await c.query('SELECT * FROM '+table+' WHERE id=$1',[id])).rows[0];
+    const columns=kind==='industryreport'?'entry_id,revision,status':'*';
+    detail=(await c.query('SELECT '+columns+' FROM '+table+' WHERE id=$1',[id])).rows[0];
     if(kind==='industryreport'){
      const row=(await c.query("SELECT status,revision,payload->>'title' title FROM industry_entries WHERE id=$1",[detail.entry_id])).rows[0];
      detail.entryRevision=row?.revision;detail.entryStatus=row?.status;detail.entryTitle=row?.title;
@@ -140,7 +143,9 @@ function attachWorkbench(repo,pool){
    if(kind==='service'){const {serviceReviewRevision}=require('./publication-records');detail=(await c.query(`SELECT title,description,district,price,image_ids AS "imageIds",${serviceReviewRevision('s')} AS "reviewRevision" FROM service_catalog s WHERE id=$1`,[id])).rows[0];const l=(await c.query('SELECT l.*,e.project_id,e.payload,public_service_source_ok(l.service_id) AS eligible FROM industry_service_links l JOIN industry_entries e ON e.id=l.entry_id WHERE l.service_id=$1',[id])).rows[0];if(l)detail.industryLink=l;}
    if(kind==='appeal')detail=(await c.query('SELECT reason,response,revision FROM trust_appeals WHERE id=$1',[id])).rows[0];
    if(kind==='memorialcomment')detail=await repo.memorialAdminComment(id);
-   if(kind==='memorialreport')detail=(await c.query('SELECT id,hall_id,kind,reason,status,revision FROM memorial_reports WHERE id=$1',[id])).rows[0];
+   if(kind==='memorialreport')detail=(await c.query(`SELECT r.id,r.hall_id,r.kind,r.reason,r.status,r.revision,
+     CASE WHEN h.status<>'deleted' THEN h.revision END AS "targetRevision",h.status AS "targetStatus"
+     FROM memorial_reports r JOIN memorial_halls h ON h.id=r.hall_id WHERE r.id=$1`,[id])).rows[0];
    if(kind==='contact')detail={description:'发布者超过48小时未处理。平台不代替用户接受联系；如存在投诉，请通过举报或风险处置流程核查。'};
    if(kind==='operations')detail={description:'任务：'+task.metadata.job+'；异常代码：'+task.metadata.code+'。请核对服务和账本，任务恢复正常后自动结案；不要直接修改积分余额。'};
    if(kind==='points')detail=(await c.query("SELECT e.publication_id AS \"publicationId\",e.publication_revision AS \"publicationRevision\",e.amount,e.status,e.rule_code AS \"ruleCode\",e.rule_snapshot AS \"ruleSnapshot\",e.signals,e.reason,e.revision,e.settle_after AS \"settleAfter\",(SELECT a.id FROM points_reward_appeals a WHERE a.reward_id=e.id AND a.status='pending') AS \"openAppealId\" FROM points_reward_events e WHERE e.id=$1",[id])).rows[0];
@@ -242,9 +247,11 @@ function attachWorkbench(repo,pool){
      throw new ApiError(409,'CONTENT_CHANGED','信息状态或版本已变化，请刷新后重试');
     await industry.removeReportedIndustry(c,entry);
    }else{
-    const r=await c.query(`UPDATE publications SET status='closed',moderation_reason=$2,updated_at=now()
-     WHERE id=$1 AND NOT is_test AND status IN ('published','pending') AND ($3::int IS NULL OR revision=$3) RETURNING id`,[id,reason,revision??null]);
-    if(!r.rowCount)throw new ApiError(409,'CONTENT_CHANGED','信息状态或版本已变化，请刷新后重试');
+    const {rows:[publication]}=await c.query(`UPDATE publications SET status='closed',moderation_reason=$2,reviewed_at=now(),updated_at=now()
+     WHERE id=$1 AND NOT is_test AND status IN ('published','pending') AND ($3::int IS NULL OR revision=$3) RETURNING user_id`,[id,reason,revision??null]);
+    if(!publication)throw new ApiError(409,'CONTENT_CHANGED','信息状态或版本已变化，请刷新后重试');
+    await c.query(`INSERT INTO user_notifications(user_id,title,body,target_kind,target_id)
+     VALUES($1,'发布信息已下架','请查看原记录及处理原因。','publication-record',$2)`,[publication.user_id,id]);
    }
    await c.query("INSERT INTO admin_audit_events(action,target_type,target_id,notes,admin_account_id) VALUES('emergency_remove','publication',$1,$2,$3)",[id,role+': '+reason,accountId]);
    await c.query('COMMIT');return {ok:true};

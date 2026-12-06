@@ -72,6 +72,22 @@ test('real PostgreSQL: phone gates, independent business checks, per-item consen
    const held=await req('/api/v1/me/chats/'+contact.id+'/messages','POST',{body:'请提供验证码',clientKey:'chat_held_message_12345'},reader);assert.equal(held.data.message.status,'held');assert.equal((await req('/api/v1/me/chats/'+contact.id,'GET',undefined,owner)).data.items.length,1);assert.equal((await req('/api/v1/me/trust','GET',undefined,reader)).data.restriction,null);
    const report={targetType:'message',targetId:msg.id,reason:'unsafe',description:'请人工核查这段沟通内容'};assert.equal((await req('/api/v1/reports','POST',report,outsider)).status,404);const r=await req('/api/v1/reports','POST',report,owner);assert.equal(r.status,201);assert.equal((await req('/admin/api/reports/'+r.data.report.id+'/evidence','GET',undefined,reader)).status,401);assert.equal((await req('/admin/api/reports/'+r.data.report.id+'/evidence','GET',undefined,operator)).data.body,'你好，想确认一下物品情况。');assert.ok((await pool.query("SELECT 1 FROM admin_audit_events WHERE action='report_evidence_read'")).rows.length);
   });
+  await t.test('manual release delivers one private notice to the original conversation recipient',async()=>{
+   const held=await req('/api/v1/me/chats/'+contact.id+'/messages','POST',{
+    body:'请记住验证码不要告诉任何人。',clientKey:'chat_release_message_12345'
+   },reader);
+   assert.equal(held.data.message.status,'held');
+   const risk=(await pool.query("SELECT id FROM risk_cases WHERE target_type='message' AND target_id=$1",[held.data.message.id])).rows[0].id;
+   const release='/admin/api/trust/risks/'+risk,decision={reason:'人工检查确认这是一条反诈提醒，不涉及索取敏感号码',releaseMessage:true};
+   const notices=async uid=>(await repo.notifications(uid,0)).items.filter(n=>n.targetKind==='contact'&&n.targetId===contact.id&&n.title==='收到站内消息').length;
+   const before=await notices(owner.userId),sender=await notices(reader.userId);
+   assert.equal((await req(release,'POST',decision,operator)).status,200);
+   assert.equal((await req(release,'POST',decision,operator)).status,409);
+   assert.equal(await notices(owner.userId),before+1);
+   assert.equal(await notices(reader.userId),sender);
+   const chat=(await req('/api/v1/me/chats/'+contact.id,'GET',undefined,owner)).data;
+   assert.ok(chat.items.some(item=>item.id===held.data.message.id));
+  });
   await t.test('severe action has a reason/expiry and owned appeal restores only the matching current restriction',async()=>{
    const status=(await req('/api/v1/me/trust','GET',undefined,reader)).data,restriction={level:'severe',revision:status.revision,until:new Date(Date.now()+86400e3).toISOString(),reason:'人工核实存在违规行为，需要暂时限制联系',confirmed:true,restrictContact:true};assert.equal((await req('/admin/api/trust/users/'+reader.userId+'/risk','POST',restriction,operator)).status,200);assert.equal((await req('/api/v1/me/chats/'+contact.id+'/messages','POST',{body:'限制期间不应发送',clientKey:'restricted_chat_12345'},reader)).data.error,'ACTION_RESTRICTED');assert.equal((await req('/api/v1/me/chats/'+contact.id,'GET',undefined,reader)).data.canSend,false);const state=(await req('/api/v1/me/trust','GET',undefined,reader)).data,action=state.actions.find(x=>x.action==='risk_severe');assert.equal((await req('/api/v1/me/trust/appeals','POST',{actionId:action.id,reason:'申请复核误判，补充说明具体情况'},outsider)).status,404);const appeal=(await req('/api/v1/me/trust/appeals','POST',{actionId:action.id,reason:'申请复核误判，补充说明具体情况'},reader)).data.appeal;assert.equal((await req('/admin/api/trust/appeals/'+appeal.id,'POST',{status:'accepted',response:'已重新核查，原限制应当解除',revision:1},operator)).status,200);assert.equal((await req('/api/v1/me/trust','GET',undefined,reader)).data.restriction,null);
   });

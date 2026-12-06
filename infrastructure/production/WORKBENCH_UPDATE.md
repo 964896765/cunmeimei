@@ -78,14 +78,16 @@ sudo bash infrastructure/production/diagnose.sh
 
 ## 5. 管理后台验证与发布
 
-在阿里云 DNS 为 `dgqfl.xyz` 添加主机记录 `admin`，类型 `A`，记录值 `8.156.72.144`，TTL 600 秒。提交前核对 ECS 当前公网地址与同名解析记录，已有冲突时先核实其用途。保留官网和 API 的解析记录。
+`admin.dgqfl.xyz` 已解析到 `8.156.72.144`。2026-12-07 公网检查中，管理首页、CSS 和登录配置接口均返回 `503 Management platform is under maintenance.`。先在 ECS 定位实际生效的维护站点，现有解析无需重建。
 
 管理站证书须覆盖 `admin.dgqfl.xyz`，在所用签发机构完成域名验证后，将完整证书链和私钥安全上传至文中路径。证书私钥仅由服务器管理员读取。可先在 Workbench 检查解析与当前 Nginx 配置。
 
 ```bash
-getent ahostsv4 admin.dgqfl.xyz
-sudo nginx -t
+cd "$HOME/cunmeimei-update/@RELEASE_ID@/@ARCHIVE_FOLDER@"
+sudo bash infrastructure/production/install.sh admin-diagnose
 ```
+
+`Admin virtual host` 和 `Admin reservation response` 会显示匹配的配置文件路径，`Local admin login mode` 用于核对 API 回环代理目标。维护配置仍生效时，由服务器管理员核对对应文件是否仅服务管理域名，并在切换窗口备份后停用该维护站点。若文件还包含官网或 API，先核对并只移除管理域名对应的维护 `server` 块。重试前执行 `sudo nginx -t`。诊断命令仅输出文件路径、状态与当前版本。
 
 确认解析返回本机公网地址且证书有效后，执行以下命令。脚本检查现有管理站配置，更新同一版本的后台静态资源，切换失败时还原管理站配置和此前静态版本。官网与 API 站点沿用现有站点配置和证书。
 
@@ -102,6 +104,8 @@ sudo nginx -t
 ```
 
 在浏览器打开 `https://admin.dgqfl.xyz/admin`，用既有个人管理员登录。核对首页平台总览的真实数据，分别进入信息、社区、商家、服务预约、公益、悼念、地图、消息、举报和系统管理。用受限角色验证目录和接口权限，再按第 7 节用真机核对原单、审核和通知。缺少管理域名或证书时停在本节前，外部服务配置沿用现有授权。
+
+`admin-status` 对比公网 HTML、样式、脚本和品牌图片的实际字节与当前后台目录，并检查后台目录与 API 版本一致。换版后的新文档按文件摘要请求样式和脚本，避免复用上一版浏览器缓存。
 
 ## 6. 验收既有短信接入
 

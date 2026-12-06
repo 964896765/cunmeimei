@@ -61,14 +61,72 @@ test('older contacts append with deduplication and stale account responses are i
  await c.page.refresh();assert.equal(c.page.data.pendingContacts,101);const load=c.page.moreContacts();gate.resolve({items:[contact,{...contact,id:'c2'}],hasMore:false});await load;assert.equal(c.page.data.contacts.length,2);assert.equal(c.page.data.contactPage,2);
  c.page.setData({contactsHasMore:true,contactPage:1});const late=deferred();response=late.promise;const secondLoad=c.page.moreContacts();c.state.owner='other:token';late.resolve({items:[{...contact,id:'old-account-private-row'}],hasMore:false});await secondLoad;assert.equal(c.page.data.contacts.some(x=>x.id==='old-account-private-row'),false);
 });
+test('a contact notification opens and retains an older owned record outside the first page',async()=>{
+ const original={...contact,id:'10000000-0000-4000-8000-000000000001'};
+ const linked={...notice,targetKind:'contact',targetId:original.id};
+ const {page}=client(async(method,url)=>{
+  if(method==='POST')return {};
+  if(url.endsWith(original.id))return {item:original};
+  if(url.includes('notifications'))return {items:[linked],unread:0};
+  return {items:[contact],hasMore:true,pendingCount:2};
+ });
+ await page.refresh();
+ page.setData({tab:'notices',searchOpen:true,query:'先前的搜索'});
+ await page.open(event({id:linked.id}));
+ assert.equal(page.data.tab,'contacts');
+ assert.equal(page.data.contacts[0].id,original.id);
+ assert.equal(page.data.expandedId,original.id);
+ assert.equal(page.data.searchOpen,false);
+ await page.refresh();
+ assert.equal(page.data.visibleContacts[0].id,original.id);
+ assert.equal(page.data.contactsHasMore,true);
+ page.toggleContact(event({id:original.id}));
+ assert.equal(page.data.expandedId,'');
+ await page.refresh();
+ assert.equal(page.data.contacts[0].id,contact.id);
+});
 test('message dates and categories preserve privacy-redacted server text and never fabricate identities',()=>{
  const now=new Date('2026-10-18T10:00:00');
  assert.equal(view.dateText('2026-10-18T08:02:00',now),'08:02');assert.equal(view.dateText('2026-10-17T18:00:00',now),'昨天');assert.equal(view.dateText('invalid',now),'');
  const masked=view.notice({...notice,title:'你有一条新的站内通知',body:'内容摘要已隐藏，请进入对应业务查看。'});
  assert.equal(masked.title,'你有一条新的站内通知');assert.equal(masked.body,'内容摘要已隐藏，请进入对应业务查看。');assert.equal(masked.category,'booking');
  assert.equal(view.notice({...notice,targetKind:'privacy'}).category,'other');assert.equal(view.notice({...notice,targetKind:'publication-expiry'}).category,'review');
- assert.equal(view.contact(contact).needsReply,true);assert.equal(view.contact({...contact,blocked:true}).needsReply,false);assert.equal(view.contact({...contact,outgoing:true}).needsReply,false);
+ assert.equal(view.contact(contact).needsReply,true);assert.equal(view.contact({...contact,endedAt:notice.createdAt}).needsReply,false);assert.equal(view.contact({...contact,blocked:true}).needsReply,false);assert.equal(view.contact({...contact,outgoing:true}).needsReply,false);
  assert.equal('displayName' in view.contact(contact),false);
+});
+test('subscription links pin the owned receipt, retry transport errors, and open the exact booking',async()=>{
+ const linked={...notice,id:'10000000-0000-4000-8000-000000000001'};
+ const exact='/api/v1/me/notifications/'+linked.id;
+ let firstPage=true,networkFailure=false,lookups=0;
+ const {page,routes}=client(async(method,url)=>{
+  if(method==='POST')return {ok:true};
+  if(url===exact){
+   lookups++;
+   if(networkFailure)throw Error('稍后重试');
+   return {item:linked};
+  }
+  if(url==='/api/v1/me/notifications')return {items:firstPage?[notice,linked]:[notice],unread:2,hasMore:true};
+  return {items:[]};
+ });
+ page.noticeLink(linked.id.toUpperCase());
+ await page.refresh();
+ assert.equal(page.data.tab,'notices');
+ assert.equal(page.data.items[0].id,linked.id);
+ assert.equal(page.data.linkedNoticeId,linked.id);
+ assert.equal(page.data.items.filter(x=>x.id===linked.id).length,1);
+ assert.equal(lookups,0);
+ firstPage=false;
+ networkFailure=true;
+ await page.refresh();
+ assert.equal(page.data.linkedNoticeId,'');
+ networkFailure=false;
+ await page.refresh();
+ assert.equal(page.data.items[0].id,linked.id);
+ assert.equal(page.data.hasMore,true);
+ assert.equal(lookups,2);
+ await page.open(event({id:linked.id}));
+ assert.equal(page.data.linkedNoticeId,'');
+ assert.deepEqual(routes,['/pages/my-bookings/index?id='+linked.targetId]);
 });
 test('message search, pending filter, row expansion and notification filters use actual loaded records',async()=>{
  const {page,modals}=client(async(method,url)=>url.includes('notifications')?{items:[notice,{...notice,id:'n2',targetKind:'publication'}],unread:2}:{items:[contact,{...contact,id:'c2',outgoing:true,title:'手机转让',response:'欢迎联系'}]});

@@ -4,7 +4,7 @@ const transitions={confirm:['pending_confirm','confirmed'],decline:['pending_con
 const uid=()=>wx.getStorageSync('city_life_user_id')||'guest';
 const ownerKey=()=>JSON.stringify([uid(),!!wx.getStorageSync('city_life_acceptance_mode')]);
 const sessionKey=()=>ownerKey()+':'+(wx.getStorageSync('city_life_v2_auth_token')||'');
-const row=b=>({...b,cancellationText:clock.cancellationText(b.cancellationReason),statusText:labels[b.status]||'状态待更新',requestedLabel:clock.requestedLabel(b.requestedAt),canConfirm:b.status==='pending_confirm',canComplete:b.status==='confirmed'});
+const row=b=>({...b,cancellationText:clock.cancellationText(b.cancellationReason,b.cancellationNote),statusText:labels[b.status]||'状态待更新',requestedLabel:clock.requestedLabel(b.requestedAt),canConfirm:b.status==='pending_confirm',canComplete:b.status==='confirmed'});
 Page({
  data:{merchantId:'',bookingId:'',items:[],nextCursor:'',loading:false,error:'',canAct:false,busyId:'',actionError:'',actionNotice:''},
  onLoad(q={}){this.setData({merchantId:q.merchantId||'',bookingId:q.id||''});},

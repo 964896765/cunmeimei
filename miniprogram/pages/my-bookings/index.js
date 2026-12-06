@@ -35,7 +35,7 @@ Page({
    const records=id?(r.booking?.id===id?[r.booking]:[]):r.items||[];
    const unique=new Map((more?this.data.items:[]).map(x=>[x.id,x]));
    for(const item of records)unique.set(item.id,item);
-   this.setData({hasMore:!!r.hasMore,nextCursor:r.nextCursor||'',items:[...unique.values()].map(x=>({...x,...slot(x.requestedAt),cancellationText:require('../../utils/booking-time').cancellationText(x.cancellationReason),statusText:labels[x.status]||'状态待更新',canCancel:x.status==='pending_confirm'})),loading:false,error:'',actionError:''});
+   this.setData({hasMore:!!r.hasMore,nextCursor:r.nextCursor||'',items:[...unique.values()].map(x=>({...x,...slot(x.requestedAt),cancellationText:require('../../utils/booking-time').cancellationText(x.cancellationReason,x.cancellationNote),statusText:labels[x.status]||'状态待更新',canCancel:x.status==='pending_confirm'})),loading:false,error:'',actionError:''});
   }catch(error){if(this.active(uid,request))this.setData({loading:false,error:error.message||'预约记录暂时无法读取，请重试。',...(error.code==='BOOKING_NOT_FOUND'?{items:[],nextCursor:'',hasMore:false}:{})});}
  },
  cancel(e){

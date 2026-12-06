@@ -168,9 +168,22 @@ async function charityRoutes({req,res,p,m,url,repo,user,admin,body,json,enabled,
   if(m==='GET'&&[adminRoot+'/requests',adminRoot+'/participations'].includes(p)){
    const recordId=(url.searchParams.get('q')||'').trim()||null;
    if(recordId&&!uuid(recordId))policy.fail('CHARITY_REQUEST','请输入完整的记录编号');
-   const start=offset(),fetchRecords=p.endsWith('/requests')?repo.charityQueue:repo.charityParticipationQueue;
-   return send(pageOf(await fetchRecords(start,recordId)));
+   const start=offset();
+   if(p.endsWith('/participations'))return send(pageOf(await repo.charityParticipationQueue(start,recordId)));
+   const kind=url.searchParams.get('kind')||'',status=url.searchParams.get('status')||'',
+    keyword=(url.searchParams.get('keyword')||'').trim();
+   if(!['','aid','proposal','oversight'].includes(kind)||
+      !['','submitted','supplement_required','referred','fulfilled','delivery_issue','confirmed','answered','closed','withdrawn','accepted','rejected'].includes(status)||
+      keyword.length>60)policy.fail('CHARITY_FILTER','请核对公益办理类型、状态或关键词');
+   return send(pageOf(await repo.charityQueue(start,recordId,{kind,status,keyword})));
   }
+  if(p===adminRoot+'/referral-options'&&m==='GET'){
+   const keyword=(url.searchParams.get('keyword')||'').trim();
+   if(keyword.length>60)policy.fail('CHARITY_FILTER','请输入不超过60字的项目、机构或地区');
+   return send(pageOf(await repo.charityReferralOptions(offset(),keyword,requireVerification)));
+  }
+  if(m==='GET'&&parts[6]==='receipts'&&parts.length===7&&['requests','participations'].includes(parts[4])&&uuid(id))
+   return send(await repo.charityCaseReceipts(id,parts[4],offset()));
   if(p===adminRoot+'/report'&&m==='GET'){
    const projectId=url.searchParams.get('projectId')||null;
    if(projectId&&!uuid(projectId))policy.fail('CHARITY_PROJECT','无效的公益项目编号');

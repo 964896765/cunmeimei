@@ -24,8 +24,10 @@ Page({data:{historyExpanded:false,primaryAction:null,secondaryActions:[],seconda
   }));
   return {
    ...item,
-   resolutionText:({completed:'本次跟进已结束',cancelled:'本次联系已取消'}[item.resolution_outcome]) || '',
+   resolutionText:(item.source_kind==='booking'?{completed:'原预约已完成',cancelled:'原预约已取消'}:
+    {completed:'本次跟进已结束',cancelled:'本次联系已取消'})[item.resolution_outcome] || '',
    snapshotFields,
+   sourceBookingText:({confirmed:'已确认',completed:'已完成',cancelled:'已取消',expired:'已过期'})[item.bookingStatus]||'',
    statusText:item.status === 'completed' && item.snapshot.bookingStatus === 'completed' ? '原预约已完成' : status[item.status] || '待核对',
    scheduledText:flow.date(item.scheduled_at),
    proposedText:flow.date(item.proposed_at),

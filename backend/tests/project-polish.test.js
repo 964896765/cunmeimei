@@ -76,7 +76,13 @@ test('real PostgreSQL whole-product polish: home publishing, review, ads, report
    await pool.query("UPDATE advertisers SET status='verified' WHERE id=$1",[advertiser.id]);await pool.query("UPDATE publications SET status='closed' WHERE id=$1",[pubId]);assert.equal((await req('/api/v1/home?cityCode=441900')).data.banners.length,0);await pool.query("UPDATE publications SET status='published' WHERE id=$1",[pubId]);
   });
   await t.test('home reports deduplicate, enter the common workbench and notify only their author',async()=>{
-   const first=await req('/api/v1/home/content/'+article.id+'/reports','POST',{reason:'隔离测试：来源日期需要重新核查'},reader);assert.equal(first.status,201);reportId=first.data.id;
+   const sourceRoute='/api/v1/home/content/'+article.id;
+   const original=(await req(sourceRoute)).data.item;
+   const reportRoute=sourceRoute+'/reports';
+   const reason='隔离测试：来源日期需要重新核查';
+   assert.equal((await req(reportRoute,'POST',{reason,expectedRevision:original.revision-1},reader)).data.error,'HOME_CONTENT_CHANGED');
+   const first=await req(reportRoute,'POST',{reason,expectedRevision:original.revision},reader);
+   assert.equal(first.status,201);reportId=first.data.id;
    const replay=await req('/api/v1/home/content/'+article.id+'/reports','POST',{reason:'隔离测试：来源日期需要重新核查'},reader);assert.equal(replay.data.id,reportId);
    const task=(await req('/admin/api/workbench/homereport/'+reportId,'GET',undefined,operator)).data.detail;
    assert.equal(task.contentId,article.id);
@@ -88,17 +94,44 @@ test('real PostgreSQL whole-product polish: home publishing, review, ads, report
    assert.equal((await req('/admin/api/report-records/'+reportId,'GET',undefined,operator)).data.item.description,undefined);
    assert.equal((await req('/api/v1/me/home-reports/'+reportId,'GET',undefined,other)).status,404);
    assert.equal((await req('/admin/api/home-reports/'+reportId,'POST',{status:'resolved',revision:1,response:'隔离夹具已核对来源并补充说明'},verifier)).status,403);
-   const action={status:'resolved',revision:1,response:'隔离夹具已核对来源并补充说明',removeContent:true,contentRevision:task.contentRevision};
-   assert.equal((await req('/admin/api/home-reports/'+reportId,'POST',{...action,contentRevision:0},operator)).status,409);
+   const adminEntry='/admin/api/home-content/'+article.id,context='/admin/api/home-reports/'+reportId;
+   assert.equal((await req(context)).status,401);
+   assert.equal((await req(context,'GET',undefined,verifier)).status,403);
+   const changed=await req(adminEntry,'PUT',{...template(),title:'纠错提交后重新发布的隔离资讯',body:'此为后续修改的正文。',revision:task.contentRevision},operator);
+   assert.equal(changed.status,200);
+   const active=await publish(changed.data);
+   const compared=(await req(context,'GET',undefined,operator)).data.item;
+   assert.equal(compared.sourceRevision,original.revision);
+   assert.equal(compared.reported.body,original.body);
+   assert.equal(compared.reported.title,original.title);
+   assert.equal(compared.current.title,changed.data.title);
+   assert.equal(compared.contentRevision,active.revision);
+   for(const title of [original.title,changed.data.title]){
+    const found=(await req('/admin/api/report-records?source=home&q='+encodeURIComponent(title),'GET',undefined,operator)).data.items;
+    assert.deepEqual(found.map(record=>record.id),[reportId]);
+   }
+   const action={status:'resolved',revision:1,response:'隔离夹具已核对来源并补充说明',removeContent:true,contentRevision:active.revision};
+   assert.equal((await req(context,'POST',{...action,contentRevision:task.contentRevision},operator)).status,409);
    assert.equal((await req(receipt,'GET',undefined,reader)).data.item.status,'pending');
    assert.equal((await req('/api/v1/home/content/'+article.id)).status,200);
    assert.equal((await req('/admin/api/home-reports/'+reportId,'POST',action,operator)).status,200);
    assert.equal((await req('/api/v1/home/content/'+article.id)).status,404);
-   assert.equal((await req(receipt,'GET',undefined,reader)).data.item.reply,action.response);
+   const report=(await req(receipt,'GET',undefined,reader)).data.item;
+   assert.equal(report.reply,action.response);
+   assert.equal(report.reportedTitle,original.title);
+   assert.ok(!Object.hasOwn(report,'reported')&&!Object.hasOwn(report,'current'));
+   assert.equal((await req(context,'GET',undefined,operator)).data.item.contentStatus,'disabled');
+   assert.equal((await pool.query("SELECT count(*)::int AS n FROM admin_audit_events WHERE target_type='report' AND target_id=$1 AND action='home_report_resolved'",[reportId])).rows[0].n,1);
+   const historic=(await pool.query("INSERT INTO home_content_reports(user_id,content_id,reason,status) VALUES($1,$2,'隔离旧版纠错','resolved') RETURNING id",[reader.userId,article.id])).rows[0];
+   const historical=(await req('/admin/api/home-reports/'+historic.id,'GET',undefined,operator)).data.item;
+   assert.equal(historical.reported,null);
+   assert.equal(historical.sourceRevision,null);
+   assert.equal(historical.current.title,changed.data.title);
    const archive=await req('/admin/api/report-records?source=home&status=handled&q='+reportId,'GET',undefined,operator);
    assert.deepEqual(archive.data.items.map(x=>x.id),[reportId]);
    assert.ok((await repo.notifications(reader.userId,0)).items.some(n=>n.targetKind==='report-record'&&n.targetId===reportId));
-   assert.equal((await repo.exportOwnData(reader.userId,'home_reports')).items[0].id,reportId);
+   const exported=(await repo.exportOwnData(reader.userId,'home_reports')).items.map(item=>item.id);
+   assert.deepEqual(new Set(exported),new Set([reportId,historic.id]));
   });
   await t.test('discovery saved-state batches are private and reflect existing bookmarks',async()=>{
    assert.equal((await req('/api/v1/items/'+pubId+'/saved','PUT',{},reader)).status,200);
@@ -117,7 +150,16 @@ test('real PostgreSQL whole-product polish: home publishing, review, ads, report
    assert.equal(reviewed.status,'handled');
    assert.equal(reviewed.description,'仅举报人和授权审查员可读的隔离说明');
    assert.equal((await req(receipt,'GET',undefined,other)).status,404);
-   assert.equal((await req('/admin/api/report-records/'+id,'GET',undefined,operator)).data.item.description,undefined);
+   const archive=(await req('/admin/api/report-records/'+id,'GET',undefined,operator)).data.item;
+   assert.equal(archive.description,undefined);
+   assert.equal(archive.targetTitle,'隔离举报目标');
+   assert.equal(archive.targetStatus,'closed');
+   assert.equal(reviewed.targetTitle,undefined);
+   const adminReports='/admin/api/report-records?source=content&status=handled&q=';
+   assert.deepEqual((await req(adminReports+encodeURIComponent('隔离举报目标'),'GET',undefined,operator)).data.items.map(x=>x.id),[id]);
+   assert.deepEqual((await req(adminReports+target,'GET',undefined,operator)).data.items.map(x=>x.id),[id]);
+   assert.deepEqual((await req(adminReports+'%25','GET',undefined,operator)).data.items,[]);
+   assert.equal((await req('/api/v1/me/report-records?q='+encodeURIComponent('隔离举报目标'),'GET',undefined,reader)).status,400);
    assert.equal((await req('/admin/api/reports/'+id+'/evidence','GET',undefined,operator)).status,403);
    assert.ok((await repo.notifications(reader.userId,0)).items.some(n=>n.targetKind==='report-record'&&n.targetId===id));
    const reads=await pool.query("SELECT target_id FROM admin_audit_events WHERE action='report_record_read' AND target_id=$1",[id]);
@@ -135,6 +177,10 @@ test('real PostgreSQL whole-product polish: home publishing, review, ads, report
    const first=(await req('/api/v1/me/contacts','GET',undefined,owner)).data,second=(await req('/api/v1/me/contacts?page=2','GET',undefined,owner)).data;
    assert.equal(first.items.length,100);assert.equal(first.hasMore,true);assert.equal(first.pendingCount,101);assert.equal(second.items.length,1);assert.equal(second.hasMore,false);assert.equal(new Set([...first.items,...second.items].map(x=>x.id)).size,101);
    assert.equal((await req('/api/v1/me/contacts','GET',undefined,other)).data.items.length,0);
+   const original='/api/v1/me/contacts/'+second.items[0].id;
+   assert.equal((await req(original,'GET',undefined,owner)).data.item.id,second.items[0].id);
+   assert.equal((await req(original,'GET',undefined,reader)).data.item.outgoing,true);
+   assert.equal((await req(original,'GET',undefined,other)).status,404);
   });
  }finally{if(app){app.closeAllConnections();await new Promise(resolve=>app.close(resolve));}if(repo)await repo.close();if(pool)await pool.end();try{await control.query('DROP SCHEMA IF EXISTS "'+schema+'" CASCADE');}finally{await control.end();}}
 });

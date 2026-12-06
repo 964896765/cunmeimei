@@ -298,6 +298,16 @@ test('real PostgreSQL product capabilities: media, saved items, notifications, c
    const request=(await req('/api/v1/me/privacy-requests','POST',{kind:'access',reason:'申请访问本人开发验收账号数据范围。'},owner)).data.request;
    assert.equal((await req('/api/v1/me/privacy-requests/'+request.id+'/cancel','POST',{},owner)).status,200);
    assert.equal((await req('/admin/api/privacy-requests/'+request.id,'POST',{status:'reviewing',revision:1,response:'撤回的请求不应再被受理处理'},admin)).status,409);
+   const older=(await pool.query("INSERT INTO privacy_requests(user_id,kind,reason,status,created_at) SELECT $1,'access','隔离历史处理记录', 'responded',now()-interval '1 year' FROM generate_series(1,50) RETURNING id",[owner.userId])).rows;
+   const path='/api/v1/me/privacy-requests';
+   const page=(await req(path,'GET',undefined,owner)).data;
+   assert.equal(page.items.length,50);
+   assert.ok(page.hasMore&&page.nextCursor);
+   const next=(await req(path+'?cursor='+encodeURIComponent(page.nextCursor),'GET',undefined,owner)).data;
+   assert.equal(next.items.length,2);
+   assert.ok(next.items.every(item=>older.some(existing=>existing.id===item.id)));
+   assert.equal(new Set([...page.items,...next.items].map(item=>item.id)).size,52);
+   assert.deepEqual((await req(path+'?cursor='+encodeURIComponent(page.nextCursor),'GET',undefined,buyer)).data.items,[]);
   });
   await t.test('anonymous popular searches persist by city, aggregate concurrently, reject raw sensitive queries and expire',async()=>{
    assert.deepEqual((await req('/api/v1/search/popular?cityCode=441900')).data.items,[]);

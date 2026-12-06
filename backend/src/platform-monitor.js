@@ -119,7 +119,7 @@ async function operationsSnapshot(file){
 function assertSnapshotHealth(snapshot,adminExpected=false){
  const fail=(code,message)=>{throw new (require('./rules').ApiError)(503,code,message);};
  if(!snapshot||snapshot.stale)fail('OPS_SNAPSHOT_STALE','请生成新的运维快照');
- if(snapshot.nginx==='fail'||snapshot.apiProxy==='fail')fail('OPS_PROXY_CHECK_FAILED','Nginx 配置或 API 代理检查失败');
+ if(snapshot.nginx!=='pass'||snapshot.apiProxy!=='pass')fail('OPS_PROXY_CHECK_FAILED','Nginx 配置或 API 代理尚无通过的检查记录');
  if(adminExpected&&snapshot.adminProxy!=='pass')fail('OPS_ADMIN_PROXY_FAILED','管理站 HTTPS 检查失败');
  if(!snapshot.backupAt||Date.now()-Date.parse(snapshot.backupAt)>warningAge)fail('OPS_BACKUP_UNVERIFIED','最近生产备份未完成完整性核验');
  if(!snapshot.apiCertificateUntil||adminExpected&&!snapshot.adminCertificateUntil||[snapshot.apiCertificateUntil,snapshot.adminCertificateUntil].some(
@@ -152,6 +152,24 @@ async function checkStorage(dir){
  return {};
 }
 function attach(repo,pool){
+ repo.recordResourceSample=async runtime=>{
+  const {rowCount}=await pool.query(`WITH expired AS (
+   DELETE FROM platform_resource_samples WHERE bucket<now()-interval '7 days'
+  )
+  INSERT INTO platform_resource_samples(bucket,sampled_at,cpu_percent,memory_percent,disk_percent)
+   VALUES(date_bin(interval '5 minutes',now(),TIMESTAMPTZ '2000-01-01 00:00:00Z'),now(),$1,$2,$3)
+   ON CONFLICT(bucket) DO NOTHING`,
+   [runtime.cpuPercent??null,runtime.memoryPercent??null,runtime.storage?.filesystemPercent??null]);
+  return {sampled:rowCount===1};
+ };
+ repo.resourceHistory=async hours=>{
+  const {rows}=await pool.query(`SELECT bucket,sampled_at AS "sampledAt",cpu_percent AS "cpuPercent",
+   memory_percent AS "memoryPercent",disk_percent AS "diskPercent"
+   FROM platform_resource_samples WHERE bucket>=now()-make_interval(hours=>$1::int)
+   ORDER BY bucket`,[hours]);
+  return {hours,intervalMinutes:5,items:rows};
+ };
+
  repo.pendingOperationalCode=async name=>(
   (await pool.query("SELECT code FROM operational_alerts WHERE job_name=$1 AND status='pending'",[name])).rows[0]?.code
  );

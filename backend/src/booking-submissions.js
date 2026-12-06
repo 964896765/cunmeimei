@@ -17,7 +17,7 @@ const reused=()=>{throw new ApiError(409,'REQUEST_KEY_REUSED','原申请的内�
 const failureErrors={SLOT_TAKEN:'slot_taken',SLOT_EXPIRED:'slot_expired',SERVICE_NOT_AVAILABLE:'service_unavailable',EXISTING_BOOKING_DIFFERENT:'existing_booking_different'};
 const failed=(code,clientKey,replayed=false)=>({error:failureErrors[code],clientKey,replayed});
 const outcome=(row,clientKey)=>row.failure_code?{rejected:true,errorCode:row.failure_code,clientKey}:{...booking(row),clientKey};
-const booking=row=>({id:row.id,userId:row.user_id,serviceId:row.service_id,serviceTitle:row.service_title,requestedAt:row.requested_at,status:row.status,cancellationReason:row.system_cancellation_reason||'',remark:row.remark,holdExpiresAt:row.hold_expires_at,createdAt:row.created_at});
+const booking=row=>({id:row.id,userId:row.user_id,serviceId:row.service_id,serviceTitle:row.service_title,requestedAt:row.requested_at,status:row.status,cancellationReason:row.system_cancellation_reason||'',...(row.platform_cancellation_note?{cancellationNote:row.platform_cancellation_note}:{}),remark:row.remark,holdExpiresAt:row.hold_expires_at,createdAt:row.created_at});
 async function read(c,uid,clientKey){
  await c.query("UPDATE booking_requests b SET status='expired',updated_at=now() FROM booking_submissions k WHERE k.user_id=$1 AND k.client_key=$2 AND b.id=k.booking_id AND b.status='pending_confirm' AND b.hold_expires_at<=clock_timestamp()",[uid,clientKey]);
  return (await c.query('SELECT b.*,s.title AS service_title,k.payload_hash,k.failure_code FROM booking_submissions k LEFT JOIN booking_requests b ON b.id=k.booking_id AND b.user_id=k.user_id LEFT JOIN service_catalog s ON s.id=b.service_id WHERE k.user_id=$1 AND k.client_key=$2',[uid,clientKey])).rows[0];

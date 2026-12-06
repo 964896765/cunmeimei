@@ -16,6 +16,7 @@
    <block wx:if="{{id}}">
     <view wx:if="{{item}}" class="section-card">
      <view class="report-row"><text class="section-title">{{item.title}}</text><status-badge status="{{item.tone}}" label="{{item.label}}"/></view>
+     <view wx:if="{{item.reportedTitle}}" class="notice">举报时的标题：{{item.reportedTitle}}</view>
      <view class="notice">提交于 {{item.date}}</view>
      <view wx:if="{{item.reviewed}}" class="notice">处理于 {{item.reviewed}}</view>
      <view class="report-number"><text selectable="true">编号 {{item.id}}</text><button class="center-link" bindtap="copyNumber">复制</button></view>

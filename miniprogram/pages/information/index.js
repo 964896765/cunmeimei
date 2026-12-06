@@ -17,8 +17,16 @@ Page({
  goBack(){if(getCurrentPages().length>1)wx.navigateBack({fail:()=>wx.switchTab({url:'/pages/home/index'})});else wx.switchTab({url:'/pages/home/index'});},
  openReportRecord(){require('../../utils/report-navigation').open(this.data.reportReceipt);},
  copySource(){if(this.data.item?.sourceUrl)wx.setClipboardData({data:this.data.item.sourceUrl});},
- async report(){if(this.data.busy||!this.data.item)return;const task=this._reportTask={};this.setData({busy:true,feedback:''});let uid=owner();this.actionOwner=uid;const id=this.data.item.id;
-  try{if(!api.hasSession())await api.login();if(this.disposed||task!==this._reportTask)return;uid=owner();this.actionOwner=uid;const answer=await new Promise(resolve=>wx.showModal({title:'资讯纠错或举报',content:'',editable:true,placeholderText:'说明问题和依据，至少8字，勿填写电话或证件号',success:resolve,fail:()=>resolve({confirm:false})}));if(!answer.confirm||this.disposed||uid!==owner()||task!==this._reportTask)return;const r=await api.request('POST','/api/v1/home/content/'+id+'/reports',{reason:answer.content||''},true,uid);if(this.disposed||uid!==owner()||task!==this._reportTask)return;this.setData({reportOpen:false,feedback:'已提交，处理答复将通过消息通知。',reportReceipt:r.id||''});}
-  catch(e){if(!this.disposed&&uid===owner()&&task===this._reportTask)this.setData({feedback:e.message||'提交未完成，请重试。'});}finally{if(!this.disposed&&uid===owner()&&task===this._reportTask){this._reportTask=null;this.setData({busy:false});}}
+ async report(){if(this.data.busy||!this.data.item)return;const task=this._reportTask={};this.setData({busy:true,feedback:''});let uid=owner();this.actionOwner=uid;const {id,revision}=this.data.item;
+  try{if(!api.hasSession())await api.login();if(this.disposed||task!==this._reportTask)return;uid=owner();this.actionOwner=uid;const answer=await new Promise(resolve=>wx.showModal({title:'资讯纠错或举报',content:'',editable:true,placeholderText:'说明问题和依据，至少8字，勿填写电话或证件号',success:resolve,fail:()=>resolve({confirm:false})}));if(!answer.confirm||this.disposed||uid!==owner()||task!==this._reportTask)return;const r=await api.request('POST','/api/v1/home/content/'+id+'/reports',{reason:answer.content||'',expectedRevision:revision},true,uid);if(this.disposed||uid!==owner()||task!==this._reportTask)return;this.setData({reportOpen:false,feedback:'已提交，处理答复将通过消息通知。',reportReceipt:r.id||''});}
+  catch(e){
+   if(!this.disposed&&uid===owner()&&task===this._reportTask){
+    this.setData({feedback:e.message||'提交未完成，请重试。'});
+    if(e.code==='HOME_CONTENT_CHANGED'){
+     this.setData({reportOpen:false});
+     await this.load(true);
+    }
+   }
+  }finally{if(!this.disposed&&uid===owner()&&task===this._reportTask){this._reportTask=null;this.setData({busy:false});}}
  }
 });

@@ -18,7 +18,8 @@ test('personal administration and offline merchant review use PostgreSQL, role g
   const options = '-c search_path=' + schema;
   const pool = new Pool({connectionString:dsn,options,max:4});
   const repo = require('../src/pg-repository').createPgRepository(dsn,{options});
-  const app = require('../src/server').createApp({repo,areas:['中心街道'],production:true});
+  const app = require('../src/server').createApp({repo,areas:['中心街道'],production:true,platformPublishApproved:true,
+   phoneEncryptionKey:crypto.randomBytes(32).toString('base64')});
   t.after(async () => {
     await new Promise(resolve => app.close(resolve));
     await Promise.all([repo.close(),pool.end()]);
@@ -93,12 +94,16 @@ test('personal administration and offline merchant review use PostgreSQL, role g
   const own=(await request('/api/v1/me/merchant-application?id='+merchant.id,{auth:intakeAuth})).data.application;
   assert.equal(own.id,merchant.id);
   assert.equal(own.status,'approved');
+  assert.equal(own.merchantId,merchantId);
+  assert.equal(own.reviewerNote,'');
   assert.ok(own.updatedAt);
   const intakeList=(await request('/api/v1/me/merchant-applications',{auth:intakeAuth})).data.items;
   assert.deepEqual(intakeList.map(item=>item.id),[merchant.id]);
   assert.ok(!Object.hasOwn(intakeList[0],'registrationCode'));
   const intakeNotices=(await request('/api/v1/me/notifications',{auth:intakeAuth})).data.items;
-  assert.ok(intakeNotices.some(item=>item.targetKind==='merchant'&&item.targetId===merchant.id&&item.body==='入驻审核通过'));
+  const approvalNotice=intakeNotices.find(item=>item.targetKind==='merchant'&&item.targetId===merchant.id&&item.body==='入驻审核通过');
+  assert.ok(approvalNotice);
+  assert.equal((await request('/admin/api/approve-merchant',{method:'POST',auth:verifier,data:decision})).status,409);
   const otherToken = crypto.randomBytes(32).toString('base64url');
   await repo.newSession(historicalUser,crypto.createHash('sha256').update(otherToken).digest('hex'),new Date(Date.now()+3600000).toISOString());
   const otherIntake={auth:{bearer:otherToken}};
@@ -146,8 +151,87 @@ test('personal administration and offline merchant review use PostgreSQL, role g
   assert.equal(verifierItem.merchantActive,true);
   assert.ok(verifierItem.validUntil);
   assert.equal(verifierItem.reply,'');
-  assert.ok(verifierItem.timeline.some(event=>event.action==='merchant_approved'));
+  assert.ok(verifierItem.timeline.some(event=>event.action==='merchant_approved'&&event.actor==='独立资质核验人'));
+  const applicationReceipts=intakeRoot+'/'+merchant.id+'/receipts';
+  assert.equal((await request(applicationReceipts)).status,401);
+  assert.equal((await request(intakeRoot+'/'+crypto.randomUUID()+'/receipts',{auth:verifier})).status,404);
+  const firstReceiptPage=await request(applicationReceipts+'?limit=1',{auth:verifier});
+  assert.equal(firstReceiptPage.status,200);
+  assert.ok(firstReceiptPage.data.nextCursor);
+  const remaining=await request(applicationReceipts+'?cursor='+encodeURIComponent(firstReceiptPage.data.nextCursor),{auth:operatorAuth});
+  const merchantReceipts=[...firstReceiptPage.data.items,...remaining.data.items];
+  assert.equal(new Set(merchantReceipts.map(item=>item.id)).size,merchantReceipts.length);
+  assert.equal(merchantReceipts.filter(item=>item.id===approvalNotice.id).length,1);
+  assert.equal(merchantReceipts.find(item=>item.id===approvalNotice.id).title,'入驻审核通过');
+  assert.ok(merchantReceipts.every(item=>Object.keys(item).every(field=>['id','createdAt','readAt','title'].includes(field))));
+  await request('/api/v1/me/notifications/read',{method:'POST',auth:intakeAuth,data:{id:approvalNotice.id}});
+  await pool.query("UPDATE user_notifications SET created_at=now()-interval '31 days' WHERE id=$1",[approvalNotice.id]);
+  const messages='/admin/api/platform/messages/receipts';
+  assert.equal((await request(messages+'?q='+approvalNotice.id,{auth:verifier})).status,403);
+  for(const query of [approvalNotice.id,merchant.id]){
+   const exact=(await request(messages+'?q='+query,{auth:administrator})).data.items.find(item=>item.id===approvalNotice.id);
+   assert.deepEqual(exact?.record,{type:'merchant-application',id:merchant.id});
+   assert.ok(exact.readAt);
+  }
+  assert.ok(!(await request(messages+'?kind=merchant',{auth:administrator})).data.items.some(item=>item.id===approvalNotice.id));
+  assert.ok((await request(applicationReceipts,{auth:operatorAuth})).data.items.find(item=>item.id===approvalNotice.id).readAt);
   assert.equal((await request('/admin/api/map-locations',{auth:verifier})).status,403);
+  await t.test('personal data archives join only authorized receipts and retain the exact answer and operator',async()=>{
+   const uid=await repo.upsertIdentity('wechat_miniapp','personal-data-receipt-fixture');
+   const token=crypto.randomBytes(32).toString('base64url');
+   await repo.newSession(uid,crypto.createHash('sha256').update(token).digest('hex'),new Date(Date.now()+3600000).toISOString());
+   const applicant={bearer:token},root='/api/v1/me/privacy-requests',desk='/admin/api/privacy-requests';
+   const {request:submitted}= (await request(root,{method:'POST',auth:applicant,data:{kind:'correction',reason:'隔离验收提交一条测试昵称更正请求。'}})).data;
+   const url=desk+'/'+submitted.id,receiptPath=url+'/receipts';
+   const answer='已核实并完成本机测试昵称更正。',scope='测试账号昵称',internalNote='隔离更正流程的内部核验记录。';
+   const decide=(status,revision)=>request(url,{method:'POST',auth:administrator,data:{status,response:answer,revision,scope,internalNote}});
+   assert.equal((await decide('reviewing',1)).status,200);
+   const attempts=await Promise.all([decide('responded',2),decide('responded',2)]);
+   assert.deepEqual(attempts.map(x=>x.status).sort(),[200,409]);
+   const own=(await request(root+'/'+submitted.id,{auth:applicant})).data.item;
+   assert.equal(own.response,answer);
+   assert.ok(!JSON.stringify(own).includes(internalNote));
+   const {item:archive}=(await request(url,{auth:administrator})).data;
+   assert.deepEqual(archive.history.map(x=>x.action),['privacy_request_responded','privacy_request_reviewing']);
+   assert.equal(archive.history[0].internalNote,internalNote);
+   assert.equal(archive.history[0].scope,scope);
+   assert.equal(archive.history[0].actor,'测试超级管理员');
+   assert.equal((await request(receiptPath,{auth:operatorAuth})).status,403);
+   const receipt=(await request(receiptPath+'?limit=1',{auth:administrator})).data;
+   assert.equal(receipt.items.length,1);
+   assert.equal(receipt.items[0].readAt,null);
+   assert.ok(receipt.hasMore&&receipt.nextCursor);
+   const next=await request(receiptPath+'?cursor='+encodeURIComponent(receipt.nextCursor),{auth:administrator});
+   assert.equal(next.data.items.length,1);
+   assert.notEqual(next.data.items[0].id,receipt.items[0].id);
+   const id=receipt.items[0].id;
+   assert.equal((await request('/api/v1/me/notifications/read',{method:'POST',auth:applicant,data:{id}})).status,200);
+   await pool.query("UPDATE user_notifications SET created_at=now()-interval '31 days' WHERE id=$1",[id]);
+   const receiptsUrl='/admin/api/platform/messages/receipts';
+   const result=(await request(receiptsUrl+'?q='+submitted.id,{auth:administrator})).data;
+   assert.deepEqual(result.items.find(e=>e.id===id)?.record,{type:'privacy-request',id:submitted.id});
+   assert.ok(result.items.find(e=>e.id===id)?.readAt);
+   const systems=await request('/admin/api/accounts',{method:'POST',auth:administrator,
+    data:{...create,username:'limited-system',displayName:'系统观察员',role:'operator',grants:['system']}});
+   assert.equal(systems.status,201);
+   const systemsOnly=await login('limited-system');
+   assert.equal((await request(receiptPath,{auth:systemsOnly})).status,403);
+   assert.deepEqual((await request(receiptsUrl+'?q='+submitted.id,{auth:systemsOnly})).data.items,[]);
+   const pending=(await request(root,{method:'POST',auth:applicant,data:{kind:'access',reason:'注销前提交的待办理本人数据访问请求。'}})).data.request;
+   const closure=(await request(root,{method:'POST',auth:applicant,data:{kind:'closure',reason:'隔离验收确认关闭测试账号和数据保留范围。',closureAcknowledged:true,consentVersion:'account-closure-v1'}})).data.request;
+   const reason='仅隔离验收，已核对本人申请及注销范围。';
+   const executed=await request(desk+'/'+closure.id+'/execute-closure',{method:'POST',auth:administrator,data:{revision:closure.revision,confirmed:true,reason}});
+   assert.equal(executed.status,200);
+   const closed=(await request(desk+'/'+closure.id,{auth:administrator})).data.item;
+   assert.equal(closed.history[0].action,'privacy_request_closure_executed');
+   assert.equal(closed.history[0].actor,'测试超级管理员');
+   assert.equal(closed.history[0].internalNote,reason);
+   assert.equal((await request(desk+'/'+pending.id,{method:'POST',auth:administrator,data:{status:'responded',revision:pending.revision,response:answer}})).status,200);
+   const after=(await request(desk+'/'+pending.id,{auth:administrator})).data.item;
+   assert.equal(after.accountClosed,true);
+   assert.equal(after.status,'responded');
+   assert.deepEqual((await request(desk+'/'+pending.id+'/receipts',{auth:administrator})).data.items,[]);
+  });
   const pending=await repo.createMerchant(historicalUser,{name:'隔离补充材料验收',category:'维修',district:'中心街道'});
   const task=(await request(intakeRoot+'/'+pending.id,{auth:operatorAuth})).data.item;
   const review=(auth,status,reason,version=task.version)=>request('/admin/api/review',{method:'POST',auth,data:{id:pending.id,target:'merchant',status,reason,version}});
@@ -206,6 +290,67 @@ test('personal administration and offline merchant review use PostgreSQL, role g
   const serviceReceipts=(await request('/api/v1/me/notifications',{auth:intakeAuth})).data.items
    .filter(notice=>notice.targetKind==='merchant-service'&&notice.targetId===submitted.id);
   assert.equal(serviceReceipts.length,1);
+
+  const editService='/api/v1/merchants/'+merchantId+'/services/'+submitted.id;
+  const moderation='/admin/api/platform/services/'+submitted.id;
+  const revisionBody={revision:latest,confirmed:true,reason:'已核对原单，可补齐具体服务范围后申请重审。'};
+  const allowCorrection=(auth,data=revisionBody)=>request(moderation+'/allow-correction',{method:'POST',auth,data});
+  const updateService=(auth=intakeAuth)=>request(editService,{method:'PUT',auth,data:{...serviceInput,title:'隔离服务整改版本'}});
+  assert.equal((await updateService()).data.error,'PHONE_VERIFICATION_REQUIRED');
+  await repo.verifyPhone(user,'13900000081','wechat_phone','isolated-verified-phone',{sessionHash:crypto.createHash('sha256').update(ownerToken).digest('hex')});
+  assert.equal((await updateService()).status,403,'a disabled service requires platform approval before edits');
+  assert.equal((await allowCorrection(verifier)).status,403);
+  assert.equal((await allowCorrection(operatorAuth,{...revisionBody,confirmed:false})).status,400);
+  assert.equal((await allowCorrection(operatorAuth,{...revisionBody,revision:older})).status,409);
+  assert.equal((await request(moderation+'/receipts',{auth:verifier})).status,403);
+  const correction=await Promise.all([operatorAuth,administrator].map(auth=>allowCorrection(auth)));
+  assert.deepEqual(correction.map(x=>x.status).sort(),[200,409]);
+  const asDraft=(await request(exactService,{auth:intakeAuth})).data.service;
+  assert.equal(asDraft.status,'draft');
+  assert.deepEqual(asDraft.moderation,{state:'correction_allowed',reason:revisionBody.reason});
+  assert.equal((await request('/api/v1/items/'+submitted.id)).status,404);
+  assert.equal((await request(exactService,{auth:{bearer:otherToken}})).status,404);
+  await pool.query("UPDATE business_categories SET enabled=false WHERE id='service'");
+  assert.equal((await updateService()).data.error,'CATEGORY_CLOSED');
+  await pool.query("UPDATE business_categories SET enabled=true WHERE id='service'");
+  const settings=(await request('/admin/api/settings',{auth:administrator})).data;
+  const setIntake=(revision,pauseMerchantServices)=>request('/admin/api/settings',{
+   method:'POST',auth:administrator,data:{revision,settings:{...settings.settings,pauseMerchantServices},reason:'隔离测试核对服务提交暂停对整改的影响'}
+  });
+  const paused=await setIntake(settings.revision,true);
+  assert.equal(paused.status,200);
+  assert.equal((await updateService()).data.error,'PLATFORM_INTAKE_PAUSED');
+  assert.equal((await setIntake(paused.data.revision,false)).status,200);
+  assert.equal((await updateService()).status,200);
+  assert.equal((await request('/api/v1/items/'+submitted.id)).status,404,'corrected service still awaits review');
+  assert.equal((await rejectService(operatorAuth,latest)).status,409,'the old review version stays stale');
+  const changed=(await serviceTask()).reviewRevision;
+  assert.equal(changed,latest+1);
+  const approve=await request('/admin/api/review-service',{method:'POST',auth:operatorAuth,
+   data:{id:submitted.id,status:'published',expectedRevision:changed}});
+  assert.equal(approve.status,200);
+  assert.equal((await request('/api/v1/items/'+submitted.id)).status,200);
+  assert.equal((await request(exactService,{auth:intakeAuth})).data.service.moderation,null);
+  const receipts=(await request(moderation+'/receipts?limit=2',{auth:operatorAuth})).data;
+  assert.deepEqual(receipts.items.map(x=>x.title),['商家服务审核通过','服务可整改后重新提交']);
+  assert.ok(receipts.actions.find(x=>x.action==='service_correction_allowed'&&x.notes===revisionBody.reason&&x.actor));
+  assert.ok(receipts.items.every(x=>!Object.hasOwn(x,'userId')));
+  const previous=(await request(moderation+'/receipts?cursor='+encodeURIComponent(receipts.nextCursor),{auth:operatorAuth})).data;
+  assert.deepEqual(previous.items.map(x=>x.title),['商家服务审核未通过']);
+  await repo.readNotification(user,receipts.items[1].id);
+  assert.ok((await request(moderation+'/receipts',{auth:operatorAuth})).data.items.find(x=>x.id===receipts.items[1].id).readAt);
+  const filedReport=await request('/api/v1/reports',{method:'POST',auth:{bearer:otherToken},
+   data:{targetType:'service',targetId:submitted.id,reason:'false_info',description:'隔离验收样本'}});
+  assert.equal(filedReport.status,201);
+  const report=filedReport.data.report;
+  assert.equal((await request('/admin/api/review-report',{method:'POST',auth:operatorAuth,
+   data:{id:report.id,decision:'removed',note:'测试核查下架，核对处置与整改授权边界。'}})).status,200);
+  assert.equal((await request('/api/v1/items/'+submitted.id)).status,404);
+  assert.equal((await request(exactService,{auth:intakeAuth})).data.service.moderation.state,'report_removed');
+  const lookup=(await request('/admin/api/platform/records/services?q='+submitted.id,{auth:operatorAuth})).data.items[0];
+  assert.equal(lookup.metadata.canAllowCorrection,false);
+  assert.equal((await allowCorrection(operatorAuth,{...revisionBody,revision:changed})).data.error,'SERVICE_CORRECTION_UNAVAILABLE');
+  assert.equal((await request(moderation+'/receipts',{auth:operatorAuth})).data.items[0].title,'服务因举报核查已下架');
   const beforeStats=(await request('/admin/api/stats',{auth:administrator})).data;
   const testIdentity=await repo.upsertIdentity('dev_local','only-local-review-fixture');
   const testMerchant=await repo.createMerchant(testIdentity,{name:'不计入运营的本地测试商家',category:'维修',district:'中心街道',isTest:true});
@@ -214,6 +359,8 @@ test('personal administration and offline merchant review use PostgreSQL, role g
   const testService=(await pool.query(`INSERT INTO service_catalog(title,description,district,price,status,is_test)
    VALUES('本地测试隔离服务','仅验证生产列表状态隔离','中心街道','面议','pending_review',true) RETURNING id`)).rows[0];
   assert.deepEqual((await request('/admin/api/stats',{auth:administrator})).data,beforeStats);
+  assert.equal((await request(intakeRoot+'/'+testMerchant.id+'/receipts',{auth:administrator})).status,404);
+  assert.deepEqual((await request(messages+'?q='+testMerchant.id,{auth:administrator})).data.items,[]);
   const productionQueue=(await request('/admin/api/queue',{auth:administrator})).data;
   for(const [collection,record] of [['merchantApplications',testMerchant],['publications',testPublication],['services',testService]])
    assert.equal(productionQueue[collection].some(item=>item.id===record.id),false);

@@ -27,7 +27,6 @@ function reviewDialog({message, initialValue = '', input = false}) {
     cancel.type = 'button';
     cancel.className = 'secondary';
     cancel.textContent = '取消';
-    cancel.addEventListener('click', () => dialog.close('cancel'));
     const confirm = document.createElement('button');
     confirm.type = 'submit';
     confirm.value = 'confirm';
@@ -37,14 +36,30 @@ function reviewDialog({message, initialValue = '', input = false}) {
     if (input) form.append(field);
     form.append(actions);
     dialog.append(form);
-    dialog.addEventListener('close', () => {
-      const confirmed = dialog.returnValue === 'confirm';
+    let settled = false;
+    function settle(confirmed) {
+      if (settled) return;
+      settled = true;
       const value = input ? confirmed ? field.value : null : confirmed;
       dialog.remove();
       if (previousFocus?.isConnected) previousFocus.focus();
       if (session !== csrf) reject(Error('登录状态已变化，本次操作已取消，请重新读取审核任务'));
       else resolve(value);
-    }, {once:true});
+    }
+    function close(confirmed) {
+      dialog.close(confirmed ? 'confirm' : 'cancel');
+      settle(confirmed);
+    }
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      close(true);
+    });
+    cancel.addEventListener('click', () => close(false));
+    dialog.addEventListener('cancel', event => {
+      event.preventDefault();
+      close(false);
+    });
+    dialog.addEventListener('close', () => settle(dialog.returnValue === 'confirm'), {once:true});
     document.body.append(dialog);
     dialog.showModal();
     (input ? field : cancel).focus();

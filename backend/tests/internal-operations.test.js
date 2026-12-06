@@ -82,6 +82,12 @@ test('internal alert lifecycle and bounded maintenance queue use real PostgreSQL
   assert.equal(reopened.item.assignedTo,null);
   assert.equal(reopened.item.acknowledgedAt,null);
   assert.equal(reopened.events[0].event,'opened');
+  const firstOccurrence=(await request(path+'?occurrence=1',admin)).body;
+  assert.equal(firstOccurrence.selectedOccurrence,1);
+  assert.equal(firstOccurrence.item.occurrence,2);
+  assert.ok(firstOccurrence.events.length>1&&firstOccurrence.events.every(event=>event.occurrence===1));
+  assert.equal((await request(path+'?occurrence=500',admin)).status,404);
+  assert.equal((await request(path+'?occurrence=0',admin)).status,400);
   const box=(await request(inbox,operator)).body.items;
   assert.deepEqual(box.map(x=>x.event),['system_alert_opened','system_alert_recovered','system_alert_opened']);
   assert.equal((await request(inbox+'/'+box[0].id+'/read',admin,{})).status,404);
@@ -113,10 +119,88 @@ test('internal alert lifecycle and bounded maintenance queue use real PostgreSQL
   assert.ok(interrupted);
   assert.equal(await queue.claim(pool),undefined);
   assert.equal((await request(operations,operator)).body.items[0].resultCode,'WORKER_INTERRUPTED');
+  const interruptedRecord=(await request(operations+'/'+interrupted.id,operator)).body.item;
+  assert.equal((await request(alerts+'/'+interruptedRecord.alertId,operator)).body.item.code,'WORKER_INTERRUPTED');
   await queue.observe(pool,'ready',true);
   const check=(await request(alerts+'?status=resolved',operator)).body.items.find(x=>x.job==='backend_process');
   assert.ok(check);
   assert.deepEqual((await request(alerts+'/'+check.id,admin)).body.events.map(x=>x.event),['recovered','opened']);
+ });
+ await t.test('operation records can be filtered, canceled before pickup and traced to an actual backup and alert',async()=>{
+  const input={action:'backup',reason,confirmed:true};
+  const queued=await request(operations,admin,input);
+  assert.equal(queued.status,202);
+  const id=queued.body.item.id,path=operations+'/'+id;
+  const cancellation='维护窗口已调整，取消原排队任务';
+  const cancel=actor=>request(path+'/cancel',actor,{reason:cancellation});
+  assert.equal((await request(path,verifier)).status,403);
+  assert.equal((await request(operations+'/'+'-'.repeat(36),operator)).status,400);
+  assert.equal((await cancel(operator)).status,403);
+  workerReady=false;
+  assert.equal((await cancel(admin)).status,200);
+  assert.equal((await cancel(admin)).status,409);
+  assert.equal(await queue.claim(pool),undefined);
+  const canceled=(await request(path,operator)).body.item;
+  assert.equal(canceled.status,'canceled');
+  assert.equal(canceled.resultCode,'REQUEST_CANCELED');
+  assert.equal(canceled.reason,reason);
+  assert.equal(canceled.requester,'隔离系统管理员');
+  assert.equal(canceled.canceledBy,'隔离系统管理员');
+  assert.equal(canceled.cancelReason,cancellation);
+  assert.equal(canceled.startedAt,null);
+  assert.ok(canceled.finishedAt);
+  assert.equal((await request(operations+'?status=canceled&action=backup&q='+id,operator)).body.items[0].id,id);
+  assert.equal((await request(operations+'?status=bogus',admin)).status,400);
+  assert.equal((await request(operations+'?action=bogus',admin)).status,400);
+  assert.equal((await request(operations,admin,input)).status,503);
+  workerReady=true;
+  const next=await request(operations,admin,input);
+  assert.equal(next.status,202,'canceled backup should not stop the replacement from being queued');
+  const running=await queue.claim(pool);
+  assert.equal(running.id,next.body.item.id);
+  assert.equal((await request(operations+'/'+running.id+'/cancel',admin,{reason:cancellation})).status,409);
+  await assert.rejects(queue.finish(pool,running.id,false,{backupRef:'../private'}),/Invalid operation completion/);
+  assert.equal(await queue.finish(pool,running.id,false,{code:'BACKUP_API_UNAVAILABLE'}),true);
+  const failed=(await request(operations+'/'+running.id,operator)).body.item;
+  assert.equal(failed.status,'failed');
+  assert.equal(failed.resultCode,'BACKUP_API_UNAVAILABLE');
+  assert.equal(failed.backupRef,null);
+  const activeAlert=(await request(alerts+'/'+failed.alertId,operator)).body.item;
+  assert.equal(activeAlert.code,failed.resultCode);
+  assert.equal(activeAlert.occurrence,failed.alertOccurrence);
+
+  const retry=(await request(operations,admin,{...input,action:'verify_backup'})).body.item;
+  assert.equal((await queue.claim(pool)).id,retry.id);
+  const backupRef='backup-20261205T120000Z-a1B2c3';
+  assert.equal(await queue.finish(pool,retry.id,true,{backupRef}),true);
+  assert.equal(await queue.finish(pool,retry.id,true,{backupRef}),false);
+  const verified=(await request(operations+'/'+retry.id,operator)).body.item;
+  assert.equal(verified.backupRef,backupRef);
+  assert.equal(verified.resultCode,'VERIFIED');
+  assert.equal(verified.alertId,failed.alertId);
+  assert.equal(verified.alertOccurrence,failed.alertOccurrence);
+  assert.equal((await request(alerts+'/'+failed.alertId,operator)).body.item.status,'resolved');
+  const byBackup=(await request(operations+'?status=passed&q='+backupRef,operator)).body.items;
+  assert.deepEqual(byBackup.map(item=>item.id),[retry.id]);
+  const canceledAudit=(await pool.query("SELECT admin_account_id,notes FROM admin_audit_events WHERE action='system_operation_canceled' AND target_id=$1",[id])).rows;
+  assert.equal(canceledAudit.length,1);
+  assert.equal(canceledAudit[0].admin_account_id,root.id);
+  assert.equal(JSON.parse(canceledAudit[0].notes).reason,cancellation);
+ });
+ await t.test('cancellation and worker pickup cannot both succeed',async()=>{
+  const input={action:'snapshot',reason,confirmed:true};
+  const {body:{item}}=await request(operations,admin,input);
+  const [canceled,claimed]=await Promise.all([
+   request(operations+'/'+item.id+'/cancel',admin,{reason:'隔离检查取消与领取并发时仅一次状态转换'}),queue.claim(pool)
+  ]);
+  if(claimed){
+   assert.equal(claimed.id,item.id);
+   assert.equal(canceled.status,409);
+   assert.equal(await queue.finish(pool,claimed.id,true),true);
+  }else{
+   assert.equal(canceled.status,200);
+   assert.equal((await request(operations+'/'+item.id,admin)).body.item.status,'canceled');
+  }
  });
  await t.test('only the selected failed maintenance task is retried and audited',async()=>{
   let visits=0,jobs=0;

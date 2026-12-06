@@ -85,6 +85,12 @@ function createApp({repo,areas,charityEnabled=false,charityPublicDisclosure=fals
  const allRegions=()=>repo.listRegions(areas);
  const activeAreas=async()=>(await allRegions()).filter(x=>x.enabled).map(x=>x.name);
  const canSubmit=async(type)=>(await repo.listCategories()).some(c=>c.id===type&&c.enabled&&!c.restricted);
+ const assertMerchantServiceSubmission=async(uid,mid)=>{
+  await repo.assertTrust?.(uid,'publish',{type:'service'});
+  if(!await canSubmit('service'))fail(403,'CATEGORY_CLOSED','服务项目发布已暂停');
+  const owned=(await repo.myManagedMerchants(uid)).find(x=>x.id===mid);
+  if(owned&&!(await activeAreas()).includes(owned.district))fail(403,'REGION_CLOSED','此地区暂不接收服务项目提交');
+ };
  function json(res,status,data,extra={}){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...extra});res.end(enc(data));}
  function fail(status,code,message){throw new ApiError(status,code,message);}
  async function body(req){const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>32*1024)fail(413,'TOO_LARGE','请求数据超过 32KB 限制');chunks.push(chunk);}if(!size)return {};let data;try{data=new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks,size));}catch{fail(400,'INVALID_JSON','请求内容不是有效 UTF-8');}try{const parsed=JSON.parse(data);if(!parsed||Array.isArray(parsed)||typeof parsed!=='object')throw Error();return parsed;}catch{fail(400,'INVALID_JSON','请求内容不是 JSON 对象');}}
@@ -141,6 +147,10 @@ function createApp({repo,areas,charityEnabled=false,charityPublicDisclosure=fals
    await repo.recordAdminAccess({sessionId:principal.auditId,accountId:principal.accountId,role:principal.role,method:m,path:p,outcome:'authorized'});
   }
   if(m==='GET'&&p==='/admin'){return adminHtml(res);}
+  if(m==='GET'&&p==='/admin/admin-landscape.webp'){
+   res.writeHead(200,{'Content-Type':'image/webp','Cache-Control':'public,max-age=3600','X-Content-Type-Options':'nosniff'});
+   return res.end(fs.readFileSync(path.join(__dirname,'../admin/admin-landscape.webp')));
+  }
   if(m==='GET'&&p==='/admin/brand-butterfly.png'){
    res.writeHead(200,{'Content-Type':'image/png','Cache-Control':'public,max-age=3600','X-Content-Type-Options':'nosniff'});
    return res.end(fs.readFileSync(path.join(__dirname,'../admin/brand-butterfly.png')));
@@ -236,13 +246,20 @@ function createApp({repo,areas,charityEnabled=false,charityPublicDisclosure=fals
     return json(res,200,{ok:false,error:error.code,...error.geocoder});
    }
   }
+  if(p==='/admin/api/map-locations/overview'&&m==='GET'){
+   admin(req);
+   if(!repo.adminMapOverview)fail(503,'MAP_UNAVAILABLE','地图点位管理需要持久化数据库');
+   return json(res,200,await repo.adminMapOverview(geography.serviceCity.code));
+  }
   if(p==='/admin/api/map-locations'&&m==='GET'){
    admin(req);
    const kind=url.searchParams.get('kind')||'',page=Number(url.searchParams.get('page')||1),q=text(url.searchParams.get('q')||'',80);
-   if(!['','merchant','service'].includes(kind)||!Number.isSafeInteger(page)||page<1||page>500)fail(400,'BAD_QUERY','地图点位筛选无效');
+   const status=url.searchParams.get('status')||'',district=text(url.searchParams.get('district')||'',80);
+   if(!['','merchant','service'].includes(kind)||!['','published','awaiting','withdrawn','detached'].includes(status)
+    ||!Number.isSafeInteger(page)||page<1||page>500)fail(400,'BAD_QUERY','地图点位筛选无效');
    if(!repo.adminMapTargets)fail(503,'MAP_UNAVAILABLE','地图点位管理需要持久化数据库');
    const city=geography.serviceCity;
-   return json(res,200,{...await repo.adminMapTargets({q,kind,page}),city:{code:city.code,name:city.name,districts:city.districts}});
+   return json(res,200,{...await repo.adminMapTargets({q,kind,page,status,district}),city:{code:city.code,name:city.name,districts:city.districts}});
   }
   if(/^\/admin\/api\/map-locations\/[0-9a-f-]{36}(?:\/withdraw)?$/i.test(p)&&['GET','PUT','POST'].includes(m)){
    const session=admin(req),id=p.split('/')[4];
@@ -261,7 +278,9 @@ function createApp({repo,areas,charityEnabled=false,charityPublicDisclosure=fals
     const point=await repo.adminMapLocation(id);
     if(!point&&!eligible)fail(404,'NOT_FOUND','没有找到可管理的地图点位');
     const target=eligible?{id:item.id,title:require('./trust-policy').redact(item.title),kind:item.kind,district:item.district,categoryId:item.attributes?.categoryId||''}:null;
-    return json(res,200,{target,point});
+    const city=geography.serviceCity;
+    const source=!target&&point?await repo.adminMapSource?.(id,point.kind):null;
+    return json(res,200,{target,point,source,city:{code:city.code,name:city.name,districts:city.districts}});
    }
    const v=geography.location(await body(req));
    if(!eligible||item.kind!==v.kind)fail(409,'MAP_TARGET_UNAVAILABLE','仅可核验已公开的商家或可预约服务');
@@ -325,10 +344,13 @@ function createApp({repo,areas,charityEnabled=false,charityPublicDisclosure=fals
   }
   if(p==='/api/v1/me/account-closure'&&m==='GET'){const uid=await user(req);if(!repo.closureReadiness)fail(503,'DATABASE_REQUIRED','此功能需要持久化数据库');return json(res,200,await repo.closureReadiness(uid));}
   if(p==='/api/v1/me/data-export'&&m==='GET'){const uid=await user(req);if(!repo.exportOwnData)fail(503,'DATABASE_REQUIRED','此功能需要持久化数据库');return json(res,200,await repo.exportOwnData(uid,url.searchParams.get('section')||'profile',url.searchParams.get('cursor')||null));}
-  if(/^\/admin\/api\/privacy-requests\/[0-9a-f-]{36}\/execute-closure$/i.test(p)&&m==='POST'){const session=admin(req,true);if(!hasRole(session.role,'operator'))fail(403,'OPERATOR_REQUIRED','注销执行需要运营审核权限');if(!repo.executeAccountClosure)fail(503,'DATABASE_REQUIRED','此功能需要持久化数据库');return json(res,200,await repo.executeAccountClosure(p.split('/')[4],await body(req),session.role));}
+  if(/^\/admin\/api\/privacy-requests\/[0-9a-f-]{36}\/execute-closure$/i.test(p)&&m==='POST'){const session=admin(req,true);if(!hasRole(session.role,'operator'))fail(403,'OPERATOR_REQUIRED','注销执行需要运营审核权限');if(!repo.executeAccountClosure)fail(503,'DATABASE_REQUIRED','此功能需要持久化数据库');return json(res,200,await repo.executeAccountClosure(p.split('/')[4],await body(req),session.role,session.accountId||null));}
   if(p==='/api/v1/me/privacy-requests'&&['GET','POST'].includes(m)){
    const uid=await user(req);if(!repo.privacyRequests)fail(503,'NOT_AVAILABLE','隐私请求暂不可用');
-   if(m==='GET')return json(res,200,{items:await repo.privacyRequests(uid)});
+   if(m==='GET'){
+    const cursor=require('./cursor-page'),options=cursor.options(url,50);
+    return json(res,200,cursor.pack(await repo.privacyRequests(uid,options),options));
+   }
    const v=await body(req);if(!['access','correction','deletion','closure'].includes(v.kind))fail(400,'INVALID_KIND','请求类型无效');
    if(v.kind==='closure'&&(v.closureAcknowledged!==true||v.consentVersion!==require('./account-lifecycle').CLOSURE_CONSENT))fail(400,'CLOSURE_CONSENT_REQUIRED','请单独确认账号注销范围和保留事项');
    return json(res,201,{request:await repo.createPrivacyRequest(uid,v.kind,text(v.reason,500,8),v.kind==='closure'?v.consentVersion:null)});
@@ -350,6 +372,15 @@ function createApp({repo,areas,charityEnabled=false,charityPublicDisclosure=fals
    if(!repo.privacyRecords)fail(503,'DATABASE_REQUIRED','个人数据办理需要持久化数据库');
    const cursor=require('./cursor-page'),options=cursor.options(url);
    return json(res,200,cursor.pack(await repo.privacyRecords(url.searchParams,options),options));
+  }
+  if(m==='GET'&&/^\/admin\/api\/privacy-requests\/[0-9a-f-]{36}\/receipts$/i.test(p)){
+   const session=admin(req),id=p.split('/')[4];
+   if(!session.accountId)fail(403,'PERSONAL_ADMIN_REQUIRED','请使用个人管理账号查询个人数据请求回执');
+   if(!uuid(id))fail(400,'INVALID_ID','请求标识无效');
+   if(!repo.adminPrivacyReceipts)fail(503,'DATABASE_REQUIRED','个人数据请求回执需要持久化数据库');
+   const result=await repo.adminPrivacyReceipts(id,require('./cursor-page').options(url));
+   if(!result)fail(404,'NOT_FOUND','请求不存在');
+   return json(res,200,result);
   }
   if(/^\/admin\/api\/privacy-requests\/[0-9a-f-]{36}$/i.test(p)){
    const id=p.split('/').at(-1);if(!uuid(id))fail(400,'INVALID_ID','请求标识无效');
@@ -415,6 +446,13 @@ function createApp({repo,areas,charityEnabled=false,charityPublicDisclosure=fals
    await repo.readNotification?.(uid,v.id);return json(res,200,{ok:true});
   }
   if(p==='/api/v1/me/contacts'&&m==='GET'){const uid=await user(req),raw=url.searchParams.get('page')||'1';if(!/^[1-9]\d{0,2}$/.test(raw)||Number(raw)>500)fail(400,'INVALID_PAGE','联系记录页码无效');const rows=await repo.contactRequests?.(uid,{offset:(Number(raw)-1)*100,limit:101})||[];return json(res,200,{items:rows.slice(0,100),hasMore:rows.length>100,pendingCount:repo.pendingContactCount?await repo.pendingContactCount(uid):rows.filter(x=>x.status==='pending'&&!x.outgoing&&!x.blocked).length});}
+  if(/^\/api\/v1\/me\/contacts\/[0-9a-f-]{36}$/i.test(p)&&m==='GET'){
+   const uid=await user(req),id=p.split('/')[5];
+   if(!uuid(id))fail(400,'INVALID_ID','联系记录编号无效');
+   const [item]=await repo.contactRequests?.(uid,{id,limit:1})||[];
+   if(!item)fail(404,'CONTACT_NOT_FOUND','这条联系记录已不可查看');
+   return json(res,200,{item});
+  }
   if(/^\/api\/v1\/items\/[0-9a-f-]{36}\/contact$/i.test(p)&&m==='POST'){
    const uid=await user(req),v=await body(req),id=p.split('/')[4];const item=await repo.requestContact?.(uid,id,text(v.message,300,4));
    if(!item)fail(409,'CONTACT_UNAVAILABLE','此内容暂不可联系或由你本人发布');return json(res,201,{request:item});
@@ -428,8 +466,13 @@ function createApp({repo,areas,charityEnabled=false,charityPublicDisclosure=fals
   if(/^\/api\/v1\/me\/comments\/[0-9a-f-]{36}$/i.test(p)&&m==='DELETE'){
    if(!await repo.deleteComment?.(await user(req),p.split('/')[5]))fail(404,'NOT_FOUND','评论不存在或无权删除');return json(res,200,{ok:true});
   }
-  if(/^\/admin\/api\/media\/[0-9a-f-]{36}$/i.test(p)&&m==='GET'){
-   const session=admin(req);const image=await repo.contentImageForAdmin?.(p.split('/')[4],{qualificationOnly:!session.permissions.includes('operations'),evidence:session.permissions.includes('evidence')});if(!image)fail(404,'NOT_FOUND','图片不存在或当前角色无权读取');
+  const reportMedia=m==='GET'&&/^\/admin\/api\/industry\/reports\/([0-9a-f-]{36})\/media\/([0-9a-f-]{36})$/i.exec(p);
+  if(reportMedia||m==='GET'&&/^\/admin\/api\/media\/[0-9a-f-]{36}$/i.test(p)){
+   const session=admin(req);
+   if(reportMedia&&(!uuid(reportMedia[1])||!uuid(reportMedia[2])))fail(400,'INVALID_ID','举报或图片编号无效');
+   const image=reportMedia?await repo.industryReportImage?.(reportMedia[1],reportMedia[2],session.accountId||null):
+    await repo.contentImageForAdmin?.(p.split('/')[4],{qualificationOnly:!session.permissions.includes('operations'),evidence:session.permissions.includes('evidence')});
+   if(!image)fail(404,'NOT_FOUND','图片不存在或当前角色无权读取');
    res.writeHead(200,{'Content-Type':'image/jpeg','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'});return res.end(url.searchParams.get('size')==='thumb'?image.thumbnail:image.data);
   }
   if(p==='/admin/api/comments'&&m==='GET'){admin(req);return json(res,200,{items:await repo.commentQueue?.()||[]});}
@@ -474,7 +517,8 @@ function createApp({repo,areas,charityEnabled=false,charityPublicDisclosure=fals
    if(id!==null&&!uuid(id))fail(400,'INVALID_ID','申请编号错误');
    const application=await repo.myMerchant(uid,id);
    if(id&&!application)fail(404,'APPLICATION_NOT_FOUND','该入驻申请不存在');
-   if(application?.reviewerNote)application.reviewerNote=require('./trust-policy').redact(application.reviewerNote);
+   if(application?.status==='approved')application.reviewerNote='';
+   else if(application?.reviewerNote)application.reviewerNote=require('./trust-policy').redact(application.reviewerNote);
    return json(res,200,{application});
   }
   if(m==='GET'&&p==='/api/v1/me/merchant-applications'){
@@ -524,9 +568,7 @@ function createApp({repo,areas,charityEnabled=false,charityPublicDisclosure=fals
     return json(res,200,opts?page.pack(items,opts):{items});
    }
    if(m==='POST'&&resource==='services'){
-    await repo.assertTrust?.(uid,'publish',{type:'service'});
-    if(!await canSubmit('service'))fail(403,'CATEGORY_CLOSED','服务项目发布已暂停');
-    const owned=(await repo.myManagedMerchants(uid)).find(x=>x.id===mid);if(owned&&!(await activeAreas()).includes(owned.district))fail(403,'REGION_CLOSED','此地区暂不接收新的服务项目');
+    await assertMerchantServiceSubmission(uid,mid);
     const input=await body(req);const created=await repo.createMerchantService(uid,mid,{...service(input),publicationConsent:require('./publication-notice').validate(input.publicationConsent,await currentPublication())});if(!created)fail(403,'MERCHANT_FORBIDDEN','没有管理服务项目的权限');return json(res,201,{service:created});
    }
   }
@@ -537,14 +579,19 @@ function createApp({repo,areas,charityEnabled=false,charityPublicDisclosure=fals
    if(!uuid(mid)||!uuid(sid))fail(400,'INVALID_ID','服务编号无效');
    const v=await body(req);
    if(!['pause','resubmit'].includes(v.action))fail(400,'INVALID_ACTION','服务操作不允许');
-   if(v.action==='resubmit'&&!await canSubmit('service'))fail(403,'CATEGORY_CLOSED','服务类目暂不接收重新提交');
+   if(v.action==='resubmit')await assertMerchantServiceSubmission(uid,mid);
    const result=await repo.changeMerchantServiceStatus(uid,mid,sid,v.action,v.publicationConsent);
    if(result===null)fail(403,'MERCHANT_FORBIDDEN','只有本人商家负责人可以管理服务状态');
    if(!result)fail(409,'STALE_SERVICE','服务状态已变化，或该服务不属于当前商家');
    return json(res,200,{service:result});
   }
   if(m==='PUT'&&/^\/api\/v1\/merchants\/[0-9a-f-]{36}\/services\/[0-9a-f-]{36}$/i.test(p)){
-   const uid=await user(req),parts=p.split('/'),input=await body(req),result=await repo.editMerchantService?.(uid,parts[4],parts[6],{...service(input),publicationConsent:require('./publication-notice').validate(input.publicationConsent,await currentPublication())});
+   const uid=await user(req),parts=p.split('/'),input=await body(req);
+   const mid=parts[4],sid=parts[6];
+   if(!uuid(mid)||!uuid(sid))fail(400,'INVALID_ID','服务编号无效');
+   await assertMerchantServiceSubmission(uid,mid);
+   const result=await repo.editMerchantService?.(uid,mid,sid,{...service(input),
+    publicationConsent:require('./publication-notice').validate(input.publicationConsent,await currentPublication())});
    if(!result)fail(403,'MERCHANT_FORBIDDEN','无权修改或该服务不能由商家恢复');return json(res,200,{service:result});
   }
   if(m==='POST'&&/^\/api\/v1\/merchants\/[0-9a-f-]{36}\/bookings\/[0-9a-f-]{36}\/action$/i.test(p)){
@@ -554,7 +601,7 @@ function createApp({repo,areas,charityEnabled=false,charityPublicDisclosure=fals
   }
   if(m==='GET'&&/^\/(?:api\/v1\/me|admin\/api)\/report-records(?:\/[0-9a-f-]{36})?$/i.test(p)){
    const adminRead=p.startsWith('/admin/'),session=adminRead?admin(req):null,uid=adminRead?null:await user(req);
-   const reportRecords=require('./report-records'),cursor=require('./cursor-page'),filters=reportRecords.filters(url);
+   const reportRecords=require('./report-records'),cursor=require('./cursor-page'),filters=reportRecords.filters(url,adminRead);
    if(!repo.reportRecords)fail(503,'REPORT_RECORDS_UNAVAILABLE','举报记录暂时无法读取');
    const id=p.split('/')[adminRead?4:5];
    if(id){
@@ -654,19 +701,31 @@ function createApp({repo,areas,charityEnabled=false,charityPublicDisclosure=fals
    if(!repo.retryMaintenance)fail(503,'DATABASE_REQUIRED','此功能需要持久化数据库');
    return json(res,200,await repo.retryMaintenance(await body(req),session));
   }
+  if(/^\/admin\/api\/system\/requests\/[0-9a-f-]{36}(?:\/cancel)?$/i.test(p)){
+   const session=admin(req),id=p.split('/')[5];
+   if(!uuid(id))fail(400,'INVALID_ID','维护任务编号无效');
+   if(!repo.systemOperationRequest)fail(503,'DATABASE_REQUIRED','此功能需要持久化数据库');
+   if(m==='GET')return json(res,200,{item:await repo.systemOperationRequest(id)});
+   return json(res,200,await repo.cancelSystemOperation(id,await body(req),session));
+  }
   if(p==='/admin/api/system/alerts'||p==='/admin/api/system/requests'||/^\/admin\/api\/system\/alerts\/[0-9a-f-]{36}$/i.test(p)){
    const session=admin(req),page=Number(url.searchParams.get('page')||1),offset=(page-1)*20;
    if(!Number.isSafeInteger(page)||page<1||page>500)fail(400,'INVALID_PAGE','页码无效');
    if(!repo.systemAlerts)fail(503,'DATABASE_REQUIRED','此功能需要持久化数据库');
    if(p.endsWith('/requests')){
     const ready=await workerReady();
-    if(m==='GET')return json(res,200,{...(await repo.systemOperationRequests(offset)),workerReady:!!ready});
+    if(m==='GET')return json(res,200,{...(await repo.systemOperationRequests({offset,
+     status:url.searchParams.get('status')||'',action:url.searchParams.get('action')||'',q:text(url.searchParams.get('q')||'',80)})),workerReady:!!ready});
     if(!ready)fail(503,'SYSTEM_WORKER_UNAVAILABLE','服务器维护任务进程尚未就绪');
     return json(res,202,await repo.requestSystemOperation(await body(req),session));
    }
    if(p.endsWith('/alerts'))return json(res,200,await repo.systemAlerts({status:url.searchParams.get('status')||'pending',severity:url.searchParams.get('severity')||'',offset}));
    const id=p.split('/').at(-1);
-   return json(res,200,m==='GET'?await repo.systemAlert(id,offset):await repo.changeSystemAlert(id,await body(req),session));
+   if(m==='GET'){
+    const occurrence=url.searchParams.get('occurrence');
+    return json(res,200,await repo.systemAlert(id,offset,occurrence===null?null:Number(occurrence)));
+   }
+   return json(res,200,await repo.changeSystemAlert(id,await body(req),session));
   }
   if(m==='GET'&&p==='/admin/api/operations/health'){admin(req);if(!repo.operationsHealth)fail(503,'DATABASE_REQUIRED','此功能需要持久化数据库');return json(res,200,await repo.operationsHealth());}
   if(m==='GET'&&['/admin/api/notifications','/admin/api/workbench/rechecks'].includes(p)){
@@ -693,21 +752,64 @@ function createApp({repo,areas,charityEnabled=false,charityPublicDisclosure=fals
    if(!repo.reviewHistory)fail(503,'DATABASE_REQUIRED','审核档案需要持久化数据库');
    return json(res,200,{items:await repo.reviewHistory(url.searchParams.get('kind'),url.searchParams.get('id'),session)});
   }
-  if(m==='POST'&&/^\/admin\/api\/platform\/services\/[0-9a-f-]{36}\/pause$/i.test(p)){
-   const session=admin(req,true),id=p.split('/')[5],v=await body(req);
+  if(m==='POST'&&/^\/admin\/api\/platform\/services\/[0-9a-f-]{36}\/(?:pause|allow-correction)$/i.test(p)){
+   const session=admin(req,true),id=p.split('/')[5],mode=p.split('/')[6].toLowerCase(),v=await body(req);
+   if(!uuid(id))fail(400,'INVALID_ID','服务编号无效');
    if(!session.accountId)fail(403,'ADMIN_ACCOUNT_REQUIRED','请使用个人管理员账号');
-   if(!repo.pausePlatformService)fail(503,'DATABASE_REQUIRED','服务运营需要持久化数据库');
+   if(!repo.changePlatformService)fail(503,'DATABASE_REQUIRED','服务运营需要持久化数据库');
    if(!Number.isSafeInteger(v.revision)||v.revision<0)fail(400,'REVIEW_VERSION_REQUIRED','请读取服务最新版本');
-   return json(res,200,await repo.pausePlatformService(id,v.revision,require('./trust-policy').note(v.reason),session));
+   if(mode==='allow-correction'&&v.confirmed!==true)fail(400,'CONFIRMATION_REQUIRED','请核实整改条件并确认');
+   const reason=require('./trust-policy').note(v.reason);
+   return json(res,200,await repo.changePlatformService(id,mode,{revision:v.revision,reason},session));
+  }
+  if(m==='GET'&&/^\/admin\/api\/platform\/services\/[0-9a-f-]{36}\/receipts$/i.test(p)){
+   admin(req);
+   const id=p.split('/')[5];
+   if(!uuid(id))fail(400,'INVALID_ID','服务编号无效');
+   if(!repo.adminServiceReceipts)fail(503,'DATABASE_REQUIRED','服务回执需要持久化数据库');
+   return json(res,200,await repo.adminServiceReceipts(id,require('./cursor-page').options(url)));
+  }
+  if(m==='GET'&&p.startsWith('/admin/api/workspace/')){
+   const session=admin(req);
+   if(!repo.adminWorkspaceOverview)fail(503,'DATABASE_REQUIRED','工作区统计需要持久化数据库');
+   return json(res,200,await repo.adminWorkspaceOverview(p.split('/').at(-1),session,production));
+  }
+  if(p==='/admin/api/platform/announcements'&&m==='GET'){
+   admin(req);
+   if(!repo.announcementHistory)fail(503,'DATABASE_REQUIRED','平台通知需要持久化数据库');
+   const page=Number(url.searchParams.get('page')||1);
+   if(!Number.isSafeInteger(page)||page<1||page>500)fail(400,'INVALID_PAGE','页码无效');
+   return json(res,200,await repo.announcementHistory({page,q:text(url.searchParams.get('q')||'',60),
+    audience:url.searchParams.get('audience')||''}));
+  }
+  if(m==='POST'&&p.startsWith('/admin/api/platform/announcements/')){
+   const session=admin(req,true);
+   if(!repo.previewAnnouncement)fail(503,'DATABASE_REQUIRED','平台通知需要持久化数据库');
+   const action=p.split('/').at(-1),input=await body(req);
+   if(action==='preview')return json(res,201,await repo.previewAnnouncement(input,session.accountId,production));
+   if(input?.confirmed!==true)fail(400,'ANNOUNCEMENT_CONFIRMATION_REQUIRED','请确认发布该条站内通知');
+   return json(res,200,await repo.publishAnnouncement(p.split('/')[5],session.accountId,production));
+  }
+  if(m==='POST'&&/^\/admin\/api\/platform\/bookings\/[0-9a-f-]{36}\/cancel$/i.test(p)){
+   const session=admin(req,true),id=p.split('/')[5];
+   if(!uuid(id))fail(400,'INVALID_ID','预约标识无效');
+   if(!repo.cancelPlatformBooking)fail(503,'DATABASE_REQUIRED','预约办理需要持久化数据库');
+   return json(res,200,await repo.cancelPlatformBooking(id,await body(req),session));
   }
   if(m==='GET'&&p.startsWith('/admin/api/platform/')){
    const session=admin(req);
    if(!repo.adminPlatformRecords)fail(503,'DATABASE_REQUIRED','管理记录需要持久化数据库');
+   if(p==='/admin/api/platform/messages/receipts')
+    return json(res,200,await repo.adminMessageReceipts(url,session));
    if(p.endsWith('/messages'))return json(res,200,{...await repo.adminMessageSummary(),
     integrations:{wechat:!!wechatSubscriptions,sms:!!smsAuth}});
    if(p.endsWith('/audit'))return json(res,200,await repo.adminPlatformAudit(url.searchParams,session));
    if(p.endsWith('/search'))return json(res,200,await repo.searchPlatform(url.searchParams.get('q'),session));
-   if(p.endsWith('/history'))return json(res,200,await repo.adminBookingHistory(p.split('/')[5]));
+   if(p.endsWith('/history')){
+    const id=p.split('/')[5],page=Number(url.searchParams.get('page')||1);
+    if(!uuid(id)||!Number.isInteger(page)||page<1||page>500)fail(400,'BAD_QUERY','预约编号或页码无效');
+    return json(res,200,await repo.adminBookingHistory(id,page));
+   }
    return json(res,200,await repo.adminPlatformRecords(p.split('/').at(-1),url.searchParams,session));
   }
   if(p==='/admin/api/settings'&&['GET','POST'].includes(m)){
@@ -736,6 +838,13 @@ function createApp({repo,areas,charityEnabled=false,charityPublicDisclosure=fals
     return res.end(insights.csv(data));
    }
    return json(res,200,data);
+  }
+  if(m==='GET'&&p==='/admin/api/system/history'){
+   admin(req);
+   if(!repo.resourceHistory)fail(503,'DATABASE_REQUIRED','资源历史需要持久化数据库');
+   const hours=Number(url.searchParams.get('hours')||6);
+   if(![6,24,72,168].includes(hours))fail(400,'INVALID_RESOURCE_PERIOD','请选择有效的资源统计周期');
+   return json(res,200,await repo.resourceHistory(hours));
   }
   if(m==='GET'&&p==='/admin/api/system/status'){
    const [results,infrastructure,runtime]=await Promise.all([
@@ -790,6 +899,15 @@ function createApp({repo,areas,charityEnabled=false,charityPublicDisclosure=fals
    const updated=await repo.setCategoryEnabled(v.id,v.enabled);if(!updated)fail(409,'CATEGORY_UPDATE_FAILED','分类更新失败');return json(res,200,{category:updated});
   }
   if(m==='GET'&&p==='/admin/api/stats'){admin(req);return json(res,200,await repo.stats({excludeTest:production}));}
+  if(m==='GET'&&/^\/admin\/api\/merchant-applications\/[0-9a-f-]{36}\/receipts$/i.test(p)){
+   const session=admin(req),id=p.split('/')[4],cursor=require('./cursor-page');
+   if(!session.accountId)fail(403,'PERSONAL_ADMIN_REQUIRED','请使用个人管理账号查询申请回执');
+   if(!uuid(id))fail(400,'INVALID_ID','申请编号无效');
+   if(!repo.adminMerchantReceipts)fail(503,'DATABASE_REQUIRED','商家入驻回执需要持久化数据库');
+   const result=await repo.adminMerchantReceipts(id,cursor.options(url));
+   if(!result)fail(404,'NOT_FOUND','没有找到该入驻申请');
+   return json(res,200,result);
+  }
   if(m==='GET'&&/^\/admin\/api\/merchant-applications(?:\/[0-9a-f-]{36})?$/i.test(p)){
    const session=admin(req),intake=require('./admin-merchant-intake'),cursor=require('./cursor-page');
    if(!repo.adminMerchantApplications)fail(503,'DATABASE_REQUIRED','商家入驻办理需要持久化数据库');
@@ -859,8 +977,8 @@ function createApp({repo,areas,charityEnabled=false,charityPublicDisclosure=fals
    return json(res,200,{ok:true});
   }
   if(m==='POST'&&p==='/admin/api/review-report'){
-   admin(req,true);const v=await body(req);if(!uuid(v.id)||!['dismissed','removed'].includes(v.decision))fail(400,'INVALID_STATUS','举报处理参数无效');
-   const note=text(v.note||'',500,5);if(!await repo.reportDecision(v.id,v.decision,note,repo.__publications))fail(409,'STALE_REVIEW','举报已被处理');return json(res,200,{ok:true});
+   const session=admin(req,true),v=await body(req);if(!uuid(v.id)||!['dismissed','removed'].includes(v.decision))fail(400,'INVALID_STATUS','举报处理参数无效');
+   const note=text(v.note||'',500,5);if(!await repo.reportDecision(v.id,v.decision,note,repo.__publications,session.accountId||null))fail(409,'STALE_REVIEW','举报已被处理');return json(res,200,{ok:true});
   }
   if(m==='POST'&&p==='/admin/api/review'){const session=admin(req,true);const v=await body(req);const id=text(v.id,36,36);if(!/^[0-9a-f-]{36}$/i.test(id))fail(400,'INVALID_ID','记录标识无效');const reason=text(v.reason||'',500);let ok=false;
    if(v.target==='publication'&&['published','rejected'].includes(v.status)){
@@ -894,10 +1012,13 @@ if(require.main===module){
  const repo=driver==='memory'?createMemoryRepository():require('./pg-repository').createPgRepository(process.env.DATABASE_URL);
  const areas=(process.env.SERVICE_AREAS||'').split(',').map(x=>x.trim()).filter(Boolean);
  const host=process.env.HOST||'127.0.0.1',port=Number(process.env.PORT||3101);
+ const privateUploadDir=process.env.PRIVATE_UPLOAD_DIR||path.resolve(__dirname,'../../private-data');
+ if(driver==='postgres')repo.samplePlatformResources=async()=>
+  repo.recordResourceSample(await require('./platform-monitor').runtimeStatus(privateUploadDir));
  const notices=require('./wechat-notices'),wechatSubscriptions=notices.configuration(process.env);
  if(wechatSubscriptions)repo.deliverWechatNotices=notices.createDeliveryJob(repo,wechatSubscriptions);
  const fundraisingOrigins=process.env.CHARITY_FUNDRAISING_ORIGINS?.split(',').map(value=>value.trim()).filter(Boolean)||null;
- const app=createApp({repo,areas,charityEnabled:process.env.CHARITY_ENABLED==='true',charityPublicDisclosure:process.env.CHARITY_PUBLIC_DISCLOSURE==='true',charityFundraisingOrigins:fundraisingOrigins,memorialPublicEnabled:process.env.MEMORIAL_PUBLIC_ENABLED==='true',allowDevLogin:process.env.ALLOW_DEV_LOGIN==='true',adminPassword:process.env.ADMIN_PASSWORD||'',wechatAppId:process.env.WECHAT_APPID||'',wechatSecret:process.env.WECHAT_SECRET||'',privateUploadDir:process.env.PRIVATE_UPLOAD_DIR||path.resolve(__dirname,'../../private-data'),verificationAdminPassword:process.env.VERIFICATION_ADMIN_PASSWORD||'',superAdminPassword:process.env.SUPER_ADMIN_PASSWORD||'',operatorPermissions:(process.env.OPERATOR_ADMIN_PERMISSIONS||'').split(',').filter(Boolean),verifierPermissions:(process.env.VERIFIER_ADMIN_PERMISSIONS||'').split(',').filter(Boolean),phoneEncryptionKey:process.env.PHONE_ENCRYPTION_KEY||'',platformPublishApproved:process.env.PLATFORM_PUBLISH_APPROVED==='true',platformContactApproved:process.env.PLATFORM_CONTACT_APPROVED==='true',trustedProxyIps:process.env.TRUSTED_PROXY_IPS||'',tencentMapKey:process.env.TENCENT_MAP_KEY?.trim()||'',tencentMapSigningKey:process.env.TENCENT_MAP_SIGNING_KEY?.trim()||'',legalConfig:{operatorName:process.env.PLATFORM_OPERATOR_NAME,contactEmail:process.env.PRIVACY_CONTACT_EMAIL,contactAddress:process.env.PLATFORM_CONTACT_ADDRESS,contactPhone:process.env.PLATFORM_CONTACT_PHONE},adminOrigin:process.env.ADMIN_ORIGIN||'',personalAdminAccounts:production||process.env.PERSONAL_ADMIN_ACCOUNTS==='true',smsOptions,wechatSubscriptions,production});
+ const app=createApp({repo,areas,charityEnabled:process.env.CHARITY_ENABLED==='true',charityPublicDisclosure:process.env.CHARITY_PUBLIC_DISCLOSURE==='true',charityFundraisingOrigins:fundraisingOrigins,memorialPublicEnabled:process.env.MEMORIAL_PUBLIC_ENABLED==='true',allowDevLogin:process.env.ALLOW_DEV_LOGIN==='true',adminPassword:process.env.ADMIN_PASSWORD||'',wechatAppId:process.env.WECHAT_APPID||'',wechatSecret:process.env.WECHAT_SECRET||'',privateUploadDir,verificationAdminPassword:process.env.VERIFICATION_ADMIN_PASSWORD||'',superAdminPassword:process.env.SUPER_ADMIN_PASSWORD||'',operatorPermissions:(process.env.OPERATOR_ADMIN_PERMISSIONS||'').split(',').filter(Boolean),verifierPermissions:(process.env.VERIFIER_ADMIN_PERMISSIONS||'').split(',').filter(Boolean),phoneEncryptionKey:process.env.PHONE_ENCRYPTION_KEY||'',platformPublishApproved:process.env.PLATFORM_PUBLISH_APPROVED==='true',platformContactApproved:process.env.PLATFORM_CONTACT_APPROVED==='true',trustedProxyIps:process.env.TRUSTED_PROXY_IPS||'',tencentMapKey:process.env.TENCENT_MAP_KEY?.trim()||'',tencentMapSigningKey:process.env.TENCENT_MAP_SIGNING_KEY?.trim()||'',legalConfig:{operatorName:process.env.PLATFORM_OPERATOR_NAME,contactEmail:process.env.PRIVACY_CONTACT_EMAIL,contactAddress:process.env.PLATFORM_CONTACT_ADDRESS,contactPhone:process.env.PLATFORM_CONTACT_PHONE},adminOrigin:process.env.ADMIN_ORIGIN||'',personalAdminAccounts:production||process.env.PERSONAL_ADMIN_ACCOUNTS==='true',smsOptions,wechatSubscriptions,production});
  let stopReminders=async()=>{},stopMaintenance=async()=>{};
  (async()=>{if(driver==='postgres')await repo.verifySchema();await repo.seedRegions(areas);
   app.listen(port,host,()=>{

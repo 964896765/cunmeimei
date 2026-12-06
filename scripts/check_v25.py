@@ -25,7 +25,8 @@ for name,digest in baseline.items():
         del normalized['permission']
         del normalized['requiredPrivateInfos']
         added=['pages/search/index','pages/categories/index','pages/map/index',
-               'pages/publish-form/index','pages/drafts/index','pages/verification/index','pages/information/index','pages/commerce/index','pages/industry/index','pages/login/index','pages/legal/index','pages/business/index','pages/memorial/index']
+               'pages/publish-form/index','pages/drafts/index','pages/verification/index','pages/information/index','pages/commerce/index','pages/industry/index','pages/login/index','pages/legal/index','pages/business/index','pages/memorial/index',
+               'pages/reports/index']
         assert current['pages'][-len(added):]==added,'Unexpected added page routes'
         normalized['pages']=current['pages'][:-len(added)]
         components=['feedback-state','status-badge','search-bar','upload-progress','privacy-mask',
@@ -47,7 +48,7 @@ for name,digest in baseline.items():
     assert hashlib.sha256(data).hexdigest()==digest,name
 assert len(list((root/'backend/migrations').glob('*.sql')))>=5
 app=json.loads((root/'miniprogram/app.json').read_text(encoding='utf-8'))
-assert len(app['pages'])==28
+assert len(app['pages'])==15+len(added)
 assert [t['text'] for t in app['tabBar']['list']]==['首页','发现','发布','消息','我的']
 assert json.loads((root/'backend/package.json').read_text(encoding='utf-8'))['version']=='0.25.0'
-print('PASS: original 15 pages/five tabs retained; 13 approved routes and two subpackages; migrations 001-005 unchanged')
+print(f'PASS: original 15 pages/five tabs retained; {len(added)} approved routes and two subpackages; migrations 001-005 unchanged')

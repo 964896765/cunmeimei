@@ -172,9 +172,16 @@ Page({
   if(!item||!await flow.confirm('提交内容问题，平台将核查并保留本人处理记录。')||
    this.disposed||started!==flow.owner()||version!==this.version)return;
   try{
-   const result=await flow.write(this,'POST','/api/v1/industry/entries/'+item.id+'/reports',{reason:this.data.reportReason});
+   const result=await flow.write(this,'POST','/api/v1/industry/entries/'+item.id+'/reports',{reason:this.data.reportReason,expectedRevision:item.revision});
    if(result.live)this.showReportReceipt(result.result.id);
-  }catch(error){if(!this.disposed)api.showError(error);}
+  }catch(error){
+   if(this.disposed||started!==flow.owner()||version!==this.version)return;
+   api.showError(error);
+   if(error.code==='INDUSTRY_CHANGED'){
+    this.setData({reportOpen:false});
+    await this.load();
+   }
+  }
  },
  showReportReceipt(id){
   this.setData({reportOpen:false,reportReason:'',reportReceipt:id||''});

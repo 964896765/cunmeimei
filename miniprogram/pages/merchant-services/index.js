@@ -44,16 +44,15 @@ Page({data:{items:[],nextCursor:'',title:'',description:'',price:'面议',editin
  async serviceAction(e){
   if(this.serviceBusy||this.data.saving||this.data.uploading)return;
   const serviceId=e.currentTarget.dataset.id, action=e.currentTarget.dataset.action;
-  if(!['pause','resubmit'].includes(action)||!serviceId||!this.data.canEdit)return;
-  if(action==='resubmit')return this.editService(e);
+  if(action!=='pause'||!serviceId||!this.data.canEdit)return;
   const uid=owner(),session=context(),merchantId=this.data.merchantId;this.serviceBusy=true;
-  const labels=action==='pause'?['暂停该服务？','暂停后不再接受新的预约，已有预约仍需正常处理。']:['重新提交审核？','提交后需平台审核通过才能再次上架。'];
-  const answer=await new Promise(resolve=>wx.showModal({title:labels[0],content:labels[1],success:result=>resolve(!!result.confirm),fail:()=>resolve(false)}));
+  const answer=await new Promise(resolve=>wx.showModal({title:'暂停该服务？',content:'暂停后停止接受新预约，已有预约仍需正常处理。',
+   success:result=>resolve(!!result.confirm),fail:()=>resolve(false)}));
   if(!answer||!live(this,uid)||session!==context()||merchantId!==this.data.merchantId||!this.data.canEdit){this.serviceBusy=false;return;}
   try{
    await api.request('POST','/api/v1/merchants/'+encodeURIComponent(merchantId)+'/services/'+encodeURIComponent(serviceId)+'/action',{action},true,uid);
    if(!live(this,uid))return;
-   wx.showToast({title:action==='pause'?'服务已暂停':'已重新提交审核',icon:'none'});
+   wx.showToast({title:'服务已暂停',icon:'none'});
    await this.load();
   }catch(error){if(live(this,uid))api.showError(error);}finally{if(live(this,uid))this.serviceBusy=false;}
  },

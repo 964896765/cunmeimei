@@ -36,6 +36,11 @@ async function taskContext(client,task,detail,permissions){
   const {rows:[user]}=await client.query('SELECT id,display_name AS name FROM app_users WHERE id=$1',[task.userId]);
   if(user)context.publisher={id:user.id,name:clean(user.name,80)};
  }
+ if(kind==='industryreport'&&detailScope&&uuid(metadata.entryId)){
+  const {rows:[user]}=await client.query(`SELECT u.id,u.display_name AS name FROM industry_entries e
+   JOIN app_users u ON u.id=e.user_id WHERE e.id=$1`,[metadata.entryId]);
+  if(user)context.publisher={id:user.id,name:clean(user.name,80),role:'被举报内容发布人'};
+ }
  if(kind==='service'&&metadata.merchantId){
   const {rows:[merchant]}=await client.query(`SELECT m.id,m.name,m.district,a.id AS "applicationId",u.id AS "publisherId",u.display_name AS "publisherName"
    FROM verified_merchants m JOIN merchant_applications a ON a.id=m.application_id JOIN app_users u ON u.id=a.user_id WHERE m.id=$1 AND NOT m.is_test`,[metadata.merchantId]);

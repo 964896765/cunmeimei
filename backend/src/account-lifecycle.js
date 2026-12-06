@@ -55,7 +55,7 @@ const exportSections={
 };
 function attachAccountLifecycle(repo,pool){
  repo.closureReadiness=uid=>transaction(pool,async c=>{await activeAccount(c,uid);return {blockers:await closureBlockers(c,uid),consentVersion:CLOSURE_CONSENT,retained:['审核与举报证据','积分账本','电话授权与访问审计','广告与业务档案','已注销登录身份的单向指纹'],removed:['原始登录身份与会话','已绑定手机号','个人资料与草稿','收藏与个人偏好'],notice:'注销后无法继续登录或使用本账号积分权益，请先导出需要保留的数据。公开信息和联系能力关闭，原始登录身份和个人资料清理；必要业务、审计记录及防止误恢复的单向身份指纹仍保留。注销不等于删除所有历史数据。'};});
- repo.executeAccountClosure=(id,v,actor)=>transaction(pool,async c=>{
+ repo.executeAccountClosure=(id,v,actor,accountId=null)=>transaction(pool,async c=>{
   if(!Number.isSafeInteger(v.revision)||v.revision<1||v.confirmed!==true)throw new ApiError(400,'CLOSURE_CONFIRMATION_REQUIRED','请确认已核对本人注销申请和执行范围');
   const reason=policy.note(v.reason),request=(await c.query('SELECT user_id FROM privacy_requests WHERE id=$1',[id])).rows[0];
   if(!request)throw new ApiError(404,'REQUEST_NOT_FOUND','请求不存在');
@@ -82,7 +82,9 @@ function attachAccountLifecycle(repo,pool){
   for(const table of ['app_sessions','app_identities','account_drafts','saved_items','content_likes','user_preferences','wechat_notice_grants','user_notifications','charity_requests','charity_follows','charity_participations'])await c.query('DELETE FROM '+table+' WHERE user_id=$1',[uid]);
   await c.query("UPDATE privacy_requests SET status='responded',response='账号已注销：登录身份、会话、手机号、个人资料、草稿和收藏已清理，公开内容及联系能力关闭；必要审核、账本、授权与业务档案仍保留。',revision=revision+1,updated_at=now() WHERE id=$1",[id]);
   await c.query('INSERT INTO account_closure_executions(request_id,user_id,actor,reason,retention_version) VALUES($1,$2,$3,$4,$5)',[id,uid,actor,reason,CLOSURE_CONSENT]);
-  await c.query("INSERT INTO admin_audit_events(action,target_type,target_id,notes) VALUES('account_closed','account',$1,$2)",[uid,actor+': '+reason]);
+  await c.query("INSERT INTO admin_audit_events(action,target_type,target_id,notes,admin_account_id) VALUES('account_closed','account',$1,$2,$3)",[uid,actor+': '+reason,accountId]);
+  await c.query("INSERT INTO admin_audit_events(action,target_type,target_id,notes,admin_account_id) VALUES('privacy_request_closure_executed','privacy_request',$1,$2,$3)",
+   [id,JSON.stringify({internalNote:reason}),accountId]);
   await c.query("UPDATE app_users SET status='closed',display_name='已注销用户',bio='',profile_city_code='',avatar_image_id=NULL,closed_at=now() WHERE id=$1",[uid]);
   return {ok:true,closed:true,replayed:false};
  });

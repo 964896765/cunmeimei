@@ -69,7 +69,11 @@
     <view class="notice">{{licenseUploaded?'已上传执照图片，等待核验。':'执照图片支持 JPG、PNG，单张不超过 2 MB。请勿附带身份证或其他无关资料。'}}</view>
     <button class="btn light" loading="{{uploading}}" disabled="{{loading||uploading||savingEvidence}}" bindtap="chooseLicense">{{licenseUploaded?'重新上传执照图片':'选择并上传执照图片'}}</button>
    </view>
-   <button wx:if="{{online&&request.status==='approved'&&merchants.length}}" class="btn" bindtap="openWorkbench">进入商家工作台</button>
+   <view wx:if="{{online&&request.canManage}}" class="merchant-actions">
+    <button class="btn light" data-kind="services" data-id="{{request.merchantId}}" bindtap="goPanel">管理本店服务</button>
+    <button class="btn light" data-kind="bookings" data-id="{{request.merchantId}}" bindtap="goPanel">查看本店预约</button>
+   </view>
+   <button wx:elif="{{online&&request.status==='approved'&&!request.merchantId&&merchants.length}}" class="btn" bindtap="openWorkbench">进入商家工作台</button>
    <button wx:if="{{canReapply&&publishingApproved}}" class="btn" bindtap="startReapply">修改资料重新申请</button>
    <button wx:elif="{{targeted&&request.status==='rejected'}}" class="btn light" bindtap="openWorkbench">查看当前办理</button>
    <view wx:elif="{{canReapply&&!publishingApproved}}" class="notice">当前暂未开放重新申请，可联系平台核对审核答复。</view>

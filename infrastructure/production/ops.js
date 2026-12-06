@@ -148,8 +148,8 @@ async function main(){
     if(!['yes','no'].includes(args[1]))throw Error('Invalid availability history');
     await queue.observe(pool,args[0],args[1]==='yes');
    }else{
-    if(!['passed','failed'].includes(args[1])||!await queue.finish(pool,args[0],args[1]==='passed'))
-     throw Error('Unable to close system operation');
+    if(!['passed','failed'].includes(args[1])||!await queue.finish(pool,args[0],args[1]==='passed',
+     {code:args[2]||undefined,backupRef:args[3]||null})) throw Error('Unable to close system operation');
    }
   }finally{await pool.end();}
   return;

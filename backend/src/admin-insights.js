@@ -3,7 +3,7 @@ const {ApiError}=require('./rules');
 
 function options(params){
  const days=Number(params.get('days')||7),district=(params.get('district')||'').trim();
- if(![1,7,30].includes(days)||district.length>40||/[\u0000-\u001f]/.test(district))
+ if(![1,7,30,90].includes(days)||district.length>40||/[\u0000-\u001f]/.test(district))
   throw new ApiError(400,'INVALID_ANALYTICS_FILTER','请选择有效周期或区县');
  const format=params.get('format')||'json';
  if(!['json','csv'].includes(format))throw new ApiError(400,'INVALID_ANALYTICS_FILTER','导出格式无效');
@@ -25,6 +25,17 @@ async function infrastructureStatus(production){
  return {diskPercent,operatorChecks:operatorChecks.value||null};
 }
 
+function catalogDistribution(){
+  const {projects}=require('../../miniprogram/utils/classification-contract');
+  const {modeFor}=require('./category-contracts');
+  const catalogBreakdown={};
+  for(const project of projects){
+   const mode=modeFor(project.publication.policy);
+   catalogBreakdown[mode]=(catalogBreakdown[mode]||0)+1;
+  }
+  return catalogBreakdown;
+}
+
 function attach(repo,pool){
  repo.adminAnalytics=async({days,district,production,permissions=[]})=>{
   const {rows:[result]}=await pool.query(`
@@ -35,16 +46,16 @@ function attach(repo,pool){
     SELECT u.id,u.created_at,u.status FROM app_users u WHERE
      NOT $3::boolean OR EXISTS(SELECT 1 FROM app_identities i WHERE i.user_id=u.id AND i.provider='wechat_miniapp')
    ), active_users AS (SELECT id,created_at FROM registered_users WHERE status='active'), events AS (
-    SELECT 'users' AS metric,u.created_at FROM active_users u,period WHERE $2='' AND u.created_at>=period.start
-    UNION ALL SELECT 'sessions',s.created_at FROM app_sessions s JOIN registered_users u ON u.id=s.user_id,period
+    SELECT 'users' AS metric,u.created_at,NULL::text AS district FROM active_users u,period WHERE $2='' AND u.created_at>=period.start
+    UNION ALL SELECT 'sessions',s.created_at,NULL::text FROM app_sessions s JOIN registered_users u ON u.id=s.user_id,period
       WHERE $2='' AND s.created_at>=period.start
-    UNION ALL SELECT 'publications',p.created_at FROM publications p,period
+    UNION ALL SELECT 'publications',p.created_at,p.district FROM publications p,period
      WHERE NOT p.is_test AND p.created_at>=period.start AND ($2='' OR p.district=$2)
-    UNION ALL SELECT 'applications',a.created_at FROM merchant_applications a,period
+    UNION ALL SELECT 'applications',a.created_at,a.district FROM merchant_applications a,period
      WHERE NOT a.is_test AND a.created_at>=period.start AND ($2='' OR a.district=$2)
-    UNION ALL SELECT 'services',s.created_at FROM service_catalog s,period
+    UNION ALL SELECT 'services',s.created_at,s.district FROM service_catalog s,period
      WHERE NOT s.is_test AND s.created_at>=period.start AND ($2='' OR s.district=$2)
-    UNION ALL SELECT 'bookings',b.created_at FROM booking_requests b JOIN service_catalog s ON s.id=b.service_id,period
+    UNION ALL SELECT 'bookings',b.created_at,s.district FROM booking_requests b JOIN service_catalog s ON s.id=b.service_id,period
      WHERE NOT s.is_test AND b.created_at>=period.start AND ($2='' OR s.district=$2)
       AND (NOT $3::boolean OR EXISTS(SELECT 1 FROM app_identities i WHERE i.user_id=b.user_id AND i.provider='wechat_miniapp'))
    ), daily AS (
@@ -56,6 +67,10 @@ function attach(repo,pool){
      count(*) FILTER(WHERE metric='bookings')::int AS bookings,
      count(*) FILTER(WHERE metric='sessions')::int AS sessions
     FROM events GROUP BY 1
+   ), regional AS (
+    SELECT district,count(*)::int AS total FROM events WHERE district IS NOT NULL AND district<>''
+     AND metric IN ('publications','applications','services','bookings')
+    GROUP BY district ORDER BY total DESC,district LIMIT 10
    ), decisions AS (
     SELECT count(*)::int AS reviewed,count(*) FILTER(WHERE a.action='published')::int AS approved,
      round(avg(extract(epoch FROM a.created_at-p.created_at)/3600),1)::float8 AS "averageHours"
@@ -94,16 +109,17 @@ function attach(repo,pool){
       OR r.target_type='service' AND EXISTS(SELECT 1 FROM service_catalog s WHERE s.id=r.target_id AND s.district=$2 AND NOT s.is_test))) AS reports,
     (SELECT count(*)::int FROM trust_appeals a,period WHERE $2='' AND a.created_at>=period.start AND a.status<>'pending') AS "resolvedAppeals",
     (SELECT row_to_json(decisions) FROM decisions) AS decisions,
+    (SELECT coalesce(jsonb_agg(regional ORDER BY total DESC,district),'[]'::jsonb) FROM regional) AS regional,
     (SELECT jsonb_agg(jsonb_build_object('date',to_char(p.last_day-d.n,'YYYY-MM-DD'),
       'users',CASE WHEN $2='' THEN coalesce(x.users,0) END,'publications',coalesce(x.publications,0),
       'applications',coalesce(x.applications,0),'services',coalesce(x.services,0),'bookings',coalesce(x.bookings,0),
       'sessions',CASE WHEN $2='' THEN coalesce(x.sessions,0) END)
       ORDER BY d.n DESC) FROM period p CROSS JOIN generate_series(0,$1::int-1) d(n)
       LEFT JOIN daily x ON x.day=p.last_day-d.n) AS daily`,[days,district,production,permissions.includes('charity'),permissions.includes('operations')]);
-  return {days,district,timeZone:'Asia/Shanghai',...result};
+  return {days,district,timeZone:'Asia/Shanghai',...result,catalogBreakdown:catalogDistribution()};
  };
  repo.recordAnalyticsExport=(accountId,days,rows)=>pool.query(`INSERT INTO admin_audit_events(action,target_type,target_id,notes,admin_account_id)
   VALUES('analytics_csv_export','admin_analytics',$1,$2,$1)`,[accountId,JSON.stringify({days,rows})]);
 }
 
-module.exports={attach,options,csv,infrastructureStatus};
+module.exports={attach,options,csv,infrastructureStatus,catalogDistribution};

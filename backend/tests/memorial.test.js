@@ -1069,28 +1069,49 @@ test(
             ).data.items.length,
             0,
           );
-          const resolution = await request(
-            "/admin/api/memorial/reports/" + report.data.id,
-            "POST",
-            {
-              revision: 1,
-              status: "resolved",
-              response: "隔离核查完成，公开资料已隐藏",
-              hide: true,
-            },
-            operator,
-          );
-          assert.equal(resolution.status, 200);
+          const adminReport = (await request("/admin/api/report-records/"+report.data.id,"GET",undefined,operator)).data.item;
+          assert.equal(adminReport.targetStatus,"published");
+          assert.equal(adminReport.targetRevision,hall.revision);
+          const decisionPath="/admin/api/memorial/reports/"+report.data.id;
+          const resolution={revision:1,status:"resolved",response:"举报人专属答复，已核查并暂停资料范围。",
+            hide:true,hallRevision:hall.revision};
+          assert.equal((await request(decisionPath,"POST",{...resolution,status:"rejected"},operator)).status,400);
+          const stale=await request(decisionPath,"POST",{...resolution,hallRevision:hall.revision-1},operator);
+          assert.equal(stale.status,409);
+          assert.equal(stale.data.error,"MEMORIAL_CHANGED");
+          assert.equal((await request(publicRoute())).status,200);
+          const concurrent=await Promise.all([request(decisionPath,"POST",resolution,operator),request(decisionPath,"POST",resolution,operator)]);
+          assert.deepEqual(concurrent.map(x=>x.status).sort(),[200,409]);
           const receiptPath = "/api/v1/me/report-records/" + report.data.id;
           const receipt = await request(receiptPath, "GET", undefined, visitor);
           assert.equal(receipt.data.item.status, "handled");
           assert.equal(receipt.data.item.kind, "rights");
+          assert.equal(receipt.data.item.reply,resolution.response);
+          assert.ok(!Object.hasOwn(receipt.data.item,"targetRevision"));
           assert.ok(receipt.data.item.reviewedAt);
           assert.equal((await request(receiptPath, "GET", undefined, owner)).status, 404);
           assert.ok((await repo.notifications(visitor.userId, 0)).items.some(
             n => n.targetKind === "report-record" && n.targetId === report.data.id));
           await readOwn();
+          assert.equal(hall.status,"hidden");
+          assert.match(hall.response,/暂停展示/);
+          assert.ok(!hall.response.includes("举报人专属答复"));
           assert.equal((await request(publicRoute())).status, 404);
+          assert.equal((await request(publicRoute()+"/portrait")).status,404);
+          const archivePath="/admin/api/memorial/halls/"+hall.id;
+          assert.equal((await request(archivePath,"GET",undefined,verifier)).status,403);
+          const archive=(await request(archivePath,"GET",undefined,operator)).data.item;
+          assert.equal(archive.history.filter(x=>x.action==="report_hidden").length,1);
+          assert.ok(archive.history.every(x=>!Object.hasOwn(x,"actor")));
+          assert.ok(archive.history.filter(x=>x.action.startsWith("authorization_")).every(x=>!x.reason));
+          const ownerNotices=archive.receipts.filter(x=>x.body===hall.response);
+          assert.equal(ownerNotices.length,1);
+          const ownerNotice=ownerNotices[0];
+          const noticePath="/api/v1/me/notifications/"+ownerNotice.id;
+          assert.equal((await request(noticePath,"GET",undefined,owner)).data.item.targetId,hall.id);
+          assert.equal((await request(noticePath,"GET",undefined,visitor)).status,404);
+          await request("/api/v1/me/notifications/read","POST",{id:ownerNotice.id},owner);
+          assert.ok((await request(archivePath,"GET",undefined,operator)).data.item.receipts.find(x=>x.id===ownerNotice.id).readAt);
           assert.equal(
             (
               await request(

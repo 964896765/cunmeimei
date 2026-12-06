@@ -3,13 +3,14 @@
 <view class="container workspace-shell"><view class="subtitle">服务由商家负责人提交，平台审核后公开。</view>
  <feedback-state wx:if="{{loading}}" kind="loading" description="正在读取服务项目…" compact="{{true}}" large-text="{{displayPreferences.largeText}}"/>
  <feedback-state wx:if="{{loadError}}" kind="error" description="{{loadError}}" compact="{{true}}" large-text="{{displayPreferences.largeText}}" action-text="重新读取服务项目" bind:action="load" action-disabled="{{loading}}"/>
- <view class="section"><view class="section-title">{{focusId?'原服务记录':'当前项目'}}</view><view wx:for="{{items}}" wx:key="id" class="card list-row" id="merchant-service-{{item.id}}"><view class="list-title">{{item.title}}</view><view class="list-desc">{{item.imageIds.length}} 张照片 · {{item.price}} · {{item.status==='pending_review'?'待审核':(item.status==='published'?'已上架':(item.status==='draft'?'商家已暂停':'平台已停用'))}}</view>
+ <view class="section"><view class="section-title">{{focusId?'原服务记录':'当前项目'}}</view><view wx:for="{{items}}" wx:key="id" class="card list-row" id="merchant-service-{{item.id}}"><view class="list-title">{{item.title}}</view><view class="list-desc">{{item.imageIds.length}} 张照片 · {{item.price}} · {{item.status==='pending_review'?'待审核':(item.status==='published'?'已上架':(item.status==='draft'?(item.moderation.state==='correction_allowed'?'待整改重提':(item.moderation.state==='platform_paused'?'平台已暂停':'待重新提交')):'平台已停用'))}}</view>
   <view wx:if="{{focusId}}" class="list-desc">服务编号 <text selectable="true">{{item.id}}</text></view>
   <view wx:if="{{item.reviewResponse}}" class="notice">审核答复：{{item.reviewResponse}}</view>
-  <button wx:if="{{!focusId&&(item.status==='published'||item.status==='disabled')}}" size="mini" class="btn light" data-id="{{item.id}}" catchtap="openServiceRecord">查看审核结果</button>
-  <button wx:if="{{canEdit && item.status!=='disabled'}}" size="mini" class="btn light" data-id="{{item.id}}" catchtap="editService">编辑并重新审核</button>
-  <view wx:if="{{canEdit && (item.status==='published' || item.status==='draft')}}" class="service-actions">
-   <button class="btn light" size="mini" plain="true" data-id="{{item.id}}" data-action="{{item.status==='published'?'pause':'resubmit'}}" catchtap="serviceAction">{{item.status==='published'?'暂停服务':'重新提交审核'}}</button>
+  <view wx:if="{{item.moderation.reason}}" class="notice">平台说明：{{item.moderation.reason}}</view>
+  <button wx:if="{{!focusId&&(item.status==='published'||item.status==='disabled'||item.status==='draft')}}" size="mini" class="btn light" data-id="{{item.id}}" catchtap="openServiceRecord">查看审核结果</button>
+  <button wx:if="{{canEdit && item.status!=='disabled'}}" size="mini" class="btn light" data-id="{{item.id}}" catchtap="editService">{{item.status==='draft'?'编辑并重新提交':'编辑并重新审核'}}</button>
+  <view wx:if="{{canEdit && item.status==='published'}}" class="service-actions">
+   <button class="btn light" size="mini" plain="true" data-id="{{item.id}}" data-action="pause" catchtap="serviceAction">暂停服务</button>
   </view>
  </view><feedback-state wx:if="{{!items.length&&!loading&&!loadError}}" kind="empty" description="还没有服务项目" compact="{{false}}" large-text="{{displayPreferences.largeText}}"/>
  <button wx:if="{{nextCursor&&!loadError}}" class="btn light" disabled="{{loading||saving||uploading}}" bindtap="moreServices">加载更多服务</button></view>

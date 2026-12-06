@@ -37,16 +37,36 @@ async function loadHomeConsole(){
  const generation=++homeGeneration;try{
   const [data,reports,advertisers,cities]=await Promise.all([api('/admin/api/home-content?page='+homePage),api('/admin/api/home-reports?page='+homeReportPage),api('/admin/api/home-advertisers?page='+homeAdvertiserPage),api('/admin/api/home-cities')]);if(generation!==homeGeneration)return;
   homeEditor(null,cities.items||[]);
-  renderItems('home-content-list',data.items,(root,entry)=>{
-   const card=row(root,homeKinds[entry.kind]+' · '+entry.title,entry.id+' · '+entry.status+' · 版本 '+entry.revision,entry.startsAt+' 至 '+entry.endsAt+' · '+(entry.sourceName||entry.summary||''));
+  const list=el('home-content-list'),previews=cell('div','','home-banner-previews'),detail=cell('div','','directory-detail');
+  list.replaceChildren();
+  function inspect(entry){
+   const card=cell('div');
+   detail.replaceChildren(button('关闭详情',()=>detail.replaceChildren()),cell('h3',entry.title),
+    cell('p',(entry.sourceName||entry.summary||'')+' · '+homeKinds[entry.kind],'muted'),card);
    if(!canRole('operator'))return;
-   card.append(button('编辑草稿',()=>{homeEditor(entry,cities.items);el('home-editor').scrollIntoView({block:'start',behavior:'auto'});}));
+   card.append(button('编辑草稿',()=>{homeEditor(entry,cities.items);el('home-editor-panel').open=true;el('home-editor').scrollIntoView({block:'start',behavior:'auto'});}));
    const checks={};for(const [key,label]of [['textReviewed','已核查正文及内容规则'],['imagesReviewed','已检查原始图片和使用权'],['sourceReviewed','已核查资讯来源、日期与引用范围'],['advertisingReviewed','已核查本条广告内容与证明']]){const labelNode=cell('label',label),input=document.createElement('input');input.type='checkbox';labelNode.prepend(input);card.append(labelNode);checks[key]=input;}
    card.append(button('核查后发布',async()=>{const reason=await adminPrompt('填写实际审核依据（至少8字，不含敏感证件号）');if(!reason)return;await api('/admin/api/home-content/'+entry.id+'/review','POST',{revision:entry.revision,status:'published',reason,...Object.fromEntries(Object.entries(checks).map(([key,input])=>[key,input.checked]))});notify('内容已审核，按排期展示。');await loadHomeConsole();}));
    card.append(button('立即停止展示',async()=>{const reason=await adminPrompt('填写停止展示的原因（至少8字）');if(!reason)return;await api('/admin/api/home-content/'+entry.id+'/review','POST',{revision:entry.revision,status:'disabled',reason});await loadHomeConsole();},true));
-  });
+  }
+  for(const entry of data.items.filter(x=>x.status==='published'&&x.kind==='banner'&&x.imageId).slice(0,2)){
+   const card=cell('figure','','home-banner-preview'),img=cell('img');img.alt=entry.title;
+   img.src='/admin/api/media/'+encodeURIComponent(entry.imageId)+'?size=thumb';
+   card.append(img,cell('figcaption',entry.title),button('查看轮播',()=>inspect(entry)));previews.append(card);
+  }
+  if(previews.children.length)list.append(previews);
+  if(data.items.length)table(list,['标题','内容类型','状态','开始时间','结束时间','操作'],data.items,entry=>[
+   entry.title,homeKinds[entry.kind],recordChip(entry.status),shortDate(entry.startsAt),shortDate(entry.endsAt),
+   button('查看或处理',()=>inspect(entry))
+  ]);
+  else workspaceNotice(list,'暂无首页内容记录。');
+  list.append(detail);
   homePager('home-content-pages',homePage,data.total,page=>{homePage=page;return loadHomeConsole();});
-  renderItems('home-report-list',reports.items,(root,report)=>{const card=row(root,report.title,report.id+' · '+report.status,report.reason);if(report.response)card.append(cell('p',report.response));if(canRole('operator')&&report.status==='pending')for(const status of ['resolved','rejected'])card.append(button(status==='resolved'?'记录已处理答复':'记录不予处理说明',async()=>{const response=await adminPrompt('先完成核查或下架，再填写实际处理范围和用户答复（至少8字）');if(response){await api('/admin/api/home-reports/'+report.id,'POST',{revision:report.revision,status,response});await loadHomeConsole();}}));});
+  renderItems('home-report-list',reports.items,(root,report)=>{
+   const state={pending:'待核查',resolved:'已处理',rejected:'未采纳'}[report.status];
+   const card=row(root,report.title,state);
+   card.append(button('打开纠错原单',()=>reportDirectory.open(report.id)));
+  });
   homePager('home-report-pages',homeReportPage,reports.total,page=>{homeReportPage=page;return loadHomeConsole();});
   const advertiserRoot=el('home-advertiser-editor');advertiserRoot.replaceChildren();if(canRole('operator'))advertiserRoot.append(button('创建待核验广告主档案',async()=>{const userId=await adminPrompt('广告主本人账号ID'),name=await adminPrompt('主体名称'),reference=await adminPrompt('实际材料工单引用（不填证件号）');if(userId&&name&&reference){await api('/admin/api/home-advertisers','POST',{userId,name,reference});await loadHomeConsole();}}));
   renderItems('home-advertiser-list',advertisers.items,(root,a)=>{const card=row(root,a.name,a.id+' · '+a.status+' · 账号 '+a.user_id,'材料引用 '+a.evidence_reference+' · 核验到期 '+(a.valid_until||'尚未核验'));if(canRole('verifier'))for(const status of ['verified','revoked'])card.append(button(status==='verified'?'完成主体核验':'撤销主体核验',async()=>{const reason=await adminPrompt('填写实际核查依据（至少8字）'),validUntil=await adminPrompt('材料真实有效期 YYYY-MM-DD');if(reason&&(validUntil||status==='revoked')&&await adminConfirm('已实际核验主体与材料，确认记录本次结果？')){const publicResponse=await adminPrompt('填写给申请者的主体核验答复（至少8字，不含内部材料或个人号码）');if(!publicResponse)return;await api('/admin/api/home-advertisers/'+a.id,'POST',{revision:a.revision,status,reason,validUntil,manuallyVerified:true,publicResponse});await loadHomeConsole();}},status==='revoked'));});
@@ -61,19 +81,78 @@ function renderHomeTask(root,kind,id,d){
   const checks={};for(const [key,label]of [['textReviewed','已核查正文与业务规则'],['imagesReviewed','已核查原图与使用权'],['sourceReviewed','已核查原始来源和日期'],['advertisingReviewed','已核查本条广告证明']]){const wrapper=cell('label',label),input=document.createElement('input');input.type='checkbox';wrapper.prepend(input);root.append(wrapper);checks[key]=input;}
   root.append(button('核查后发布首页内容',async()=>{const reason=await adminPrompt('实际审核依据（至少8字）');if(!reason)return;await api('/admin/api/home-content/'+id+'/review','POST',{status:'published',revision:d.revision,reason,...Object.fromEntries(Object.entries(checks).map(([key,input])=>[key,input.checked]))});root.replaceChildren();await reload();}));
  }else{
-  root.append(cell('p',d.title+' · '+d.contentStatus));
-  if(!canRole('operator'))return;
-  const session=csrf;
-  for(const [status,label,removeContent] of [['resolved','记录已处理答复',false],['rejected','记录不予处理说明',false],['resolved','停止展示并答复',true]]){
-   if(removeContent&&d.contentStatus!=='published')continue;
-   root.append(button(label,async()=>{
-    const response=await adminPrompt('填写实际处理范围和用户答复（至少8字）');
-    if(!response||session!==csrf)return;
-    if(removeContent&&!await adminConfirm('确认停止展示该资讯并发送处理答复？'))return;
-    if(session!==csrf)return;
-    await api('/admin/api/home-reports/'+id,'POST',{status,revision:d.revision,response,removeContent,contentRevision:d.contentRevision});
-    if(session===csrf){root.replaceChildren();await reload();}
-   },removeContent));
-  }
+  renderReportVersions(root,id,'home',async()=>{root.replaceChildren();await reload();});
  }
+}
+
+async function renderReportVersions(root,id,source,after){
+ const session=csrf,section=cell('section','','report-version-context'),home=source==='home';
+ const live=()=>session===csrf&&section.isConnected;
+ root.append(section);
+ const path=(home?'/admin/api/home-reports/':'/admin/api/industry/reports/')+encodeURIComponent(id);
+ let loading=false;
+ async function load(){
+  workspaceNotice(section,'正在读取原文与当前版本…');
+  try{
+   const {item}=await api(path);
+   if(!live())return;
+   const currentStatus=home?item.contentStatus:item.entryStatus;
+   const currentRevision=home?item.contentRevision:item.entryRevision;
+   section.replaceChildren(cell('p','用户说明 '+item.reason));
+   if(item.reported)appendVersion('提交时的公开版本',item.reported,item.sourceRevision);
+   else section.append(cell('p','这条记录未保存提交时的版本，可核对当前原文。','muted'));
+   const labels={draft:'草稿',pending:'待审核',published:'已发布',disabled:'已停止展示',closed:'已结束',rejected:'未通过'};
+   appendVersion('当前原文 · '+labels[currentStatus],item.current,currentRevision,item.sourceRevision!==currentRevision);
+   const decidedAt=item.decidedAt||item.reviewedAt;
+   if(decidedAt)section.append(cell('p','处理时间 '+directoryTime(decidedAt)+' · '+(item.reviewer||'历史角色记录'),'muted'));
+   if(item.response)section.append(cell('p','处理答复 '+item.response));
+   if(item.effects)section.append(cell('p','结束申请 '+item.effects.applicationsEnded+' 条 · 关闭会话 '+item.effects.conversationsEnded+' 条'));
+   if(item.status!=='pending'||!canRole('operator'))return;
+   const actions=cell('div','','actions');
+   for(const [status,label,removeContent] of [['resolved','记录已处理答复',false],['rejected','记录不予处理说明',false],['resolved','停止当前版本展示并答复',true]]){
+    if(removeContent&&currentStatus!=='published')continue;
+    actions.append(button(label,async()=>{
+     if(loading)return;
+     loading=true;
+     try{
+      const response=await adminPrompt('填写实际核查结果和用户答复（至少8字）');
+      if(!response||!live())return;
+      const confirmation=home?'确认停止当前版本展示并发送处理答复？':'确认停止展示，结束未办结申请及关联会话，并发送处理答复？';
+      if(removeContent&&!await adminConfirm(confirmation))return;
+      if(!live())return;
+      const decision=home?{removeContent,contentRevision:currentRevision}:{removeEntry:removeContent,entryRevision:currentRevision};
+      await api(path,'POST',{status,revision:item.revision,response,...decision});
+      if(live()){notify('核查答复已保存');await after();}
+     }catch(error){
+      if(live()&&error.status===409)await load();
+      throw error;
+     }finally{loading=false;}
+    },removeContent));
+   }
+   section.append(actions);
+  }catch(error){if(live())workspaceNotice(section,error.message,load);}
+ }
+ function appendVersion(label,item,revision,open=true){
+  const version=cell('details');
+  version.open=open;
+  version.append(cell('summary',label+' · 版本 '+revision),cell('h4',item.title));
+  if(item.summary)version.append(cell('p',item.summary));
+  if(item.projectName)version.append(cell('p',[item.projectName,item.district,item.price].filter(Boolean).join(' · '),'muted'));
+  if(item.body||item.detail)version.append(cell('p',item.body||item.detail,'report-source-text'));
+  for(const field of item.fields||[])version.append(cell('p',field.label+' · '+(field.value===true?'已确认':field.value===false?'未确认':field.value)));
+  for(const id of item.imageIds||[]){
+   const source=(home?'/admin/api/media/':path+'/media/')+encodeURIComponent(id);
+   const image=cell('img','','content-preview');image.src=source+'?size=thumb';
+   image.alt='查看该版本业务原图';image.loading='lazy';
+   const link=cell('a');link.href=source;link.target='_blank';link.rel='noopener noreferrer';link.append(image);
+   version.append(link);
+  }
+  if(item.sourceUrl&&/^https:\/\//i.test(item.sourceUrl)){
+   const source=cell('a','来源 '+(item.sourceName||item.sourceUrl));
+   source.href=item.sourceUrl;source.target='_blank';source.rel='noopener noreferrer';version.append(source);
+  }
+  if(item.targetId)version.append(cell('p','关联信息编号 '+item.targetId,'muted'));
+  section.append(version);
+ }
+ await load();
 }

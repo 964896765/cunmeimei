@@ -28,7 +28,8 @@ test('only fresh measured proxy, backup and certificate evidence satisfies the s
  const valid={stale:false,nginx:'pass',apiProxy:'pass',backupAt:now,apiCertificateUntil:future};
  assert.deepEqual(assertSnapshotHealth(valid),{});
  for(const [sample,code] of [[null,'OPS_SNAPSHOT_STALE'],[{...valid,stale:true},'OPS_SNAPSHOT_STALE'],
-  [{...valid,nginx:'fail'},'OPS_PROXY_CHECK_FAILED'],[{...valid,backupAt:null},'OPS_BACKUP_UNVERIFIED'],
+  [{...valid,nginx:'fail'},'OPS_PROXY_CHECK_FAILED'],[{...valid,apiProxy:null},'OPS_PROXY_CHECK_FAILED'],
+  [{...valid,backupAt:null},'OPS_BACKUP_UNVERIFIED'],
   [{...valid,adminCertificateUntil:now},'OPS_CERTIFICATE_DUE']]){
   assert.throws(()=>assertSnapshotHealth(sample),error=>error.code===code);
  }

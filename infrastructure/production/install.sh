@@ -334,13 +334,14 @@ verify_backup(){
  (cd "$slot" && sha256sum -- "${backup_files[@]}" | cmp -s -- SHA256SUMS -)
 }
 
+latest_backup(){
+ local candidates=("$backups"/backup-*)
+ printf '%s\n' "${candidates[-1]}"
+}
+
 backup_status(){
- local requested=${1:-} slot release
- if [[ -n "$requested" ]]; then slot=$requested
- else
-  local candidates=("$backups"/backup-*)
-  slot=${candidates[-1]}
- fi
+ local slot=${1:-} release
+ if [[ -z "$slot" ]]; then slot=$(latest_backup); fi
  verify_backup "$slot" || fail 'Backup missing, incomplete or inconsistent. Check the latest backup before proceeding.'
  read -r release < "$slot/release.txt"
  [[ "$release" =~ ^[0-9]+\.[0-9]+\.[0-9]+-g[0-9a-f]{12}$ ]] || fail 'Backup release ID is invalid'
@@ -404,7 +405,7 @@ backup(){
  slot=$(save_backup "$active") || result=$?
  systemctl start "$service" && wait_ready || fail "API failed to resume after backup. Backup: ${slot:-incomplete}."
  ((result==0)) || fail 'Backup did not complete'
- say "Backup ready: $slot"
+ if [[ "${1:-}" == print-slot ]]; then printf '%s\n' "$slot"; else say "Backup ready: $slot"; fi
 }
 
 release_id(){
@@ -527,10 +528,16 @@ test_api_public(){
 }
 
 test_admin_public(){
- local path
- for path in admin admin/brand-butterfly.png admin/app.css admin/accounts.js admin/app.js admin/charity.js admin/control-center.js admin/home-content.js \
+ local path stage active
+ active=$(current "$admin_base") || return 1
+ for path in admin admin/brand-butterfly.png admin/admin-landscape.webp admin/app.css admin/accounts.js admin/app.js admin/charity.js admin/control-center.js admin/home-content.js \
   admin/memorial.js admin/publication-records.js admin/review-dialog.js admin/workflows.js; do
-  curl -fsS --max-time 8 -o /dev/null "https://$admin_host/$path" || return 1
+  stage=$path
+  if [[ "$path" == admin ]]; then stage=admin/index.html; fi
+  if ! curl -fsS --max-time 8 "https://$admin_host/$path" | cmp -s -- "$active/$stage" -; then
+   say "Public admin response does not match the active release: /$path" >&2
+   return 1
+  fi
  done
  curl -fsS --max-time 8 "https://$admin_host/admin/api/login-mode" |
   "$node" -e 'if(JSON.parse(require("node:fs").readFileSync(0,"utf8")).personalAccounts!==true)process.exit(1)'
@@ -547,6 +554,27 @@ admin_status(){
  test_admin_public || fail 'Public admin site is not ready. Check its DNS, certificate and managed Nginx site.'
  [[ $(current "$admin_base") == "$admin_base/releases/${active##*/}" ]] || fail 'Public admin assets need to be updated to the API release'
  say 'Public admin site and release verified'
+}
+
+admin_diagnose(){
+ local active linked path code
+ active=$(current "$base") || active=''
+ linked=$(current "$admin_base") || linked=''
+ say "API release: ${active##*/}; admin assets: ${linked##*/}"
+ getent ahostsv4 "$admin_host" | awk '!seen[$1]++ {print "DNS " $1}' || true
+ nginx -t
+ # Only report file locations and whether the known maintenance response is present.
+ nginx -T 2>/dev/null | awk '
+  /^# configuration file / {file=$0; sub(/^# configuration file /,"",file); sub(/:$/,"",file)}
+  /^[ \t]*server_name[ \t]+/ && /(^|[ \t])admin\.dgqfl\.xyz([ \t;]|$)/ {print "Admin virtual host: " file}
+  /^[ \t]*return[ \t]+503[ \t]+/ && /Management platform is under maintenance\./ {print "Admin reservation response: " file}
+ '
+ for path in /admin /admin/app.css /admin/api/login-mode; do
+  code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 8 "https://$admin_host$path") || code=unreachable
+  say "Public $path: $code"
+ done
+ code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 8 -H "Host: $admin_host" http://127.0.0.1:3101/admin/api/login-mode) || code=unreachable
+ say "Local admin login mode: $code"
 }
 
 switch_site(){
@@ -603,8 +631,9 @@ deploy_admin(){
  openssl x509 -in "$cert" -noout -checkhost "$admin_host" || fail 'Admin certificate has the wrong hostname'
  if [[ -e "$admin_conf" || -L "$admin_conf" ]]; then
   regular "$admin_conf" && { cmp -s "$admin_conf" "$managed_site" ||
-   cmp -s "$admin_conf" <(sed 's/brand-butterfly\\.png|//' "$managed_site") ||
-   cmp -s "$admin_conf" <(sed -e 's/brand-butterfly\\.png|//' -e 's/|control-center//' "$managed_site"); } ||
+   cmp -s "$admin_conf" <(sed 's/admin-landscape\\.webp|//' "$managed_site") ||
+   cmp -s "$admin_conf" <(sed -e 's/admin-landscape\\.webp|//' -e 's/brand-butterfly\\.png|//' "$managed_site") ||
+   cmp -s "$admin_conf" <(sed -e 's/admin-landscape\\.webp|//' -e 's/brand-butterfly\\.png|//' -e 's/|control-center//' "$managed_site"); } ||
    fail 'An unmanaged admin Nginx configuration exists'
  fi
  id=$(release_id)
@@ -620,6 +649,7 @@ deploy_admin(){
   mv -T -- "$stage" "$candidate"
  fi
  [[ -d "$candidate" && ! -L "$candidate" ]] || fail 'Unsafe admin release directory'
+ diff -qr -- "$bundle/admin-dist" "$candidate" >/dev/null || fail 'Installed admin assets differ from the verified bundle'
  link_release "$admin_base" "$candidate"
  if ! switch_site "$admin_conf" "$managed_site" test_admin_public; then
   if [[ -n "$previous" ]]; then link_release "$admin_base" "$previous"; else rm -- "$admin_base/current"; fi
@@ -682,9 +712,7 @@ install_operations_worker(){
 }
 
 verify_restore_drill() (
- local slot release_name release target stage
- local candidates=("$backups"/backup-*)
- slot=${candidates[-1]}
+ local slot=$1 release_name release target stage
  verify_backup "$slot" || return 1
  read -r release_name < "$slot/release.txt" || return 1
  [[ "$release_name" =~ ^[0-9]+\.[0-9]+\.[0-9]+-g[0-9a-f]{12}$ ]] || return 1
@@ -719,7 +747,7 @@ write_ops_marker(){
 }
 
 operations_worker(){
- local active claim id operation result previous='no' available=unavailable elapsed stamp
+ local active claim id operation result code slot='' backup_ref='' previous='no' available=unavailable elapsed stamp
  local outage=$data/ops-api-outage snapshot=$data/ops-status.json
  active=$(current "$base") || fail 'No deployed release'
  if regular "$outage"; then previous=yes; fi
@@ -735,7 +763,9 @@ operations_worker(){
  stamp=0
  if regular "$snapshot"; then stamp=$(stat -c %Y "$snapshot"); fi
  elapsed=$(( $(date +%s) - stamp ))
- if (( elapsed >= 1800 )); then operations_snapshot; fi
+ if (( elapsed >= 1800 )) && ! (operations_snapshot); then
+  say 'Scheduled operations snapshot failed' >&2
+ fi
 
  claim=$(ops "$active" claim-system-operation) || fail 'Could not read maintenance queue'
  write_ops_marker "$data/ops-worker-heartbeat" || fail 'Could not publish operations heartbeat'
@@ -744,26 +774,41 @@ operations_worker(){
  [[ "$id" =~ ^[0-9a-f-]{36}$ ]] || fail 'Invalid maintenance request'
  result=failed
  case "$operation" in
-  snapshot) if (operations_snapshot); then result=passed; fi;;
-  backup)
-   systemctl is-active --quiet "$service" || fail 'Cannot back up while API is unavailable'
-   trap 'systemctl start "$service"; exit 1' TERM INT
-   if (backup); then result=passed; fi
-   trap - TERM INT
+  snapshot)
+   code=SNAPSHOT_FAILED
+   if (operations_snapshot); then result=passed; fi
    ;;
-  verify_backup) if (backup_status); then result=passed; fi;;
+  backup)
+   if [[ "$available" == ready ]] && systemctl is-active --quiet "$service"; then
+    code=BACKUP_FAILED
+    trap 'systemctl start "$service"; exit 1' TERM INT
+    if slot=$(backup print-slot); then result=passed; fi
+    trap - TERM INT
+   else
+    code=BACKUP_API_UNAVAILABLE
+   fi
+   ;;
+  verify_backup)
+   code=BACKUP_CHECK_FAILED
+   slot=$(latest_backup)
+   if (backup_status "$slot"); then result=passed; fi
+   ;;
   restore_drill)
-   if verify_restore_drill; then
-    local marker
-    marker=$(mktemp "$backups/.last-restore-check.XXXXXX")
-    printf '%s\n' "$(date -u +%FT%TZ)" > "$marker"
-    mv -fT -- "$marker" "$backups/last-restore-check"
+   code=RESTORE_DRILL_FAILED
+   slot=$(latest_backup)
+   local marker
+   if verify_restore_drill "$slot" &&
+      marker=$(mktemp "$backups/.last-restore-check.XXXXXX") &&
+      printf '%s\n' "$(date -u +%FT%TZ)" > "$marker" &&
+      mv -fT -- "$marker" "$backups/last-restore-check"; then
     result=passed
    fi
    ;;
   *) fail 'Unknown operation in maintenance queue';;
  esac
- ops "$active" finish-system-operation "$id" "$result"
+ if [[ "${slot##*/}" =~ ^backup-[A-Za-z0-9-]{1,64}$ ]]; then backup_ref=${slot##*/}; fi
+ if [[ "$result" == passed ]]; then code=VERIFIED; fi
+ ops "$active" finish-system-operation "$id" "$result" "$code" "$backup_ref"
  write_ops_marker "$data/ops-worker-heartbeat"
  if [[ "$operation" != snapshot ]]; then operations_snapshot; fi
 }
@@ -798,11 +843,11 @@ uninstall(){
 action=${1:-install}
 case "$action" in
  --help|-h)
-  printf '%s\n' 'Usage: sudo bash install.sh [check|bootstrap|init-db|configure|install|deploy|activate-api|deploy-admin|admin-status|healthcheck|update [--apply-migrations]|configure-sms|sms-status|disable-sms|configure-map|map-status|rollback RELEASE_ID|backup|backup-status [BACKUP_DIR]|operations-snapshot|enable-operations-worker|restore BACKUP_DIR restore_drill_NAME|uninstall --confirm]'
+  printf '%s\n' 'Usage: sudo bash install.sh [check|bootstrap|init-db|configure|install|deploy|activate-api|deploy-admin|admin-status|admin-diagnose|healthcheck|update [--apply-migrations]|configure-sms|sms-status|disable-sms|configure-map|map-status|rollback RELEASE_ID|backup|backup-status [BACKUP_DIR]|operations-snapshot|enable-operations-worker|restore BACKUP_DIR restore_drill_NAME|uninstall --confirm]'
   exit 0;;
 esac
 ((EUID==0)) || fail 'Use sudo to run the production installer'
-if [[ "$action" != check && "$action" != healthcheck && "$action" != sms-status && "$action" != map-status && "$action" != admin-status && "$action" != backup-status ]]; then
+if [[ "$action" != check && "$action" != healthcheck && "$action" != sms-status && "$action" != map-status && "$action" != admin-status && "$action" != admin-diagnose && "$action" != backup-status ]]; then
  exec 9>/run/lock/cunmeimei-deploy.lock
  flock -n 9 || fail 'Another Cunmeimei deployment action is active'
 fi
@@ -816,6 +861,7 @@ case "$action" in
  activate-api) activate_api;;
  deploy-admin) deploy_admin;;
  admin-status) admin_status;;
+ admin-diagnose) admin_diagnose;;
  healthcheck) healthcheck "${2:-http://127.0.0.1:3101}"; say 'Health, database readiness and login capability passed';;
  update) [[ ${2:-} == --apply-migrations ]] && migrate=yes || migrate=no; deploy update "$migrate";;
  configure-sms) configure_provider enable;;

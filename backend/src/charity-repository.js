@@ -3,6 +3,7 @@ const {createHash}=require('node:crypto');
 const {transaction}=require('./points-repository');
 const {activeAccount}=require('./account-lifecycle');
 const {fail}=require('./charity-policy');
+const {redact}=require('./trust-policy');
 const reserved=`coalesce(sum(CASE WHEN kind='commitment' THEN amount_cents
  WHEN related_reference IS NOT NULL THEN -amount_cents ELSE 0 END),0)`;
 const available=`coalesce(sum(CASE WHEN kind IN ('receipt','release') THEN amount_cents
@@ -131,6 +132,12 @@ function attachCharity(repo,pool){
    fail('CHARITY_PROJECT','公益项目暂不可查看或已停止公示',404);
  }
  repo.charityIntakeReady=topic=>intakeReady(pool,topic);
+ repo.charityReferralOptions=(offset,keyword,requireVerification)=>rows(pool,
+  `SELECT p.id,p.title,p.partner,p.aid_region AS "aidRegion"
+   FROM charity_projects p WHERE p.status='open' AND p.aid_region IS NOT NULL
+   AND (NOT $3::boolean OR p.institution_id IS NOT NULL)
+   AND ${publicProjectFilter('p.id','$3')} AND ($2='' OR strpos(lower(p.title||' '||p.partner||' '||p.aid_region),lower($2))>0)
+   ORDER BY p.created_at DESC,p.id DESC LIMIT 21 OFFSET $1`,[offset,keyword,requireVerification]);
  repo.charityInstitutions=(offset,id)=>rows(pool,'SELECT '+institutionFields+
   ' FROM charity_institutions WHERE ($2::uuid IS NULL OR id=$2) ORDER BY updated_at DESC,id DESC LIMIT 21 OFFSET $1',[offset,id]);
  repo.charityCreateInstitution=(v,adminId)=>transaction(pool,async db=>{
@@ -418,9 +425,29 @@ function attachCharity(repo,pool){
   await audit(db,'proposal_submitted',item.id,null,{purposeCode:v.purposeCode});
   return item;
  });
- repo.charityQueue=(offset,id=null)=>rows(pool,'SELECT '+requestProjection+`
-  FROM charity_requests WHERE ($2::uuid IS NULL OR id=$2)
-  ORDER BY (status IN ('submitted','referred','delivery_issue')) DESC,updated_at DESC,id DESC LIMIT 21 OFFSET $1`,[offset,id]);
+ repo.charityQueue=(offset,id=null,{kind='',status='',keyword=''}={})=>rows(pool,`SELECT ${requestProjection} FROM charity_requests WHERE ($2::uuid IS NULL OR id=$2)
+   AND ($3='' OR kind=$3) AND ($4='' OR status=$4)
+   AND ($5='' OR strpos(lower(coalesce(details->>'title','')||' '||coalesce(details->>'regionName','')),lower($5))>0
+    OR EXISTS(SELECT 1 FROM charity_projects p WHERE p.id=coalesce(charity_requests.project_id,charity_requests.related_project_id)
+      AND strpos(lower(p.title||' '||p.partner),lower($5))>0))
+   ORDER BY (status IN ('submitted','referred','delivery_issue')) DESC,updated_at DESC,id DESC LIMIT 21 OFFSET $1`,
+  [offset,id,kind,status,keyword]);
+ repo.charityCaseReceipts=async(id,scope,offset)=>{
+  const request=scope==='requests',table=request?'charity_requests':'charity_participations';
+  const owner=await one(pool,'SELECT user_id,kind FROM '+table+' WHERE id=$1',[id]);
+  if(!owner)fail('CHARITY_REQUEST','记录不存在',404);
+  const kind=request?'charity':owner.kind==='donation'?'charity-donation':'charity-volunteer';
+  const [receipts,history]=await Promise.all([
+   rows(pool,`SELECT id,title,created_at AS "createdAt",read_at AS "readAt" FROM user_notifications
+    WHERE target_kind IN ('charity','charity-donation','charity-volunteer')
+     AND target_kind=$1 AND target_id=$2 AND user_id=$3 ORDER BY created_at DESC,id DESC LIMIT 21 OFFSET $4`,
+    [kind,id,owner.user_id,offset]),
+   rows(pool,`SELECT e.operation,e.detail->>'to' AS status,e.created_at AS "createdAt",a.display_name AS actor
+    FROM charity_audit e LEFT JOIN admin_accounts a ON a.id=e.admin_id
+    WHERE e.record_id=$1 ORDER BY e.id DESC LIMIT 20`,[id])
+  ]);
+  return {items:receipts.slice(0,20).map(item=>({...item,title:redact(item.title)})),hasMore:receipts.length>20,history};
+ };
  repo.charityReview=(id,v,adminId,requireVerification=false)=>transaction(pool,async db=>{
   const uid=await lockOwner(db,'charity_requests',id);
   const current=await one(db,'SELECT project_id,related_project_id,kind,status,revision FROM charity_requests WHERE id=$1 FOR UPDATE',[id]);
@@ -429,7 +456,9 @@ function attachCharity(repo,pool){
   const aidStates={submitted:['supplement_required','referred','closed'],supplement_required:['closed'],
    referred:['supplement_required','fulfilled','closed'],delivery_issue:['fulfilled','closed']};
   const canLink=current.kind==='proposal'&&current.status==='accepted'&&!current.related_project_id&&v.relatedProjectId;
-  const next=current.kind==='aid'?aidStates[current.status]||[]:current.status==='submitted'?submitted[current.kind]:canLink?['accepted']:[];
+  const mayCompleteReferral=current.kind==='aid'&&current.status==='referred'&&!current.project_id&&v.matchedProjectId;
+  const next=current.kind==='aid'?[...aidStates[current.status]||[],...(mayCompleteReferral?['referred']:[])]:
+   current.status==='submitted'?submitted[current.kind]:canLink?['accepted']:[];
   if(current.revision!==v.revision||!next.includes(v.status))fail('CHARITY_REVIEW_CHANGED','申请已更新或处理状态无效',409);
   if(v.relatedProjectId){
    await project(db,v.relatedProjectId,' FOR SHARE');
@@ -440,6 +469,8 @@ function attachCharity(repo,pool){
    if(current.kind!=='aid'||current.project_id)fail('CHARITY_PROJECT','此申请已有受理项目或无法匹配',409);
    const matched=await project(db,v.matchedProjectId,' FOR SHARE');
    await assertPublicProject(db,v.matchedProjectId,requireVerification);
+   if(matched.institution_id)await requireInstitution(db,matched.institution_id,matched.partner_url);
+   if(requireVerification&&!matched.institution_id)fail('CHARITY_INSTITUTION_REQUIRED','请先核验并关联合作机构',409);
    if(matched.status!=='open'||!matched.aid_region)fail('CHARITY_AID_UNAVAILABLE','所选项目当前不受理援助',409);
   }
   const item=await one(db,`UPDATE charity_requests SET status=$2,response=$3,related_project_id=$4,project_id=coalesce(project_id,$5),revision=revision+1,updated_at=now()
@@ -448,7 +479,8 @@ function attachCharity(repo,pool){
    });
   await audit(db,'request_reviewed',id,adminId,{projectId:item.projectId||v.relatedProjectId,kind:current.kind,from:current.status,to:v.status});
   if(current.kind==='aid')await recordAidUpdate(db,item,v.status,v.response);
-  await notify(db,uid,id,({supplement_required:'援助申请需要补充说明',fulfilled:'援助已登记交付，请核对确认'})[v.status]||'公益记录有新进展');
+  await notify(db,uid,id,v.matchedProjectId?'援助已关联受理项目':
+   ({supplement_required:'援助申请需要补充说明',fulfilled:'援助已登记交付，请核对确认'})[v.status]||'公益记录有新进展');
   return item;
  });
  repo.charityUpdateAid=(id,uid,v)=>transaction(pool,async db=>{

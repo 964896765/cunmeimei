@@ -13,7 +13,7 @@ Page({
  onResize(){pageLayout.measure(this);},
  headerMeasured(e){pageLayout.header(this,e);},
 
- data:{layoutStyle:'',listScrollTop:0,refreshing:false,tab:'contacts',items:[],contacts:[],visibleContacts:[],visibleNotices:[],pendingContacts:0,contactPage:0,contactsHasMore:false,contactsLoading:false,contactFilter:'all',noticeFilter:'all',query:'',searchOpen:false,expandedId:'',unread:0,page:0,hasMore:false,loading:false,reading:false,error:'',contactBusyId:'',contactError:'',hasSession:api.hasSession()},
+ data:{layoutStyle:'',listScrollTop:0,refreshing:false,tab:'contacts',items:[],contacts:[],visibleContacts:[],visibleNotices:[],pendingContacts:0,contactPage:0,contactsHasMore:false,contactsLoading:false,contactFilter:'all',noticeFilter:'all',linkedNoticeId:'',query:'',searchOpen:false,expandedId:'',unread:0,page:0,hasMore:false,loading:false,reading:false,error:'',contactBusyId:'',contactError:'',hasSession:api.hasSession()},
  onLoad(options={}){this.noticeLink(options.noticeId);},
  onShow(){require('../../utils/visit-tracking').record('pages/messages/index');
   pageLayout.show(this,{tabBar:true});this.disposed=false;require('../../utils/theme').apply(this);
@@ -28,10 +28,13 @@ Page({
  async refreshList(){this.setData({refreshing:true});try{await this.refresh();}finally{if(!this.disposed)this.setData({refreshing:false});}},
  async signin(){try{await api.login();return this.refresh();}catch(e){api.showError(e);}},
  noticeLink(id){
-  if(typeof id!=='string'||!(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i).test(id)||id===this.lastNoticeLink)return;
-  this.lastNoticeLink=id;
+  if(typeof id!=='string'||!(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i).test(id))return;
+  id=id.toLowerCase();
+  const owner=tabs.context().split(':')[0];
+  if(this.lastNoticeLink?.id===id&&this.lastNoticeLink.owner===owner)return;
+  this.lastNoticeLink={id,owner};
   this.noticeTarget=id;
-  this.setData({tab:'notices',noticeFilter:'all'});
+  this.setData({tab:'notices',noticeFilter:'all',linkedNoticeId:'',subscriptionMessage:''});
  },
  async changeWechatNotice(e){
   const supported=typeof wx.requestSubscribeMessage==='function';
@@ -86,7 +89,7 @@ Page({
  openEvents(){nav.discover('event');},
  async refresh(){
   const version=this.version=(this.version||0)+1,owner=tabs.context();
-  if(this.owner!==owner){this._listPositionVersion=(this._listPositionVersion||0)+1;this._messageOffsets={};this.owner=owner;this.contactTask=null;this.contactResponse=null;this.subscriptionTask=null;this.setData({wechatSubscriptions:[],subscriptionBusy:'',subscriptionMessage:'',listScrollTop:0,contactPage:0,contactsHasMore:false,contactsLoading:false,items:[],contacts:[],visibleContacts:[],visibleNotices:[],unread:0,pendingContacts:0,expandedId:'',query:'',searchOpen:false,page:0,hasMore:false,reading:false,contactBusyId:'',contactError:''});}
+  if(this.owner!==owner){this._listPositionVersion=(this._listPositionVersion||0)+1;this._messageOffsets={};this.owner=owner;if(this.contactFocus?.owner!==owner)this.contactFocus=null;this.contactTask=null;this.contactResponse=null;this.subscriptionTask=null;this.setData({wechatSubscriptions:[],subscriptionBusy:'',subscriptionMessage:'',listScrollTop:0,contactPage:0,contactsHasMore:false,contactsLoading:false,items:[],contacts:[],visibleContacts:[],visibleNotices:[],unread:0,pendingContacts:0,expandedId:'',linkedNoticeId:'',query:'',searchOpen:false,page:0,hasMore:false,reading:false,contactBusyId:'',contactError:''});}
   if(!api.hasSession()){this.setData({contactPage:0,contactsHasMore:false,contactsLoading:false,hasSession:false,items:[],contacts:[],visibleContacts:[],visibleNotices:[],unread:0,pendingContacts:0,loading:false,error:'',page:0,hasMore:false});tabs.setUnread(0,this);return;}
   this.setData({hasSession:true,loading:true,error:'',noticeLoadError:'',contactLoadError:''});
   try{
@@ -94,29 +97,53 @@ Page({
    if(!this.valid(version,owner))return;
    const r=noticeResult.value,c=contactResult.value;
    if(!r&&!c)throw noticeResult.reason||contactResult.reason;
-   const id=this.noticeTarget;
-   let opened=!!(r&&id&&r.items.some(item=>item.id===id));
-   if(r&&id&&!opened){
+   const linkedOwner=this.lastNoticeLink?.owner;
+   if(linkedOwner&&linkedOwner!==owner.split(':')[0])this.noticeTarget=null;
+   const id=this.noticeTarget||this.data.linkedNoticeId;
+   let linked=r&&id?r.items.find(item=>item.id===id):null;
+   let missing=false;
+   if(r&&id&&!linked){
     try {
-     const target=await api.request('GET','/api/v1/me/notifications/'+encodeURIComponent(id),null,true,owner.split(':')[0]);
+     const result=await api.request('GET','/api/v1/me/notifications/'+encodeURIComponent(id),null,true,owner.split(':')[0]);
      if(!this.valid(version,owner))return;
-     r.items.unshift(target.item);
-     opened=true;
+     linked=result.item;
     }catch(error){
      if(!this.valid(version,owner))return;
-     opened=error.code==='NOTICE_NOT_FOUND';
-     this.setData({subscriptionMessage:opened?'这条通知已不可查看，可查看其他站内通知。':'暂无法读取指定通知，可刷新后重试。'});
+     missing=error.code==='NOTICE_NOT_FOUND';
+     if(!missing)this.noticeTarget=id;
+     this.setData({subscriptionMessage:missing?'这条通知已不可查看，可查看其他站内通知。':'暂无法读取指定通知，可刷新后重试。'});
     }
    }
-   if(opened&&this.noticeTarget===id)this.noticeTarget=null;
+   if((linked||missing)&&this.noticeTarget===id)this.noticeTarget=null;
    const updated={loading:false,contactsLoading:false};
-   if(r)Object.assign(updated,{
-    wechatSubscriptions:typeof wx.requestSubscribeMessage==='function'?r.wechatSubscriptions||[]:[],
-    items:r.items.map(view.notice),unread:r.unread,page:1,hasMore:typeof r.hasMore==='boolean'?r.hasMore:r.items.length===20,
-   });
+   if(r){
+    const items=linked?[linked,...r.items.filter(item=>item.id!==linked.id)]:r.items;
+    Object.assign(updated,{
+     wechatSubscriptions:typeof wx.requestSubscribeMessage==='function'?r.wechatSubscriptions||[]:[],
+     items:items.map(view.notice),linkedNoticeId:linked?.id||'',unread:r.unread,page:1,
+     hasMore:typeof r.hasMore==='boolean'?r.hasMore:r.items.length===20,
+    });
+   }
    else updated.noticeLoadError=noticeResult.reason?.message||'通知暂未加载';
    if(c){
-    const contacts=c.items.map(view.contact);
+    const focus=this.contactFocus?.owner===owner?this.contactFocus:null;
+    let pinned=focus&&c.items.find(item=>item.id===focus.id);
+    if(focus&&!pinned){
+     try{
+      const answer=await api.request('GET','/api/v1/me/contacts/'+encodeURIComponent(focus.id),null,true,owner.split(':')[0]);
+      if(!this.valid(version,owner))return;
+      if(this.contactFocus===focus)pinned=answer.item;
+     }catch(error){
+      if(!this.valid(version,owner))return;
+      if(this.contactFocus===focus){
+       updated.contactLoadError=error.message;
+       if(error.code==='CONTACT_NOT_FOUND'){this.contactFocus=null;updated.expandedId='';}
+      }
+     }
+    }
+    const rows=pinned&&this.contactFocus===focus?[pinned,...c.items.filter(item=>item.id!==pinned.id)]:c.items;
+    if(pinned&&this.contactFocus===focus)updated.expandedId=pinned.id;
+    const contacts=rows.map(view.contact);
     Object.assign(updated,{contacts,contactPage:1,contactsHasMore:!!c.hasMore,contactError:'',
      pendingContacts:Number.isInteger(c.pendingCount)?c.pendingCount:contacts.filter(item=>item.needsReply).length});
    }else updated.contactLoadError=contactResult.reason?.message||'会话暂未加载';
@@ -139,7 +166,12 @@ Page({
   if(this.data.loading||this.data.contactsLoading||this.data.contactBusyId||!this.data.contactsHasMore)return;const owner=tabs.context(),version=this.version,page=this.data.contactPage+1;this.setData({contactsLoading:true,error:''});
   try{const result=await api.request('GET','/api/v1/me/contacts?page='+page,null,true);if(!this.valid(version,owner))return;const rows=new Map(this.data.contacts.map(x=>[x.id,x]));for(const item of result.items)rows.set(item.id,view.contact(item));this.setData({contacts:[...rows.values()],contactPage:page,contactsHasMore:!!result.hasMore});this.filter();}catch(e){if(this.valid(version,owner))this.setData({error:e.message});}finally{if(this.valid(version,owner))this.setData({contactsLoading:false});}
  },
- toggleContact(e){const id=e.currentTarget.dataset.id;if(this.data.contacts.some(x=>x.id===id))this.setData({expandedId:this.data.expandedId===id?'':id});},
+ toggleContact(e){
+  const id=e.currentTarget.dataset.id;
+  if(!this.data.contacts.some(x=>x.id===id))return;
+  this.contactFocus=null;
+  this.setData({expandedId:this.data.expandedId===id?'':id});
+ },
  contactImageFailed(e){
   const {id,src}=e.currentTarget.dataset;
   this.setData({contacts:this.data.contacts.map(item=>item.id===id&&item.cover===src?{...item,cover:''}:item)});
@@ -174,8 +206,14 @@ Page({
   try{
    await api.request('POST','/api/v1/me/notifications/read',{id:n.id},true);
    if(this.disposed||owner!==tabs.context())return;
+   if(this.data.linkedNoticeId===n.id){
+    this.noticeTarget=null;
+    this.setData({linkedNoticeId:''});
+   }
    this.setData({items:this.data.items.map(x=>x.id===n.id?{...x,readAt:x.readAt||new Date().toISOString()}:x),unread:Math.max(0,this.data.unread-(n.readAt?0:1))});this.filter();tabs.setUnread(this.data.unread,this,owner);
    if(['points-appeal','points-ledger','points-reward'].includes(n.targetKind)){getApp().globalData.openPoints=true;getApp().globalData.pointsTarget={view:n.targetKind==='points-appeal'?'appeals':n.targetKind==='points-ledger'?'ledger':'rewards',id:n.targetId};wx.switchTab({url:'/pages/me/index'});return;}
+   if(n.targetKind==='trust-appeal'){wx.navigateTo({url:'/pages/verification/index?appealId='+encodeURIComponent(n.targetId)});return;}
+   if(n.targetKind==='trust-action'){wx.navigateTo({url:'/pages/verification/index?actionId='+encodeURIComponent(n.targetId)});return;}
    if(n.targetKind==='privacy'){getApp().globalData.openPrivacy={id:n.targetId,owner};wx.switchTab({url:'/pages/me/index'});return;}
    if(n.targetKind==='report-record'||n.targetKind==='report-history'){
     require('../../utils/report-navigation').open(n.targetKind==='report-record'?n.targetId:undefined);return;
@@ -194,7 +232,18 @@ Page({
    }
    if(n.targetKind==='industry'){wx.navigateTo({url:'/pages/industry/index?target='+encodeURIComponent(n.targetId)});return;}
    if(['publication-expiry','publication-record'].includes(n.targetKind)){wx.navigateTo({url:'/pages/my-posts/index?id='+encodeURIComponent(n.targetId)});return;}
-   if(n.targetKind==='contact'){this.setData({tab:'contacts',contactFilter:'all',query:'',expandedId:n.targetId});this.filter();this.refresh();return;}
+   if(n.targetKind==='contact'){
+    this.contactFocus={id:n.targetId,owner};
+    this.setData({contactFilter:'all',query:'',searchOpen:false,expandedId:n.targetId});
+    this.switchTab('contacts',true);
+    this.filter();
+    await this.refresh();
+    return;
+   }
+   if(n.targetKind==='announcement'){
+    wx.showModal({title:n.title,content:n.body,showCancel:false,confirmText:'知道了'});
+    return;
+   }
    if(n.targetKind==='merchant'){wx.navigateTo({url:'/pages/merchant/index?applicationId='+encodeURIComponent(n.targetId)});return;}
    if(n.targetKind==='booking'){wx.navigateTo({url:'/pages/my-bookings/index?id='+encodeURIComponent(n.targetId)});return;}
    if(n.targetKind==='merchant-booking-record'){wx.navigateTo({url:'/pages/merchant-bookings/index?id='+encodeURIComponent(n.targetId)});return;}
@@ -220,11 +269,11 @@ Page({
  contactAction(e){
   if(this.disposed||this.data.contactBusyId||this.data.loading)return;
   const id=e.currentTarget.dataset.id,action=e.currentTarget.dataset.action,item=this.data.contacts.find(x=>x.id===id);
-  if(!item||item.status!=='pending'||!['accept','reject','withdraw'].includes(action)||((action==='withdraw')!==!!item.outgoing)||(action==='accept'&&item.blocked))return;
+  if(!item||item.status!=='pending'||item.endedAt||!['accept','reject','withdraw'].includes(action)||((action==='withdraw')!==!!item.outgoing)||(action==='accept'&&item.blocked))return;
   const a=contactTask(this,id),saved=this.contactResponse,prefill=saved?.uid===a.uid&&saved.id===id&&saved.action===action?saved.body:'';
   wx.showModal({title:action==='accept'?'回复并同意联系':action==='withdraw'?'撤回联系申请？':'不接受本次联系？',content:action==='accept'?prefill:'对方不会获得新的联系方式。',editable:action==='accept',placeholderText:'填写问候（选填），勿填写电话或外部链接',success:async r=>{
    const current=this.data.contacts.find(x=>x.id===id);
-   if(!r.confirm||!a.confirmed()||!current||current.status!=='pending'||((action==='withdraw')!==!!current.outgoing)||(action==='accept'&&current.blocked)){a.finish();return;}
+   if(!r.confirm||!a.confirmed()||!current||current.status!=='pending'||current.endedAt||((action==='withdraw')!==!!current.outgoing)||(action==='accept'&&current.blocked)){a.finish();return;}
    this.contactResponse={uid:a.uid,id,action,body:r.content||''};
    try{await api.request('POST','/api/v1/me/contacts/'+id,{action,response:r.content||'已接受联系，可以开始站内聊天'},true,a.uid);if(a.active()){this.contactResponse=null;await this.refresh();}}catch(e){if(a.active())this.setData({contactError:e.message});}finally{a.finish();}
   },fail:()=>a.finish()});

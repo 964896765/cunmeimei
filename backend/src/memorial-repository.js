@@ -3,6 +3,8 @@ const { transaction } = require("./points-repository");
 const policy = require("./memorial-policy");
 const { text, uuid } = require("./rules");
 const { literalSearchPattern } = require("./search-pattern");
+const { redact } = require("./trust-policy");
+const hiddenByReport = "平台已核查相关反馈并暂停展示。请核对授权与资料范围，如需恢复请按原流程提交审核。";
 
 async function active(client, uid) {
   const user = (
@@ -495,32 +497,50 @@ function attachMemorial(repo, pool) {
           ).rows,
           reports: (
             await pool.query(
-              "SELECT * FROM memorial_reports WHERE status='pending' ORDER BY created_at,id LIMIT 100",
+              `SELECT r.id,r.hall_id,r.kind,r.reason,r.status,r.revision,r.created_at,
+                CASE WHEN h.status<>'deleted' THEN h.revision END AS "targetRevision",h.status AS "targetStatus"
+                FROM memorial_reports r JOIN memorial_halls h ON h.id=r.hall_id
+                WHERE r.status='pending' ORDER BY r.created_at,r.id LIMIT 100`,
             )
           ).rows,
         };
-  repo.memorialAdminHall = async (id) => {
+  repo.memorialAdminHall = async (id,{accountId=null,permissions=[]}={}) => {
     const hall = await one(`SELECT h.* FROM memorial_halls h WHERE h.id=$1 AND h.status<>'deleted'
       AND EXISTS(SELECT 1 FROM memorial_submissions s WHERE s.hall_id=h.id)`, [id]);
     if (!hall) return null;
     const authorization = await one(
-      "SELECT id,status,subject_hash,revision,response FROM memorial_authorizations WHERE id=$1",
+      "SELECT id,status,subject_hash,revision FROM memorial_authorizations WHERE id=$1",
       [hall.authorization_id],
     );
     const history = (
       await pool.query(
-        "SELECT * FROM memorial_audit WHERE hall_id=$1 ORDER BY created_at,id",
-        [id],
+        `SELECT e.id,e.action,e.revision,e.created_at,a.display_name AS "adminName",
+          CASE WHEN left(e.action,7)='member_' OR (left(e.action,14)='authorization_' AND NOT $2::boolean)
+           THEN '' ELSE e.reason END AS reason
+         FROM memorial_audit e LEFT JOIN admin_accounts a ON a.id::text=e.actor
+          AND e.action ~ '^(authorization_(verified|rejected|revoked)|review_|public_review_|report_)'
+         WHERE e.hall_id=$1 ORDER BY e.created_at,e.id`,
+        [id,permissions.includes('qualification')],
       )
-    ).rows;
+    ).rows.map(item=>({...item,reason:redact(item.reason)}));
     const submissions = (
       await pool.query(
         "SELECT revision,payload,notice_version,public_requested,confirmed_at FROM memorial_submissions WHERE hall_id=$1 ORDER BY confirmed_at,id",
         [id],
       )
     ).rows;
-    return { ...hall, authorization, history, submissions };
+    const receipts=(await pool.query(`SELECT id,body,created_at AS "createdAt",read_at AS "readAt" FROM user_notifications
+     WHERE target_kind='memorial-record' AND target_id=$1 AND user_id=$2 ORDER BY created_at DESC,id DESC LIMIT 20`,
+      [id,hall.owner_id])).rows.map(item=>({...item,body:redact(item.body)}));
+    await repo.recordMemorialAdminRead('memorial_hall',id,accountId);
+    return { ...hall, authorization:authorization?{
+     id:authorization.id,status:authorization.status,revision:authorization.revision,
+     current:authorization.subject_hash===hall.subject_hash
+    }:null, history, submissions,receipts };
   };
+  repo.recordMemorialAdminRead=(kind,id,accountId=null)=>pool.query(
+   'INSERT INTO admin_audit_events(action,target_type,target_id,notes,admin_account_id) VALUES($1,$2,$3,$4,$5)',
+   ['memorial_record_read',kind,id,'管理员查阅纪念馆私密办理资料',accountId]);
   repo.memorialAdminPortrait = async (id) =>
     one(`SELECT i.data FROM memorial_halls h JOIN content_images i ON i.id=h.portrait_image_id
       WHERE h.id=$1 AND h.status IN ('pending_review','published','rejected','hidden')
@@ -656,7 +676,7 @@ function attachMemorial(repo, pool) {
       await notify(client,result,input.status==='approved'?'公开申请审核通过。':'公开申请未通过，原管理记录仍可查看。');
       return {ok:true};
     });
-  repo.memorialResolveReport = (id, input, actor) =>
+  repo.memorialResolveReport = (id, input, actor,{requireHallRevision=false}={}) =>
     transaction(pool, async (client) => {
       const identity = (
         await client.query("SELECT hall_id FROM memorial_reports WHERE id=$1", [
@@ -679,16 +699,25 @@ function attachMemorial(repo, pool) {
       if (!["resolved", "rejected"].includes(input.status))
         policy.fail("MEMORIAL_REPORT_INVALID", "请选择处理结果");
       const response = text(input.response, 1000, 8);
-      if (input.hide === true && hall.status !== "deleted")
-        await client.query(
-          "UPDATE memorial_halls SET status='hidden',public_allowed=false,public_review_state='none',revision=revision+1 WHERE id=$1",
-          [hall.id],
-        );
+      const changed= input.hide===true && !['deleted','hidden'].includes(hall.status);
+      if(input.hide===true&&input.status!=='resolved')
+        policy.fail('MEMORIAL_REPORT_INVALID','请核查成立后再隐藏资料');
+      if(changed&&(requireHallRevision||input.hallRevision!==undefined)&&input.hallRevision!==hall.revision)
+        policy.fail('MEMORIAL_CHANGED','纪念馆版本已变化，请核对当前资料后再处理',409);
+      let moderated=hall;
+      if(changed){
+        ({rows:[moderated]}=await client.query(
+          `UPDATE memorial_halls SET status='hidden',public_allowed=false,public_review_state='none',response=$2,
+            revision=revision+1,updated_at=now() WHERE id=$1 RETURNING *`,
+          [hall.id,hiddenByReport],
+        ));
+        await notify(client,moderated,hiddenByReport);
+      }
       await client.query(
         "UPDATE memorial_reports SET status=$2::text,response=$3,revision=revision+1,reviewed_at=now() WHERE id=$1",
         [id, input.status, response],
       );
-      await audit(client, hall, "report_" + input.status, actor, response);
+      await audit(client,moderated,changed?'report_hidden':'report_'+input.status,actor,redact(response));
       await require('./report-records').notify(client,row.user_id,id);
       return { ok: true };
     });

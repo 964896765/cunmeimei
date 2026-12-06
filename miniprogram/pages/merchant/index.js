@@ -89,6 +89,7 @@ Page({
    if(this.applicationId&&r.application?.id!==this.applicationId)throw Error('暂时无法读取这份申请，请从入驻记录重新打开。');
    const a=present(r.application),districts=c.areas||[];
    const merchants=(m.items||[]).map(item=>({...item,validUntilText:dateText(item.qualificationValidUntil)}));
+   if(a?.merchantId)a.canManage=merchants.some(merchant=>merchant.id===a.merchantId);
    const preferred=regionPref.selected(districts);
    const district=districts.includes(this.data.district)?this.data.district:districts.includes(preferred)?preferred:districts[0]||'';
    const canReapply=!this.applicationId&&!merchants.length&&a?.status==='rejected';

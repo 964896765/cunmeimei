@@ -2,6 +2,7 @@
 const {ApiError,text,uuid}=require('./rules');
 const {transaction}=require('./points-repository');
 const geography=require('./geography');
+const {redact}=require('./trust-policy');
 const fail=(code,message,status=400)=>{throw new ApiError(status,code,message);};
 function sourceUrl(value){
  const input=text(value||'',500);if(!input)return '';
@@ -24,6 +25,8 @@ function content(v){
  if(v.kind==='banner'&&!targetId)fail('BANNER_TARGET_REQUIRED','平台轮播须关联已公开信息');
  return {kind:v.kind,cityCode,title,summary,body,sourceName,sourceUrl:source,targetId,imageId,advertiserId,startsAt:startsAt.toISOString(),endsAt:endsAt.toISOString(),priority:v.priority};
 }
+const snapshotFields=['kind','title','summary','body','sourceName','sourceUrl','cityCode','startsAt','endsAt','targetId','imageId'];
+const correctionContext=payload=>Object.fromEntries(snapshotFields.map(key=>[key,payload[key]??null]));
 const publicEntry=row=>({id:row.id,kind:row.kind,...Object.fromEntries(['cityCode','title','summary','body','sourceName','sourceUrl','targetId','imageId','startsAt','endsAt'].map(k=>[k,row.payload[k]])),label:row.kind==='ad'?'广告':row.kind==='banner'?'平台推荐':'同城资讯',createdAt:row.created_at,revision:row.revision});
 function attachHomeContent(repo,pool){
  repo.homeTargets=async({q='',cityCode='',page=1}={})=>{
@@ -80,15 +83,36 @@ function attachHomeContent(repo,pool){
   return {items:items.slice(0,20),hasMore:kind==='news'&&items.length>20};
  };
  repo.publicHomeEntry=async id=>{if(!uuid(id))return null;const row=(await pool.query("SELECT * FROM home_content WHERE id=$1 AND status='published' AND starts_at<=clock_timestamp() AND ends_at>clock_timestamp()",[id])).rows[0];return row&&await eligible(pool,row.payload)?publicEntry(row):null;};
- repo.reportHomeContent=(uid,id,reason)=>transaction(pool,async c=>{
-  if(!uuid(id)||!await repo.publicHomeEntry(id))fail('HOME_CONTENT_UNAVAILABLE','该内容已停止展示',404);
-  const note=text(reason,500,8);await c.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE',[uid]);
+ repo.reportHomeContent=(uid,id,reason,expectedRevision)=>transaction(pool,async c=>{
+  if(!uuid(id))fail('HOME_CONTENT_UNAVAILABLE','该内容已停止展示',404);
+  if(expectedRevision!==undefined&&(!Number.isSafeInteger(expectedRevision)||expectedRevision<1))
+   fail('INVALID_HOME_REVISION','资讯版本无效，请重新打开');
+  const note=text(reason,500,8);
+  await require('./account-lifecycle').activeAccount(c,uid);
+  const {rows:[entry]}=await c.query("SELECT revision,payload FROM home_content WHERE id=$1 AND status='published' AND starts_at<=clock_timestamp() AND ends_at>clock_timestamp() FOR SHARE",[id]);
+  if(!entry||!await eligible(c,entry.payload))fail('HOME_CONTENT_UNAVAILABLE','该内容已停止展示',404);
   const old=(await c.query("SELECT id FROM home_content_reports WHERE user_id=$1 AND content_id=$2 AND status='pending'",[uid,id])).rows[0];if(old)return {...old,replayed:true};
+  if(expectedRevision!==undefined&&entry.revision!==expectedRevision)
+   fail('HOME_CONTENT_CHANGED','资讯已更新，请核对当前内容后再提交纠错',409);
   if((await c.query("SELECT count(*)::int n FROM home_content_reports WHERE user_id=$1 AND created_at>now()-interval '1 hour'",[uid])).rows[0].n>=5)fail('HOME_REPORT_LIMIT','提交较频繁，请稍后再试',429);
-  return (await c.query('INSERT INTO home_content_reports(user_id,content_id,reason) VALUES($1,$2,$3) RETURNING id',[uid,id,note])).rows[0];
+  return (await c.query('INSERT INTO home_content_reports(user_id,content_id,reason,source_revision,source_snapshot) VALUES($1,$2,$3,$4,$5) RETURNING id',[uid,id,note,entry.revision,correctionContext(entry.payload)])).rows[0];
  });
  repo.homeReports=async(page=1)=>({items:(await pool.query("SELECT r.id,r.content_id,r.reason,r.status,r.response,r.revision,r.created_at,c.payload->>'title' title FROM home_content_reports r JOIN home_content c ON c.id=r.content_id ORDER BY (r.status='pending') DESC,r.created_at,r.id LIMIT 20 OFFSET $1",[(page-1)*20])).rows,total:(await pool.query('SELECT count(*)::int n FROM home_content_reports')).rows[0].n});
- repo.resolveHomeReport=(id,v,actor)=>transaction(pool,async c=>{
+ repo.homeReportContext=async(id,accountId)=>transaction(pool,async c=>{
+  const {rows:[row]}=await c.query(`SELECT r.id,r.status,r.revision,r.reason,r.response,r.source_revision AS "sourceRevision",r.source_snapshot AS reported,
+   h.id AS "contentId",h.payload,h.status AS "contentStatus",h.revision AS "contentRevision",
+   reviewer.display_name AS reviewer,decision.created_at AS "decidedAt"
+   FROM home_content_reports r JOIN home_content h ON h.id=r.content_id
+   LEFT JOIN LATERAL (SELECT e.admin_account_id,e.created_at FROM admin_audit_events e
+    WHERE e.target_type='report' AND e.target_id=r.id AND e.action IN ('home_report_resolved','home_report_rejected')
+    ORDER BY e.created_at DESC,e.id DESC LIMIT 1) decision ON true
+   LEFT JOIN admin_accounts reviewer ON reviewer.id=decision.admin_account_id WHERE r.id=$1`,[id]);
+  if(!row)return null;
+  await c.query("INSERT INTO admin_audit_events(action,target_type,target_id,notes,admin_account_id) VALUES('home_report_context_read','report',$1,'读取纠错关联资讯',$2)",[id,accountId]);
+  const {payload,reason,response,...record}=row;
+  return {...record,reason:redact(reason),response:redact(response),current:correctionContext(payload)};
+ });
+ repo.resolveHomeReport=(id,v,actor,accountId=null)=>transaction(pool,async c=>{
   if(!uuid(id)||!['resolved','rejected'].includes(v.status)||!Number.isSafeInteger(v.revision)||
    v.removeContent!==undefined&&typeof v.removeContent!=='boolean'||v.removeContent&&(v.status!=='resolved'||!Number.isSafeInteger(v.contentRevision)))
    fail('INVALID_HOME_REPORT_REVIEW','纠错处理参数无效');
@@ -101,6 +125,8 @@ function attachHomeContent(repo,pool){
    await audit(c,r.content_id,'disabled',actor+': 纠错核查后停止展示');
   }
   await audit(c,r.content_id,'report_'+v.status,actor+': '+response);
+  await c.query("INSERT INTO admin_audit_events(action,target_type,target_id,notes,admin_account_id) VALUES($1,'report',$2,$3,$4)",
+   ['home_report_'+v.status,id,JSON.stringify({contentId:r.content_id,removed:v.removeContent===true,reviewedRevision:v.removeContent?v.contentRevision:null}),accountId]);
   await require('./report-records').notify(c,r.user_id,id);
   return {ok:true};
  });

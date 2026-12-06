@@ -15,25 +15,31 @@ function renderWorkflowTask(root,kind,id,d,refreshRecord){
   root.append(button(label,async()=>{
    const session=csrf,separateReply=kind==='advertiser'||kind==='promotion';
    const response=await adminPrompt(separateReply?'填写内部核查结果（至少8字，不含证件号）':'填写实际核查结果和用户答复（至少8字）');
-   if(!response||session!==csrf)return;
+   if(!response||session!==csrf||kind==='businesscase'&&!root.isConnected)return;
    const decision=await payload();
    const personalReply=separateReply?await adminPrompt('填写给申请者的答复（至少8字，不含内部材料或个人号码）'):null;
-   if(session!==csrf||separateReply&&!personalReply)return;
+   if(session!==csrf||separateReply&&!personalReply||kind==='businesscase'&&!root.isConnected)return;
    try{
     await api(url,'POST',{revision:d.revision,...decision,response,reason:response,
      ...(personalReply?{publicResponse:personalReply}:{}),...(kind==='businesscase'?{body:response}:{})});
    }catch(error){if(error.status===409&&refreshRecord)await refreshRecord();throw error;}
    if(session!==csrf)return;
    notify('已保存办理结果');
-   if(refreshRecord){await refreshRecord();await loadTasks();}
+   if(refreshRecord){await refreshRecord({saved:true});await loadTasks();}
    else{root.replaceChildren();await reload();}
   }));
  };
  if(kind==='businesscase'){
   if(!canRole('operator')){root.append(cell('p','双方业务争议仅运营处理角色可读取。'));return;}
-  root.append(cell('h4',d.snapshot?.title||'双方业务记录'));root.append(cell('p',d.snapshot?.detail||''));root.append(cell('p','原始申请：'+(d.snapshot?.request||'原预约记录')));root.append(cell('p','原答复：'+(d.snapshot?.acceptedResponse||'')));root.append(cell('p','状态：'+d.status+' · 原记录 '+d.source_id));
-  for(const e of d.events||[])root.append(cell('p',e.created_at+' · '+e.action+' · '+e.body));
-  if(d.status==='disputed')for(const outcome of ['completed','cancelled'])action(outcome==='completed'?'核实后记录完成':'核实后记录取消','/admin/api/business/cases/'+id,async()=>{if(!await adminConfirm('已核对原记录、双方说明及相关证据，确认保存实际处理结果并同步原申请或预约？'))throw Error('已取消处理');return {outcome,confirmed:true,clientKey:'admin_'+crypto.randomUUID().replaceAll('-','')};});
+  renderBusinessCaseArchive(root,d);
+  if(d.status==='disputed'){
+   if(!d.allowedOutcomes?.length)root.append(cell('p','当前原单状态无法同步。请先核查原预约。','muted'));
+   for(const outcome of d.allowedOutcomes||[])action(outcome==='completed'?'核实后记录完成':'核实后记录取消',
+    '/admin/api/business/cases/'+id,async()=>{
+     if(!await adminConfirm('确认已核对原单、双方说明和相关证据，并将此结论告知双方？'))throw Error('已取消处理');
+     return {outcome,confirmed:true,clientKey:'admin_'+crypto.randomUUID().replaceAll('-','')};
+    });
+  }
  }else if(kind==='benefit'){
   root.append(cell('p',(d.snapshot?.title||'')+' · '+d.snapshot?.pointsCost+' 分 · '+d.status));root.append(cell('p',d.snapshot?.terms));root.append(cell('p','冻结核销截止：'+d.expires_at+'。只能在实际交付后确认核销。'));
   if(d.response)root.append(cell('p','处理答复：'+d.response));
@@ -74,16 +80,53 @@ function renderWorkflowTask(root,kind,id,d,refreshRecord){
   publicationRecordsButton(root,id);const w=d.workflow;const sectorChecks=publicationReviewFields(root,w?.reviewRule);root.append(cell('p',d.project_id+' · '+d.policy+' · '+d.status));const p=d.payload||{};root.append(cell('h4',p.title));root.append(cell('p',p.detail));for(const [k,v]of Object.entries(p.fields||{}))root.append(cell('p',(w?.fields?.find(f=>f.key===k)?.label||k)+'：'+String(v)));for(const id of p.imageIds||[]){const image=document.createElement('img');image.src='/admin/api/media/'+id;image.className='content-preview';image.alt='本条业务待核查原图';root.append(image);}
   const read=checks(root,[['textReviewed','已核查全部公开文字与业务规则'],['imagesReviewed','已核查本条原图及使用权'],['sourceReviewed','已打开原始来源核对日期、主管主体及引用范围'],['scopeReviewed','已核对该项目当前主体资质与本条业务范围']]);if(d.status==='pending'){action('审核后公开展示','/admin/api/industry/entries/'+id,()=>({status:'published',...read(),...sectorChecks()}));action('驳回并说明','/admin/api/industry/entries/'+id,()=>({status:'rejected'}));}if(d.status==='published'||d.status==='pending')action('结束展示及未结束申请','/admin/api/industry/entries/'+id,()=>({status:'closed'}));
  }else if(kind==='industryreport'){
-  root.append(cell('p',d.reason));root.append(cell('p','原业务编号：'+d.entry_id));root.append(button('读取原业务并处理展示',async()=>{const data=await api('/admin/api/industry/entries/'+d.entry_id),entry=data.entry;renderWorkflowTask(root,'industry',entry.id,entry);}));
-  if(d.entryTitle)root.append(cell('p','原业务：'+d.entryTitle));
-  if(d.status!=='pending')return;
-  const url='/admin/api/industry/reports/'+id;
-  action('记录核查答复',url,()=>({status:'resolved'}));
-  action('记录不予处理说明',url,()=>({status:'rejected'}));
-  if(d.entryStatus==='published')action('核实后下架并答复',url,async()=>{
-   if(!await adminConfirm('确认下架原信息、结束未办结申请和关联会话，并向举报人发送答复？'))throw Error('已取消下架');
-   return {status:'resolved',removeEntry:true,entryRevision:d.entryRevision};
+  renderReportVersions(root,id,'industry',async()=>{
+   if(refreshRecord){await refreshRecord({saved:true});await loadTasks();}
+   else{root.replaceChildren();await reload();}
   });
+ }
+}
+const caseEventLabels={
+ created:'建立业务记录',note:'补充说明',feedback:'提交回访反馈',dispute:'提出争议',resolve_dispute:'平台处理争议',
+ propose_schedule:'提议办理时间',accept_schedule:'确认办理时间',reject_schedule:'拒绝时间提议',withdraw_schedule:'撤回时间提议',
+ request_completion:'申请确认完成',confirm_completion:'确认完成',reject_completion:'暂不确认完成',
+ request_cancel:'申请取消',confirm_cancel:'确认取消',reject_cancel:'拒绝取消'
+};
+function renderBusinessCaseArchive(root,item){
+ const booking=item.source_kind==='booking',source=cell('details');
+ const sides={owner:booking?'商家':'发布方',applicant:booking?'预约人':'申请方',platform:'平台'};
+ source.open=true;
+ source.append(cell('summary','原单与处理结果'));
+ const rows=[
+  ['办理状态',recordStates[item.status]],
+  ['原预约状态',booking?recordStates[item.bookingStatus]||'无法读取':null],
+  ['原预约时间',booking&&item.bookingRequestedAt?directoryTime(item.bookingRequestedAt):null],
+  ['原始申请',item.snapshot?.request],
+  ['原始答复',item.snapshot?.acceptedResponse],
+  ['办理结论',item.resolution_outcome?recordStates[item.resolution_outcome]:null],
+  ['双方可见答复',item.resolution]
+ ];
+ policyTable(source,['项目','记录'],rows.filter(([,value])=>Boolean(value)));
+ source.append(booking?button('查看原预约',()=>openReceiptRecord({type:'booking',id:item.booking_id})):
+  button('查看原发布档案',()=>openReceiptRecord({type:'publication',id:item.publication_id})));
+ if(booking&&item.resolution_outcome&&item.bookingStatus&&item.resolution_outcome!==item.bookingStatus)
+  source.append(cell('p','历史办理结论与原预约状态有差异，请按原预约核对。','muted'));
+ root.append(source);
+ const timeline=cell('details');timeline.open=item.status==='disputed';timeline.append(cell('summary','双方办理时间线'));
+ policyTable(timeline,['时间','记录人','动作','说明'],(item.events||[]).map(e=>[
+  directoryTime(e.created_at),e.adminName||sides[e.actorSide],caseEventLabels[e.action]||'业务记录',e.body
+ ]));
+ root.append(timeline);
+ if(item.receipts?.length){
+  const receipt=cell('details');
+  receipt.append(cell('summary','双方处理结果回执'));
+  const system=canAdmin('system'),columns=['时间','接收方','已读状态'];
+  if(system)columns.push('操作');
+  policyTable(receipt,columns,item.receipts.map(n=>[
+   directoryTime(n.createdAt),sides[n.recipientSide],n.readAt?'已读':'未读',
+   ...(system?[button('核对投递',()=>openMessageReceipt(n.id))]:[])
+  ]));
+  root.append(receipt);
  }
 }
 const workflowRecordPaths={

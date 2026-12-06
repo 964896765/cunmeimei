@@ -35,7 +35,7 @@
    </view>
   </block>
   <block wx:elif="{{mode==='form'&&!privateLocked}}">
-   <view class="memorial-status">{{statusText}}<text wx:if="{{hall.response}}"> · {{hall.response}}</text></view>
+   <view class="memorial-status"><text>{{statusText}}</text><view wx:if="{{hall.response}}" class="memorial-owner-response">{{hall.response}}</view></view>
    <view wx:if="{{hall.status==='deleted'}}" class="memorial-card"><view class="memorial-title">纪念馆已删除</view><button class="memorial-link" bindtap="openManage">返回管理记录</button></view>
    <block wx:else>
     <view class="memorial-card">

@@ -489,3 +489,5 @@
     gap: 14rpx;
   }
 }
+
+.memorial-owner-response { margin-top: 8rpx; overflow-wrap: anywhere; }

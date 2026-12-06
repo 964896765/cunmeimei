@@ -19,6 +19,7 @@ function attachMaintenance(repo,pool){
    ...(repo.checkPlatformSnapshot?{operations_snapshot_health:repo.checkPlatformSnapshot}:{}),
    ...(repo.checkPlatformSecurity?{security_activity:repo.checkPlatformSecurity}:{}),
    ...(repo.checkPlatformStorage?{storage_capacity:repo.checkPlatformStorage}:{}),
+   ...(repo.samplePlatformResources?{resource_samples:repo.samplePlatformResources}:{}),
    ...(repo.checkPlatformBusiness?{business_sla:repo.checkPlatformBusiness}:{}),
    ...(repo.deliverWechatNotices?{wechat_subscription:repo.deliverWechatNotices}:{})});
  async function run(entries,retry){

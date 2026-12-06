@@ -183,18 +183,37 @@ test('real PostgreSQL redemption, promotion and industry workspaces',{skip:!proc
     assert.equal((await req(draftInbox,'GET',undefined,owner)).data.draftCount,0);
     assert.equal((await req('/api/v1/industry/entries','POST',{...draft,clientKey:'published_entry_draft_copy_01'},owner)).status,409);
     assert.equal((await repo.chat(third.userId,applicationId)).canSend,true);
-   const report=await req('/api/v1/industry/entries/'+entry.id+'/reports','POST',{reason:'核查隔离活动信息的准确性'},other);
+   const filePath='/api/v1/industry/entries/'+entry.id+'/reports';
+   const publicItem=(await req('/api/v1/industry/public/'+entry.id)).data.item;
+   const filing={reason:'核查隔离活动信息的准确性',expectedRevision:publicItem.revision};
+   assert.equal((await req(filePath,'POST',{...filing,expectedRevision:publicItem.revision-1},other)).data.error,'INDUSTRY_CHANGED');
+   const [report,retry]=await Promise.all([req(filePath,'POST',filing,other),req(filePath,'POST',filing,other)]);
    assert.equal(report.status,201);
    const id=report.data.id;
-   const task=(await req('/admin/api/workbench/industryreport/'+id,'GET',undefined,operator)).data.detail;
+   assert.equal(retry.data.id,id);
+   const workbenchItem=(await req('/admin/api/workbench/industryreport/'+id,'GET',undefined,operator)).data;
+   assert.equal(workbenchItem.context.publisher.id,owner.userId);
+   assert.equal(workbenchItem.context.project.id,publicItem.projectId);
+   assert.equal(workbenchItem.context.district,publicItem.district);
+   const task=workbenchItem.detail;
    assert.equal(task.entryStatus,'published');
    const resolution={revision:task.revision,entryRevision:task.entryRevision,status:'resolved',removeEntry:true,response:'已核对隔离验收记录并停止展示'};
    const adminPath='/admin/api/industry/reports/'+id,ownPath='/api/v1/me/report-records/'+id;
+   assert.equal((await req(adminPath,'GET',undefined,verifier)).status,403);
+   const context=(await req(adminPath,'GET',undefined,operator)).data.item;
+   assert.equal(context.sourceRevision,publicItem.revision);
+   assert.equal(context.reported.title,publicItem.title);
+   assert.equal(context.reported.detail,publicItem.detail);
+   assert.deepEqual(context.reported.fields.map(field=>field.label),publicItem.fields.map(field=>field.label));
    assert.equal((await req(adminPath,'POST',{...resolution,entryRevision:1},operator)).status,409);
    assert.equal((await req(ownPath,'GET',undefined,other)).data.item.status,'pending');
    assert.equal((await repo.chat(third.userId,applicationId)).canSend,true);
-   assert.equal((await req(adminPath,'POST',resolution,operator)).data.entryRemoved,true);
-   assert.equal((await req(adminPath,'POST',resolution,operator)).status,409);
+   const decisions=await Promise.all([req(adminPath,'POST',resolution,operator),req(adminPath,'POST',resolution,operator)]);
+   assert.deepEqual(decisions.map(item=>item.status).sort(),[200,409]);
+   assert.equal(decisions.find(item=>item.status===200).data.entryRemoved,true);
+   const closedContext=(await req(adminPath,'GET',undefined,operator)).data.item;
+   assert.deepEqual(closedContext.effects,{applicationsEnded:1,conversationsEnded:1});
+   assert.equal(closedContext.entryStatus,'closed');
    assert.equal((await req('/api/v1/industry/public/'+entry.id)).status,404);
    assert.equal((await req('/api/v1/items/'+entry.id)).status,404);
    assert.equal((await repo.industryAdminEntry(entry.id)).status,'closed');
@@ -206,6 +225,8 @@ test('real PostgreSQL redemption, promotion and industry workspaces',{skip:!proc
    assert.equal(original.record.status,'ended');
    assert.equal((await repo.chat(third.userId,applicationId)).canSend,false);
    const receipt=(await req(ownPath,'GET',undefined,other)).data.item;
+   assert.equal(receipt.reportedTitle,publicItem.title);
+   assert.equal(receipt.reported,undefined);
    assert.equal(receipt.reply,resolution.response);
    assert.equal(receipt.status,'handled');
    assert.ok(receipt.reviewedAt);
@@ -216,6 +237,50 @@ test('real PostgreSQL redemption, promotion and industry workspaces',{skip:!proc
    const last=(await req('/api/v1/me/report-records?source=industry&status=handled&limit=1&cursor='+first.nextCursor,'GET',undefined,other)).data;
    assert.equal(last.nextCursor,null);
    assert.notEqual(first.items[0].id,last.items[0].id);
+  });
+  await t.test('industry report archives retain the filed title when a newer version goes public',async()=>{
+   const pixels=await require('sharp')({create:{width:40,height:24,channels:3,background:'#ddd0d6'}}).png().toBuffer();
+   const oldImage=await repo.uploadContentImage(owner.userId,pixels);
+   const privateImage=await repo.uploadContentImage(owner.userId,pixels);
+   const original={...fixture(project('EVENT')),title:'隔离活动申请说明原版',imageIds:[oldImage.id]};
+   const entry=await repo.saveIndustryEntry(owner.userId,null,original);
+   const publish=revision=>repo.reviewIndustryEntry(entry.id,{...completedSectorChecks(),...checks,revision},'fixture');
+   await publish(entry.revision);
+   const seen=await repo.publicIndustryEntry(entry.id);
+   const path='/api/v1/industry/entries/'+entry.id+'/reports',reason='隔离验收核对活动原版规则';
+   const {data:{id}}=await req(path,'POST',{reason,expectedRevision:seen.revision},other);
+   const updated=await repo.saveIndustryEntry(owner.userId,entry.id,{...original,title:'隔离活动申请说明新版',imageIds:[],revision:seen.revision});
+   await publish(updated.revision);
+   const actual=await repo.publicIndustryEntry(entry.id);
+   for(const title of [seen.title,actual.title]){
+    const result=await req('/admin/api/report-records?source=industry&q='+encodeURIComponent(title),'GET',undefined,operator);
+    assert.equal(result.status,200);
+    assert.equal(result.data.items.find(item=>item.id===id)?.reportedTitle,seen.title);
+   }
+   const contextPath='/admin/api/industry/reports/'+id;
+   const context=(await req(contextPath,'GET',undefined,operator)).data.item;
+   assert.equal(context.current.title,actual.title);
+   assert.equal(context.reported.title,seen.title);
+   assert.deepEqual(context.reported.imageIds,[oldImage.id]);
+   assert.deepEqual(context.current.imageIds,[]);
+   const archivedImage=contextPath+'/media/'+oldImage.id;
+   assert.equal((await req('/admin/api/media/'+oldImage.id,'GET',undefined,operator)).status,404);
+   const media=await fetch(base+archivedImage+'?size=thumb',{headers:{Cookie:operator.cookie}});
+   assert.equal(media.status,200);
+   assert.equal(media.headers.get('content-type'),'image/jpeg');
+   assert.equal(media.headers.get('cache-control'),'private, no-store');
+   assert.ok((await media.arrayBuffer()).byteLength>0);
+   assert.equal((await req(archivedImage,'GET',undefined,verifier)).status,403);
+   assert.equal((await req(archivedImage,'GET',undefined,other)).status,401);
+   assert.equal((await req(contextPath+'/media/'+privateImage.id,'GET',undefined,operator)).status,404);
+   assert.equal((await req('/api/v1/media/'+oldImage.id,'GET',undefined,other)).status,404);
+   assert.equal((await req(contextPath,'POST',{revision:context.revision,entryRevision:seen.revision,status:'resolved',removeEntry:true,response:'核查发现当前版本已变更'},operator)).status,409);
+   const legacy=await req(path,'POST',{reason},third);
+   assert.equal(legacy.status,201);
+   const unverified=(await req('/admin/api/industry/reports/'+legacy.data.id,'GET',undefined,operator)).data.item;
+   assert.equal(unverified.reported,null);
+   assert.equal(unverified.sourceRevision,null);
+   assert.equal(unverified.current.title,actual.title);
   });
   await t.test('editorial and licensed directory flows retain source and scope checks, with no service-transaction shortcut',async()=>{
    for(const policy of ['JOB','JOB_FILTER','MERCHANT_SERVICE','PROPERTY_BIZ','EVENT_BIZ','CURATED_INFO','OFFICIAL_DIRECTORY','LICENSED_PROVIDER','LICENSED_DIRECTORY']){
@@ -230,6 +295,50 @@ test('real PostgreSQL redemption, promotion and industry workspaces',{skip:!proc
    try{repo.configureTrust({...options,production:true,publishApproved:false,allowLocalTest:false});assert.equal((await req('/api/v1/industry/entries','POST',{...v,clientKey:'production_industry_block_001'},owner)).status,503);assert.equal((await req('/admin/api/industry/entries/'+pending.id,'POST',{...checks,revision:1},operator)).status,503);assert.equal((await req('/api/v1/promotions','POST',{advertiserId:advertiser.id,publicationId:pubId,imageId,title:'生产资格缺失不能提交推广',clientKey:'production_promotion_block_001'},owner)).status,503);}finally{repo.configureTrust(options);}
    await pool.query("UPDATE business_categories SET enabled=false WHERE id='service'");try{const p=project('MERCHANT_SERVICE');await assert.rejects(()=>repo.saveIndustryEntry(owner.userId,null,fixture(p)),e=>e.code==='CATEGORY_CLOSED');}finally{await pool.query("UPDATE business_categories SET enabled=true WHERE id='service'");}
    assert.equal((await req('/api/v1/me/benefit-orders/'+order.id,'GET',undefined,third)).status,404);assert.equal((await req('/api/v1/industry/me/target/'+merchantEntry.id,'GET',undefined,other)).status,404);
+  });
+  await t.test('account takedown updates both original records and recall never republishes them',async()=>{
+   const organiser=(await req('/api/v1/dev/login','POST',{devUser:'risk-takedown-organiser'})).data;
+   const entry=await repo.saveIndustryEntry(organiser.userId,null,fixture(project('EVENT')));
+   await repo.reviewIndustryEntry(entry.id,{...completedSectorChecks(),...checks,revision:entry.revision},'fixture');
+   const {data:application}=await req('/api/v1/industry/entries/'+entry.id+'/responses','POST',{
+    body:'隔离联调活动报名测试，验证处置对原申请的影响',clientKey:'risk_takedown_application_01'},third);
+   const responsePath='/api/v1/industry/responses/'+application.id;
+   assert.equal((await req(responsePath,'POST',{revision:1,status:'accepted',response:'已接受隔离联调活动报名申请'},organiser)).status,200);
+   const ordinary=(await pool.query(`INSERT INTO publications(user_id,type,title,description,district,status)
+    VALUES($1,'used','隔离处置验证信息','验证普通信息和行业信息同时下架的隔离数据。','中心街道','published') RETURNING id,revision`,[organiser.userId])).rows[0];
+   const riskPath='/admin/api/trust/users/'+organiser.userId+'/risk';
+   const input={level:'severe',revision:0,confirmed:true,restrictPublish:true,removePublished:true,
+    until:new Date(Date.now()+86400000).toISOString(),reason:'隔离验收，暂时限制发布并停止展示现有信息。'};
+   const reviewed=await req(riskPath,'POST',input,operator);
+   assert.equal(reviewed.status,200);
+   const {id,effect}=reviewed.data;
+   assert.equal((await req(riskPath,'POST',input,operator)).status,409);
+   assert.equal(effect.publicationsClosed,2);
+   assert.equal(effect.industryApplicationsEnded,1);
+   assert.equal(effect.industryConversationsEnded,1);
+   assert.equal((await req('/api/v1/industry/public/'+entry.id)).status,404);
+   assert.equal((await repo.ownIndustryEntry(organiser.userId,entry.id)).status,'closed');
+   assert.equal((await repo.industryResponses(third.userId)).find(item=>item.id===application.id).status,'ended');
+   assert.equal((await repo.chat(third.userId,application.id)).canSend,false);
+   assert.ok((await repo.notifications(third.userId,0)).items.some(item=>item.targetId===application.id&&item.title==='业务结束，原申请已同步结束'));
+   const ordinaryClosed=(await pool.query('SELECT status,revision,moderation_reason FROM publications WHERE id=$1',[ordinary.id])).rows[0];
+   assert.equal(ordinaryClosed.status,'closed');
+   assert.equal(ordinaryClosed.revision,ordinary.revision+1);
+   assert.ok(ordinaryClosed.moderation_reason);
+   const action='/api/v1/me/trust/actions/'+id;
+   assert.equal((await req(action,'GET',undefined,third)).status,404);
+   assert.deepEqual((await req(action,'GET',undefined,organiser)).data.item.effect,effect);
+   const notices=(await repo.notifications(organiser.userId,0)).items.filter(x=>x.targetKind==='trust-action'&&x.targetId===id);
+   assert.equal(notices.length,1);
+   const {data:{appeal}}=await req('/api/v1/me/trust/appeals','POST',{actionId:id,reason:'隔离验收申请复核，验证已关闭信息保留历史。'},organiser);
+   const result=await req('/admin/api/trust/appeals/'+appeal.id,'POST',{
+    status:'accepted',revision:1,response:'已核实并解除该笔限制，原下架信息仍由原流程办理。'},operator);
+   assert.equal(result.data.effect,'lifted');
+   const receipt=(await req('/api/v1/me/trust/appeals/'+appeal.id,'GET',undefined,organiser)).data.item;
+   assert.equal(receipt.effect,'lifted');
+   assert.equal(receipt.actionId,id);
+   assert.equal((await req(action,'GET',undefined,organiser)).data.item.currentRestriction,null);
+   assert.equal((await req('/api/v1/industry/public/'+entry.id)).status,404);
   });
  }finally{if(app){app.closeAllConnections();await new Promise(r=>app.close(r));}if(repo)await repo.close();if(pool)await pool.end();try{await control.query('DROP SCHEMA IF EXISTS "'+schema+'" CASCADE');}finally{await control.end();}}
 });

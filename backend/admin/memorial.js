@@ -25,9 +25,14 @@ function memorialChecks(root, labels) {
     );
 }
 async function memorialDetail(root, id, qualification, after=loadMemorialConsole) {
+  const session=csrf,version=(root.memorialRead||0)+1;
+  root.memorialRead=version;
+  const live=()=>session===csrf&&root.memorialRead===version&&root.isConnected;
+  if(!live())return;
   const base = qualification ? "authorizations" : "halls",
     result = await api("/admin/api/memorial/" + base + "/" + id),
     item = result.item;
+  if(!live())return;
   root.replaceChildren();
   root.append(
     cell(
@@ -70,6 +75,8 @@ async function memorialDetail(root, id, qualification, after=loadMemorialConsole
     ])
       root.append(
         button(label, async () => {
+          if(status==='revoked'&&!await adminConfirm('确认撤销家属授权并停止相关公开展示和成员访问？'))return;
+          if(!live())return;
           await api("/admin/api/memorial/authorizations/" + id, "POST", {
             revision: item.revision,
             status,
@@ -84,7 +91,7 @@ async function memorialDetail(root, id, qualification, after=loadMemorialConsole
       cell(
         "p",
         "状态 " +
-          item.status +
+          (recordStates[item.status]||"待核对") +
           " · 内容版本 " +
           item.revision +
           " · 申请范围 " +
@@ -92,7 +99,8 @@ async function memorialDetail(root, id, qualification, after=loadMemorialConsole
       ),
     );
     root.append(
-      cell("p", "当前授权 " + (item.authorization?.status || "待提交")),
+      cell("p", "当前授权 " + (item.authorization?.current===false?'资料已变更，需重新核验':
+       memorialAuthorizationNames[item.authorization?.status]||"待提交")),
     );
     for (const key of [
       "name",
@@ -109,30 +117,26 @@ async function memorialDetail(root, id, qualification, after=loadMemorialConsole
       image.alt = "本纪念馆待审核照片";
       root.append(image);
     }
-    const reason = memorialReason(root),
-      read = memorialChecks(root, [
-        ["textReviewed", "已逐项核查生平与追思文字"],
-        ["portraitReviewed", "已查看纪念照片及其使用范围"],
-        ["rightsReviewed", "已核对有效授权状态与本次公开范围"],
-      ]);
-    for (const [status, label] of item.status === "pending_review"
-      ? [
-          ["published", "通过内容核查"],
-          ["rejected", "退回修改"],
-          ["hidden", "停止展示"],
-        ]
-      : [["hidden", "停止展示"]])
-      root.append(
-        button(label, async () => {
-          await api("/admin/api/memorial/halls/" + id, "POST", {
-            status,
-            revision: item.revision,
-            response: reason(),
-            ...read(),
-          });
-          await after();
-        }),
-      );
+    const decisions=item.status==='pending_review'?[['published','通过内容核查'],['rejected','退回修改'],['hidden','停止展示']]:
+     item.status==='published'?[['hidden','停止展示']]:[];
+    if(decisions.length){
+      const editor=cell('details');
+      editor.append(cell('summary','办理内容审核与展示'));
+      editor.open=item.status==='pending_review';
+      const reason=memorialReason(editor);
+      const read=item.status==='pending_review'?memorialChecks(editor,[
+        ['textReviewed','已逐项核查生平与追思文字'],
+        ['portraitReviewed','已查看纪念照片及其使用范围'],
+        ['rightsReviewed','已核对有效授权状态与本次公开范围']
+      ]):()=>({});
+      for(const [status,label] of decisions)editor.append(button(label,async()=>{
+        if(status==='hidden'&&!await adminConfirm('确认停止公开展示和成员访问，并通知馆主？'))return;
+        if(!live())return;
+        await api('/admin/api/memorial/halls/'+id,'POST',{status,revision:item.revision,response:reason(),...read()});
+        if(live())await after();
+      }));
+      root.append(editor);
+    }
     if(item.public_review_state==='pending'){
       const publicPanel=cell('section','','card');
       publicPanel.append(cell('h4','独立公开审核'),
@@ -142,33 +146,70 @@ async function memorialDetail(root, id, qualification, after=loadMemorialConsole
       for(const [status,label] of [['approved','准予公开'],['rejected','保留为本人管理']]){
         publicPanel.append(button(label,async()=>{
           if(status==='approved'&&!await adminConfirm('通过后该纪念馆将在公开专区展示。确认公开范围和授权仍有效？'))return;
+          if(!live())return;
           await api('/admin/api/memorial/halls/'+id+'/public-review','POST',{status,revision:item.revision,response:response(),...checks()});
           await after();
         }));
       }
       root.append(publicPanel);
     }
-    const history = cell("details");
-    history.append(cell("summary", "提交确认与处理记录"));
-    for (const record of item.submissions || [])
-      history.append(cell("pre", JSON.stringify(record, null, 2)));
-    for (const record of item.history || [])
-      history.append(cell("pre", JSON.stringify(record, null, 2)));
-    root.append(history);
+    const history=cell('details'),submissions=cell('details');
+    history.append(cell('summary','馆务处理记录'));
+    submissions.append(cell('summary','提交确认记录'));
+    policyTable(history,['时间','事项','资料版本','处理人','办理说明'],(item.history||[]).map(record=>[
+     directoryTime(record.created_at),memorialEventNames[record.action]||'馆务操作',record.revision,record.adminName||memorialEventActor(record.action),record.reason
+    ]),'暂无处理记录。');
+    policyTable(submissions,['时间','资料版本','确认说明版本','申请范围'],(item.submissions||[]).map(record=>[
+     directoryTime(record.confirmed_at),record.revision,record.notice_version,record.public_requested?'申请公开':'仅授权查看'
+    ]),'暂无提交确认。');
+    root.append(history,submissions);
+    if(item.receipts?.length){
+     const receipts=cell('details'),system=canAdmin('system');
+     receipts.append(cell('summary','馆主通知回执'));
+     policyTable(receipts,['时间','通知','阅读状态',...(system?['操作']:[])],item.receipts.map(record=>[
+      shortDate(record.createdAt),record.body,stateChip(record.readAt?'已读':'未读',record.readAt?'good':'wait'),
+      ...(system?[button('核对投递',()=>openMessageReceipt(record.id))]:[])
+     ]));
+     root.append(receipts);
+    }
   }
 }
+const memorialAuthorizationNames={pending:'待核验',verified:'已核验',rejected:'需补充',revoked:'已撤销'};
+const memorialEventNames={
+ draft_saved:'保存资料',submitted:'提交审核',authorization_requested:'提交家属授权',
+ authorization_verified:'授权已核验',authorization_rejected:'授权退回',authorization_revoked:'撤销授权',
+ review_published:'内容审核通过',review_rejected:'内容退回',review_hidden:'平台停止展示',
+ public_review_approved:'公开审核通过',public_review_rejected:'不予公开',
+ report_hidden:'核查后暂停展示',report_resolved:'争议已处理',report_rejected:'争议未采纳',
+ hide:'馆主撤回展示',delete:'馆主删除',member_invite_created:'生成成员邀请',
+ member_invite_accepted:'成员接受邀请',member_revoked:'撤销成员访问',member_invite_revoked:'撤销邀请',
+ comment_submitted:'提交追思留言',comment_approved:'留言审核通过',comment_rejected:'留言未通过',comment_removed:'撤下留言'
+};
+const memorialEventActor=action=>/^(review_|public_review_|report_|authorization_(verified|rejected|revoked)|comment_(approved|rejected|removed))/.test(action)?'平台或历史记录':'相关用户';
+function memorialReportActions(root,report,after){
+ const session=csrf;
+ const actions=[['resolved','记录核查答复',false],['rejected','记录不予处理说明',false]];
+ if(Number.isInteger(report.targetRevision)&&report.targetStatus!=='hidden')
+  actions.push(['resolved','核实后隐藏并答复',true]);
+ for(const [status,label,hide] of actions)root.append(button(label,async()=>{
+  const response=await adminPrompt('填写实际核查结果及给举报人的答复（至少8字）');
+  if(!response||session!==csrf||!root.isConnected)return;
+  if(hide&&!await adminConfirm('隐藏后停止公开展示和成员访问，并向馆主发送单独通知。确认处理当前资料版本？'))return;
+  if(session!==csrf||!root.isConnected)return;
+  try{
+   await api('/admin/api/memorial/reports/'+report.id,'POST',{status,revision:report.revision,response,hide,
+    ...(hide?{hallRevision:report.targetRevision}:{})});
+  }catch(error){if(error.status===409&&session===csrf&&root.isConnected)await after();throw error;}
+  if(session===csrf&&root.isConnected){notify('核查结果已保存');await after();}
+ },hide));
+}
 function renderMemorialReport(root,report,after=loadMemorialConsole){
- const card=row(root,'纪念馆核查请求',report.hall_id,report.kind+' · '+report.reason),detail=cell('div');
- const reason=memorialReason(card),hide=memorialChecks(card,[['hide','核实后同时隐藏公开纪念馆']]);
- card.append(detail,button('读取关联纪念资料',()=>memorialDetail(detail,report.hall_id,false,after)));
- for(const [status,label] of [['resolved','记录处理答复'],['rejected','记录核查说明']]){
-  card.append(button(label,async()=>{
-   const result=hide();
-   if(result.hide&&!await adminConfirm('是否确认同时隐藏该纪念馆？'))return;
-   await api('/admin/api/memorial/reports/'+report.id,'POST',{status,revision:report.revision,response:reason(),...result});
-   await after();
-  }));
+ const card=row(root,'纪念馆核查请求',report.hall_id,(reportKinds[report.kind]||'异议')+' · '+report.reason);
+ if(Number.isInteger(report.targetRevision)){
+  card.append(cell('p','当前资料版本 '+report.targetRevision,'muted'),
+   button('查看关联纪念馆',()=>openReceiptRecord({type:'memorial',id:report.hall_id})));
  }
+ memorialReportActions(card,report,after);
 }
 async function loadMemorialConsole() {
   const root = document.getElementById("memorial-console-body");

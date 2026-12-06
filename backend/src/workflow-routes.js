@@ -57,7 +57,7 @@ async function workflowRoutes({req,res,p,m,url,repo,user,admin,body,json}){
  if(p==='/api/v1/industry/credentials'&&m==='POST')return send(201,await repo.applyIndustryCredential(await auth(),await body(req)));
  if(p==='/api/v1/industry/entries'&&m==='POST')return send(201,{entry:await repo.saveIndustryEntry(await auth(),null,await body(req))});
  if((match=/^\/api\/v1\/industry\/entries\/([0-9a-f-]{36})$/i.exec(p))&&m==='PUT')return send(200,{entry:await repo.saveIndustryEntry(await auth(),match[1],await body(req))});
- if((match=/^\/api\/v1\/industry\/entries\/([0-9a-f-]{36})\/(close|responses|reports)$/i.exec(p))&&m==='POST'){const uid=await auth(),v=await body(req);return send(match[2]==='close'?200:201,await (match[2]==='close'?repo.closeIndustryEntry(uid,match[1],v):match[2]==='responses'?repo.createIndustryResponse(uid,match[1],v):repo.reportIndustry(uid,match[1],v.reason)));}
+ if((match=/^\/api\/v1\/industry\/entries\/([0-9a-f-]{36})\/(close|responses|reports)$/i.exec(p))&&m==='POST'){const uid=await auth(),v=await body(req);return send(match[2]==='close'?200:201,await (match[2]==='close'?repo.closeIndustryEntry(uid,match[1],v):match[2]==='responses'?repo.createIndustryResponse(uid,match[1],v):repo.reportIndustry(uid,match[1],v.reason,v.expectedRevision)));}
  if((match=/^\/api\/v1\/industry\/responses\/([0-9a-f-]{36})$/i.exec(p))&&m==='POST')return send(200,await repo.resolveIndustryResponse(await auth(),match[1],await body(req)));
  if(!p.startsWith('/admin/api/commerce/')&&!p.startsWith('/admin/api/industry/'))return false;
  const session=admin(req,m!=='GET');if(!repo.saveIndustryEntry)fail('DATABASE_REQUIRED','此业务需要PostgreSQL',503);
@@ -86,9 +86,16 @@ async function workflowRoutes({req,res,p,m,url,repo,user,admin,body,json}){
   if(!item)fail('NOT_FOUND','没有找到该主体核验记录',404);
   return send(200,{item});
  }
+ if((match=/^\/admin\/api\/industry\/reports\/([0-9a-f-]{36})$/i.exec(p))&&m==='GET'){
+  operator();
+  if(!uuid(match[1]))fail('INVALID_ID','请输入完整的记录编号');
+  const item=await repo.industryReportContext(match[1],session.accountId||null);
+  if(!item)fail('NOT_FOUND','行业举报不存在',404);
+  return send(200,{item});
+ }
  if((match=/^\/admin\/api\/industry\/(entries|credentials|reports)\/([0-9a-f-]{36})$/.exec(p))&&m==='POST'){
   if(match[1]==='credentials'){if(!hasRole(session.role,'verifier'))fail('VERIFIER_REQUIRED','主体材料需要业务核验角色',403);}else operator();
-  return send(200,await ({entries:repo.reviewIndustryEntry,credentials:repo.reviewIndustryCredential,reports:repo.resolveIndustryReport}[match[1]])(match[2],await body(req),session.role));
+  return send(200,await ({entries:repo.reviewIndustryEntry,credentials:repo.reviewIndustryCredential,reports:repo.resolveIndustryReport}[match[1]])(match[2],await body(req),session.role,session.accountId||null));
  }
  return false;
 }

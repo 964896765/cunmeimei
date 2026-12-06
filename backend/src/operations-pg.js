@@ -18,7 +18,7 @@ function pgOperations(pool){
      AND mm.role='owner' AND vm.status='active' FOR SHARE OF mm, vm`,[uid,mid])).rows.length>0;
  const cursorValues=opts=>[opts?.before?.t||null,opts?.before?.id||null,opts?opts.size+1:100];
  const service=x=>x&&({...(x._cursorTime?{_cursorTime:x._cursorTime}:{}),id:x.id,merchantId:x.merchant_id,title:x.title,description:x.description,district:x.district,price:x.price,status:x.status,createdAt:x.created_at,imageIds:x.image_ids||[]});
- const book=x=>x&&({...(x._cursorTime?{_cursorTime:x._cursorTime}:{}),id:x.id,userId:x.user_id,serviceId:x.service_id,serviceTitle:x.service_title,requestedAt:x.requested_at,remark:x.remark,status:x.status,cancellationReason:x.system_cancellation_reason||'',holdExpiresAt:x.hold_expires_at,createdAt:x.created_at});
+ const book=x=>x&&({...(x._cursorTime?{_cursorTime:x._cursorTime}:{}),id:x.id,userId:x.user_id,serviceId:x.service_id,serviceTitle:x.service_title,requestedAt:x.requested_at,remark:x.remark,status:x.status,cancellationReason:x.system_cancellation_reason||'',...(x.platform_cancellation_note?{cancellationNote:x.platform_cancellation_note}:{}),holdExpiresAt:x.hold_expires_at,createdAt:x.created_at});
  const app=x=>x&&({id:x.id,userId:x.user_id,name:x.name,category:x.category,district:x.district,status:x.status,registrationCode:x.registration_code,licenseHolder:x.license_holder,evidenceReference:x.evidence_reference,offlineEvidenceId:x.current_offline_evidence_id,reviewerNote:x.reviewer_note,createdAt:x.created_at});
  const wrap=async callback=>{const c=await pool.connect();try{await c.query('BEGIN');const value=await callback(c);await c.query('COMMIT');return value;}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}};
  return {
@@ -191,18 +191,26 @@ function pgOperations(pool){
   async publicReportTarget(type,target){const table=type==='publication'?'publications':'service_catalog';return !!(await one(`SELECT id FROM ${table} WHERE id=$1 AND status='published'`,[target]));},
   async createReport(uid,v){const r=await one("INSERT INTO content_reports(user_id,target_type,target_id,reason,description) VALUES($1,$2,$3,$4,$5) ON CONFLICT (user_id,target_type,target_id) WHERE status='pending' DO UPDATE SET reason=EXCLUDED.reason,description=EXCLUDED.description RETURNING *",[uid,v.targetType,v.targetId,v.reason,v.description]);return {id:r.id,status:r.status,targetType:r.target_type,targetId:r.target_id};},
   async reportsQueue(){return many("SELECT id,user_id AS \"userId\",target_type AS \"targetType\",target_id AS \"targetId\",reason,description,status FROM content_reports WHERE status='pending' ORDER BY created_at LIMIT 100");},
-  async reportDecision(reportId,decision,note){return wrap(async c=>{
+  async reportDecision(reportId,decision,note,_publications,accountId=null){return wrap(async c=>{
    const industry=require('./industry');
    const target=decision==='removed'?(await c.query("SELECT target_id FROM content_reports WHERE id=$1 AND target_type='publication' AND status='pending'",[reportId])).rows[0]:null;
    const entry=target?await industry.lockIndustryForRemoval(c,target.target_id):null;
    const r=(await c.query("UPDATE content_reports SET status=$2,reviewer_note=$3,reviewed_at=now() WHERE id=$1 AND status='pending' RETURNING *",[reportId,decision,note])).rows[0];if(!r)return false;
    if(entry){
     if(entry.status==='published')await industry.removeReportedIndustry(c,entry);
-   }else if(decision==='removed'){
-    const table=r.target_type==='publication'?'publications':'service_catalog',status=r.target_type==='publication'?'closed':'disabled';
-    await c.query(`UPDATE ${table} SET status=$2 WHERE id=$1 AND status='published'`,[r.target_id,status]);
+   }else if(decision==='removed'&&r.target_type==='publication'){
+    await c.query("UPDATE publications SET status='closed' WHERE id=$1 AND status='published'",[r.target_id]);
+   }else if(decision==='removed'&&r.target_type==='service'){
+    const {rows:[removed]}=await c.query("UPDATE service_catalog SET status='disabled' WHERE id=$1 AND status='published' RETURNING merchant_id",[r.target_id]);
+    if(removed?.merchant_id)await c.query(`INSERT INTO user_notifications(user_id,title,body,target_kind,target_id)
+     SELECT m.user_id,'服务因举报核查已下架','请查看原服务的当前状态。','merchant-service',$1
+     FROM merchant_members m JOIN app_users u ON u.id=m.user_id
+     WHERE m.merchant_id=$2 AND m.role='owner' AND m.status='active' AND u.status='active'`,
+     [r.target_id,removed.merchant_id]);
    }
-   await c.query('INSERT INTO admin_audit_events(action,target_type,target_id,notes) VALUES($1,$2,$3,$4)',['report_'+decision,r.target_type,r.target_id,note]);return true;
+   await c.query('INSERT INTO admin_audit_events(action,target_type,target_id,notes,admin_account_id) VALUES($1,$2,$3,$4,$5)',
+    ['report_'+decision,r.target_type,r.target_id,note,accountId]);
+   return true;
   });},
   async serviceQueue({excludeTest=false}={}){return (await many(`SELECT s.*,${serviceReviewRevision('s')} AS review_revision
    FROM service_catalog s WHERE s.status='pending_review' AND (NOT $1::boolean OR NOT s.is_test)
@@ -210,21 +218,29 @@ function pgOperations(pool){
     .map(row=>({...service(row),reviewRevision:row.review_revision}));},
   async ownMerchantService(uid,sid){
    const row=await one(`SELECT s.*,${serviceReviewRevision('s')} AS review_revision,
-    (SELECT notes FROM admin_audit_events WHERE target_type='service' AND target_id=s.id
-     AND action='service_disabled' ORDER BY created_at DESC,id DESC LIMIT 1) AS decision
-    FROM service_catalog s
+    last_action.action AS "lastAction",last_action.notes AS decision
+    FROM service_catalog s LEFT JOIN LATERAL (
+     SELECT action,notes FROM admin_audit_events WHERE target_type='service' AND target_id=s.id
+     AND action IN ('service_disabled','service_published','service_platform_paused','service_correction_allowed',
+       'merchant_service_paused','merchant_service_resubmitted','service_edit_resubmitted','report_removed')
+     ORDER BY created_at DESC,id DESC LIMIT 1
+    ) last_action ON true
     JOIN merchant_members mm ON mm.merchant_id=s.merchant_id
     JOIN verified_merchants m ON m.id=mm.merchant_id
     WHERE s.id=$2 AND mm.user_id=$1 AND mm.role='owner' AND mm.status='active' AND m.status='active'`,[uid,sid]);
    if(!row)return null;
    let reviewResponse='';
-   if(row.status==='disabled'&&row.decision){
+   if(row.status==='disabled'&&row.lastAction==='service_disabled'&&row.decision){
     try{
      const decision=JSON.parse(row.decision);
      if(decision.revision===row.review_revision)reviewResponse=decision.response||'';
     }catch{/* Legacy audit rows may contain an empty or plain-text note. */}
    }
-   return {...service(row),reviewResponse};
+   const moderation=row.status==='draft'&&['service_platform_paused','service_correction_allowed'].includes(row.lastAction)
+    ?{state:row.lastAction==='service_correction_allowed'?'correction_allowed':'platform_paused',reason:row.decision}:null;
+   const reportRemoval=row.status==='disabled'&&row.lastAction==='report_removed'
+    ?{state:'report_removed',reason:'平台已根据举报核查结果停止该服务展示。'}:null;
+   return {...service(row),reviewResponse,moderation:moderation||reportRemoval};
   },
   async reviewService(sid,status,{revision=null,response='',accountId=null}={}){return wrap(async c=>{
    const merchant=(await c.query('SELECT merchant_id FROM service_catalog WHERE id=$1',[sid])).rows[0]?.merchant_id;

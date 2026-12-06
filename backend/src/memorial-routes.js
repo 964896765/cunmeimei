@@ -222,6 +222,7 @@ async function memorialRoutes({
     if(action==='portrait'&&m==='GET'){
       const portrait=await repo.memorialAdminPortrait(id);
       if(!portrait)policy.fail('MEMORIAL_NOT_FOUND','没有可查阅的待审纪念照片',404);
+      await repo.recordMemorialAdminRead('memorial_portrait',id,session.accountId);
       res.writeHead(200,{'Content-Type':'image/jpeg','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'});
       res.end(portrait.data);return true;
     }
@@ -238,6 +239,7 @@ async function memorialRoutes({
       const file = await repo.memorialAdminProof(id);
       if (!file) policy.fail("MEMORIAL_NOT_FOUND", "核验材料不存在", 404);
       const bytes = await proofBytes(privateUploadDir,file);
+      await repo.recordMemorialAdminRead('memorial_proof',id,session.accountId);
       res.writeHead(200, {
         "Content-Type": file.content_type,
         "Cache-Control": "private, no-store",
@@ -249,9 +251,10 @@ async function memorialRoutes({
     }
     if (m === "GET" && ["halls", "authorizations"].includes(kind)) {
       const item = await (kind === "halls"
-        ? repo.memorialAdminHall(id)
+        ? repo.memorialAdminHall(id,session)
         : repo.memorialAdminAuthorization(id));
       if (!item) policy.fail("MEMORIAL_NOT_FOUND", "记录不存在", 404);
+      if(kind==='authorizations')await repo.recordMemorialAdminRead('memorial_authorization',id,session.accountId);
       return send(200, { item });
     }
     if (m === "POST") {
@@ -260,7 +263,8 @@ async function memorialRoutes({
           halls: () => repo.memorialReview(id, input, session.accountId||session.role),
           authorizations: () =>
             repo.memorialReviewAuthorization(id, input, session.accountId||session.role),
-          reports: () => repo.memorialResolveReport(id, input, session.accountId||session.role),
+          reports: () => repo.memorialResolveReport(id,input,session.accountId||session.role,
+            {requireHallRevision:!!session.accountId}),
         };
       if (handlers[kind]) return send(200, await handlers[kind]());
     }

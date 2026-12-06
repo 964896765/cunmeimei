@@ -1,8 +1,13 @@
 'use strict';
-const {ApiError}=require('./rules');
-const {uuid}=require('./rules');
+const {ApiError,uuid}=require('./rules');
+const {pack}=require('./cursor-page');
+const {redact}=require('./trust-policy');
 const requestKinds=['access','correction','deletion','closure'];
 const requestStates=['pending','reviewing','responded','rejected','cancelled'];
+const reviewActions=['privacy_request_reviewing','privacy_request_responded','privacy_request_rejected','privacy_request_closure_executed'];
+function reviewDetails(notes){
+ try{return JSON.parse(notes)||{};}catch{return {};}
+}
 const defaults={theme:'prism',largeText:false,reduceMotion:false,notificationPreview:true,allowContacts:true,revision:0};
 const themes=['prism','dark','clear','quiet','warm','gentle'];
 const hidePreview=notice=>({...notice,title:'你有一条新的站内通知',body:'内容摘要已隐藏，请进入对应业务查看。'});
@@ -35,7 +40,10 @@ function attachPrivacyRepository(repo,pool){
  };
  repo.ownPrivacyRequest=async(uid,id)=>(await pool.query(
   'SELECT id,kind,reason,status,response,revision,created_at AS "createdAt",updated_at AS "updatedAt" FROM privacy_requests WHERE id=$1 AND user_id=$2',[id,uid])).rows[0]||null;
- repo.privacyRequests=async uid=>(await pool.query('SELECT id,kind,reason,status,response,revision,created_at AS "createdAt",updated_at AS "updatedAt" FROM privacy_requests WHERE user_id=$1 ORDER BY created_at DESC LIMIT 50',[uid])).rows;
+ repo.privacyRequests=async(uid,{before=null,size=50}={})=>(await pool.query(`SELECT id,kind,reason,status,response,revision,
+   created_at AS "createdAt",updated_at AS "updatedAt",created_at::text AS "_cursorTime"
+   FROM privacy_requests WHERE user_id=$1 AND ($2::timestamptz IS NULL OR (created_at,id)<($2,$3::uuid))
+   ORDER BY created_at DESC,id DESC LIMIT $4`,[uid,before?.t||null,before?.id||null,size+1])).rows;
  repo.createPrivacyRequest=async(uid,kind,reason,consentVersion=null)=>tx(async c=>{
   await require('./account-lifecycle').activeAccount(c,uid);
   if(kind==='closure'&&consentVersion!==require('./account-lifecycle').CLOSURE_CONSENT)throw new ApiError(400,'CLOSURE_CONSENT_REQUIRED','需要确认最新注销范围');
@@ -59,19 +67,47 @@ function attachPrivacyRepository(repo,pool){
    ORDER BY created_at DESC,id DESC LIMIT $6`,[id||null,kind,status,before?.t||null,before?.id||null,size+1])).rows;
  };
  repo.privacyRequestForAdmin=async(id,accountId=null)=>tx(async c=>{
-  const row=(await c.query('SELECT id,kind,reason,status,response,revision,created_at AS "createdAt",updated_at AS "updatedAt" FROM privacy_requests WHERE id=$1',[id])).rows[0];
-  if(row)await c.query("INSERT INTO admin_audit_events(action,target_type,target_id,notes,admin_account_id) VALUES('privacy_request_read','privacy_request',$1,'管理员读取用户请求详情',$2)",[id,accountId]);
-  return row;
+  const row=(await c.query(`SELECT r.id,r.kind,r.reason,r.status,r.response,r.revision,r.created_at AS "createdAt",
+   r.updated_at AS "updatedAt",u.status='closed' AS "accountClosed" FROM privacy_requests r JOIN app_users u ON u.id=r.user_id WHERE r.id=$1`,[id])).rows[0];
+  if(!row)return null;
+  const {rows:history}=await c.query(`SELECT e.action,e.notes,e.created_at AS "createdAt",a.display_name AS actor
+   FROM admin_audit_events e LEFT JOIN admin_accounts a ON a.id=e.admin_account_id
+   WHERE e.target_type='privacy_request' AND e.target_id=$1 AND e.action=ANY($2::text[])
+   ORDER BY e.created_at DESC,e.id DESC`,[id,reviewActions]);
+  if(row.kind==='closure'&&!history.some(event=>event.action==='privacy_request_closure_executed')){
+   const {rows:[execution]}=await c.query(`SELECT 'privacy_request_closure_executed' AS action,created_at AS "createdAt",actor,
+    jsonb_build_object('internalNote',reason)::text AS notes FROM account_closure_executions WHERE request_id=$1`,[id]);
+   if(execution)history.unshift(execution);
+  }
+  await c.query("INSERT INTO admin_audit_events(action,target_type,target_id,notes,admin_account_id) VALUES('privacy_request_read','privacy_request',$1,'管理员读取用户请求详情',$2)",[id,accountId]);
+  return {...row,history:history.map(({notes,...event})=>{
+   const detail=reviewDetails(notes);
+   return {...event,actor:event.actor?redact(event.actor):null,
+    scope:typeof detail.scope==='string'?redact(detail.scope):'',
+    internalNote:typeof detail.internalNote==='string'?redact(detail.internalNote):''};
+  })};
+ });
+ repo.adminPrivacyReceipts=async(id,opts)=>tx(async c=>{
+  const {rows:[request]}=await c.query('SELECT user_id FROM privacy_requests WHERE id=$1',[id]);
+  if(!request)return null;
+  const {rows}=await c.query(`SELECT id,created_at AS "createdAt",created_at::text AS "_cursorTime",read_at AS "readAt"
+   FROM user_notifications WHERE target_kind='privacy' AND target_id=$1 AND user_id=$2
+    AND ($3::timestamptz IS NULL OR (created_at,id)<($3,$4::uuid))
+   ORDER BY created_at DESC,id DESC LIMIT $5`,[id,request.user_id,opts.before?.t||null,opts.before?.id||null,opts.size+1]);
+  return pack(rows.map(row=>({...row,title:'个人数据请求进展'})),opts);
  });
  repo.reviewPrivacyRequest=async(id,status,response,revision,{accountId=null,scope='',internalNote=''}={})=>tx(async c=>{
-  const request=(await c.query('SELECT user_id,kind FROM privacy_requests WHERE id=$1',[id])).rows[0];
+  const request=(await c.query(`SELECT r.kind,u.status AS account_status FROM privacy_requests r
+   JOIN app_users u ON u.id=r.user_id WHERE r.id=$1 FOR SHARE OF u`,[id])).rows[0];
+  if(!request)return false;
   if(request?.kind==='closure'&&status==='responded')throw new ApiError(409,'CLOSURE_EXECUTION_REQUIRED','账号注销必须使用执行入口；未执行时请标记处理中或说明不予受理原因');
   const row=(await c.query(`UPDATE privacy_requests SET status=$2,response=$3,revision=revision+1,updated_at=now()
    WHERE id=$1 AND revision=$4 AND (status='pending' OR (status='reviewing' AND $2<>'reviewing')) RETURNING user_id`,[id,status,response,revision])).rows[0];
   if(!row)return false;
   await c.query("INSERT INTO admin_audit_events(action,target_type,target_id,notes,admin_account_id) VALUES('privacy_request_'||$2::text,'privacy_request',$1,$3,$4)",
    [id,status,JSON.stringify({previousRevision:revision,scope,internalNote}),accountId]);
-  await c.query("INSERT INTO user_notifications(user_id,title,body,target_kind,target_id) VALUES($1,'隐私请求有新进展','请查看本条个人数据请求的状态及答复。','privacy',$2)",[row.user_id,id]);return true;
+  if(request.account_status!=='closed')await c.query("INSERT INTO user_notifications(user_id,title,body,target_kind,target_id) VALUES($1,'隐私请求有新进展','请查看本条个人数据请求的状态及答复。','privacy',$2)",[row.user_id,id]);
+  return true;
  });
  return repo;
 }

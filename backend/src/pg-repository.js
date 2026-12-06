@@ -40,7 +40,7 @@ function createPgRepository(connectionString, options={}){
  const many=async(sql,args=[])=> (await pool.query(sql,args)).rows;
  function pub(x){return x&&{...(x._cursorTime?{_cursorTime:x._cursorTime}:{}),id:x.id,userId:x.user_id,type:x.type,title:x.title,detail:x.description,description:x.description,price:x.price,district:x.district,status:x.status,moderationReason:x.moderation_reason,createdAt:x.created_at,updatedAt:x.updated_at,revision:x.revision,attributes:x.attributes||{},imageIds:x.image_ids||[],expiresAt:x.expires_at};}
  function application(x){return x&&{id:x.id,userId:x.user_id,name:x.name,category:x.category,district:x.district,status:x.status,registrationCode:x.registration_code,licenseHolder:x.license_holder,evidenceReference:x.evidence_reference,offlineEvidenceId:x.current_offline_evidence_id,reviewerNote:x.reviewer_note,createdAt:x.created_at,updatedAt:x.updated_at,licenseFileId:x.license_file_id};}
- function book(x){return x&&{...(x._cursorTime?{_cursorTime:x._cursorTime}:{}),id:x.id,userId:x.user_id,serviceId:x.service_id,serviceTitle:x.service_title,requestedAt:x.requested_at,status:x.status,cancellationReason:x.system_cancellation_reason||'',remark:x.remark,holdExpiresAt:x.hold_expires_at,createdAt:x.created_at};}
+ function book(x){return x&&{...(x._cursorTime?{_cursorTime:x._cursorTime}:{}),id:x.id,userId:x.user_id,serviceId:x.service_id,serviceTitle:x.service_title,requestedAt:x.requested_at,status:x.status,cancellationReason:x.system_cancellation_reason||'',...(x.platform_cancellation_note?{cancellationNote:x.platform_cancellation_note}:{}),remark:x.remark,holdExpiresAt:x.hold_expires_at,createdAt:x.created_at};}
  const repository = {
  adminDirectory:require('./admin-accounts').adminDirectory(pool),
  async recordAdminAccess(event){await pool.query("INSERT INTO admin_audit_events(action,target_type,target_id,notes,admin_account_id) VALUES('admin_access','admin_session',$1,$2,$3)",[event.sessionId,JSON.stringify(event),event.accountId||null]);},
@@ -125,7 +125,7 @@ function createPgRepository(connectionString, options={}){
    LEFT JOIN verified_merchants m ON m.application_id=a.id
    LEFT JOIN merchant_offline_evidence e ON e.id=a.current_offline_evidence_id AND e.application_id=a.id
    WHERE a.user_id=$1 AND ($2::uuid IS NULL OR a.id=$2) ORDER BY a.created_at DESC,a.id DESC LIMIT 1`,[uid,id]);
-  return row?.merchant_id?{...application(row),qualification:{
+  return row?.merchant_id?{...application(row),merchantId:row.merchant_id,qualification:{
    status:row.merchant_status!=='active'?'inactive':row.qualification_revoked_at?'revoked':
     !row.qualification_current?'expired':row.qualification_valid_until?'current':'undated',
    validUntil:row.qualification_valid_until,revokedAt:row.qualification_revoked_at
@@ -247,6 +247,8 @@ function createPgRepository(connectionString, options={}){
  require('./admin-followups').attachAdminFollowups(trusted,pool);
  require('./admin-insights').attach(trusted,pool);
  require('./admin-platform').attach(trusted,pool);
+ require('./platform-announcements').attach(trusted,pool);
+ require('./admin-workspace-overview').attach(trusted,pool);
  require('./platform-settings').attach(trusted,pool);
  require('./platform-governance').attach(trusted,pool);
  require('./platform-visits').attach(trusted,pool);

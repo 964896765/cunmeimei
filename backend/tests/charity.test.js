@@ -200,6 +200,10 @@ test('PostgreSQL charity isolates access, voting, requests and verified ledger e
  assert.equal(checked.status,200);
  assert.equal(checked.data.item.donationUrl,null);
  assert.ok(!JSON.stringify(checked.data).includes(receipt.verificationReference));
+ const referralOptions=ops+'/referral-options';
+ const pendingReview=ops+'/requests/'+pendingAid.data.item.id+'/review';
+ assert.deepEqual((await publicProduction(referralOptions,{admin:prodAdmin})).data.items,[]);
+ assert.equal((await publicProduction(pendingReview,referral)).data.error,'CHARITY_INSTITUTION_REQUIRED');
  const disclosed=(await disclosure(publicBase+'/projects?section=projects&overview=1')).data;
  assert.equal(disclosed.enabled,true);
  assert.equal(disclosed.readOnly,true);
@@ -435,6 +439,47 @@ test('PostgreSQL charity isolates access, voting, requests and verified ledger e
   assert.equal((await request('/api/v1/me/data-export?section=charity_aid_updates',{token:late})).data.items.length,8);
  });
 
+ await t.test('unlinked referrals can be matched on their original request and checked through owner and admin receipts',async()=>{
+  const input={...support,title:'隔离历史转介补关联',reason:'medical'};
+  const opened=await request(unmatchedRoute,post(input,{token:late}));
+  assert.equal(opened.status,201);
+  const id=opened.data.item.id,reviewRoute=ops+'/requests/'+id+'/review';
+  const review=(revision,status,extra={})=>request(reviewRoute,post({revision,status,response:'已向执行机构核对本次援助办理范围及后续渠道',...extra},{admin}));
+  assert.equal((await review(1,'referred')).status,200);
+  assert.equal((await review(2,'fulfilled',{confirmed:true})).status,409);
+  assert.equal((await review(2,'referred')).status,409);
+  const options=ops+'/referral-options';
+  assert.equal((await request(options,{admin:ordinary})).status,403);
+  const choices=(await request(options,{admin})).data.items;
+  assert.ok(choices.some(x=>x.id===statementId&&x.aidRegion));
+  const match=()=>review(2,'referred',{matchedProjectId:statementId});
+  const concurrent=await Promise.all([match(),match()]);
+  assert.deepEqual(concurrent.map(x=>x.status).sort(),[200,409]);
+  const list=(await request(ops+'/requests?kind=aid&status=referred&keyword='+encodeURIComponent(input.title),{admin})).data.items;
+  assert.deepEqual(list.map(x=>x.id),[id]);
+  const ownPath=publicBase+'/my-requests/'+id;
+  const recovered=(await request(ownPath,{token:late})).data.item;
+  assert.equal(recovered.projectId,statementId);
+  assert.equal((await request(ownPath,{token:second})).status,404);
+  assert.equal((await review(3,'referred',{matchedProjectId:statementId})).status,409);
+  assert.equal((await review(3,'fulfilled',{confirmed:true})).status,200);
+  assert.equal((await request(ownPath+'/update',post({revision:4,action:'confirmed',confirmed:true},{token:late}))).data.item.status,'confirmed');
+  const receiptPath=ops+'/requests/'+id+'/receipts';
+  assert.equal((await request(receiptPath,{admin:ordinary})).status,403);
+  const receipts=(await request(receiptPath,{admin})).data;
+  assert.equal(receipts.items.filter(x=>x.title==='援助已关联受理项目').length,1);
+  assert.equal(receipts.history.filter(x=>x.operation==='request_reviewed'&&x.actor).length,3);
+  assert.ok(receipts.items.every(x=>!Object.hasOwn(x,'userId')));
+  const notice=receipts.items.find(x=>x.title==='援助已关联受理项目');
+  await request('/api/v1/me/notifications/read',post({id:notice.id},{token:late}));
+  assert.ok((await request(receiptPath,{admin})).data.items.find(x=>x.id===notice.id).readAt);
+  await pool.query("UPDATE user_notifications SET created_at=now()-interval '31 days' WHERE id=$1",[notice.id]);
+  const deliveries='/admin/api/platform/messages/receipts';
+  const exact=(await request(deliveries+'?q='+notice.id,{admin})).data.items;
+  assert.deepEqual(exact.map(row=>row.record),[{type:'charity-request',id}]);
+  assert.ok(!(await request(deliveries+'?kind=charity',{admin})).data.items.some(x=>x.id===notice.id));
+ });
+
  await t.test('only authorized reviewers can confirm institution receipts and actual volunteer time',async()=>{
   const route=publicBase+'/my-participation',intake=ops+'/projects/'+statementId+'/volunteer-intake';
   const volunteer={projectId:statementId,kind:'volunteer',consent:true,note:'可协助分拣物资和现场服务'};
@@ -470,7 +515,7 @@ test('PostgreSQL charity isolates access, voting, requests and verified ledger e
   assert.equal((await request('/api/v1/me/data-export?section=charity_participations',{token:first})).data.items.length,2);
   const published=(await request(publicBase+'/projects?section=projects&overview=1')).data;
   assert.equal(published.overview.volunteerMinutes,'90');
-  assert.equal(published.overview.confirmedAidCount,'1');
+  assert.equal(published.overview.confirmedAidCount,'2');
   assert.equal(published.overview.netReceiptCents,'118000');
   assert.ok(!JSON.stringify(published).includes(receipt.reference));
  });
@@ -583,12 +628,17 @@ test('PostgreSQL charity isolates access, voting, requests and verified ledger e
   assert.equal((await publicProduction(linkedLedger)).data.totals.receiptCents,'50000');
   assert.equal((await publicProduction(publicBase+'/projects?section=aid')).data.intakeOpen,true);
   assert.equal((await publicProduction(publicBase+'/projects?section=aid')).data.proposalIntakeOpen,true);
+  const eligible=()=>publicProduction(referralOptions,{admin:prodAdmin}).then(r=>r.data.items);
+  assert.deepEqual((await eligible()).map(item=>item.id),[linkedId]);
+  const match=post({status:'referred',revision:1,response:'已核对受理项目与机构核验材料。',matchedProjectId:linkedId},{admin:prodAdmin});
   const suspension={revision:1,suspended:true,note:'复核期间暂停机构项目公示及受理',confirmed:true};
   const changes=await Promise.all([1,2].map(()=>publicProduction(registry+'/'+institutionId,
    {...post(suspension,{admin:prodAdmin}),method:'PUT'})));
   assert.deepEqual(changes.map(r=>r.status).sort(),[200,409]);
   assert.equal((await publicProduction(linkedProject)).status,404);
   assert.equal((await publicProduction(linkedLedger)).status,404);
+  assert.deepEqual(await eligible(),[]);
+  assert.equal((await publicProduction(pendingReview,match)).status,404);
   assert.equal((await publicProduction(publicBase+'/projects?section=aid')).data.intakeOpen,false);
   const inspection=await publicProduction(ops+'/projects?q='+linkedId,{admin:prodAdmin});
   assert.equal(inspection.data.items[0].receiptCents,'50000');

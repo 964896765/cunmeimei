@@ -3,7 +3,7 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const tick=()=>new Promise(r=>setImmediate(r));
 function client({platform='ios',apiBaseUrl='http://127.0.0.1:3101'}={}){
  const store=new Map(),requests=[],routes=[],faults={};let pages=[{route:'pages/detail/index',options:{id:'public-id',secret:'never-persist'},data:{comment:'private draft'}}],api,broker,loginCalls=0;
- const wx={getDeviceInfo:()=>({platform}),getStorageSync:k=>store.get(k)||'',setStorageSync:(k,v)=>{if(faults.key===k)throw Error('storage unavailable');store.set(k,v);},removeStorageSync:k=>store.delete(k),nextTick:f=>f(),login:o=>{loginCalls++;o.success({code:'temporary-code'});},request:o=>requests.push(o),navigateTo:o=>{routes.push(o.url);pages.push({route:o.url.slice(1).split('?')[0]});},navigateBack:o=>{if(faults.navigation){o.fail?.({});return;}pages.pop();pages.at(-1)?.onShow?.();o.success?.();},switchTab:o=>{pages=[{route:o.url.slice(1)}];o.success?.();},redirectTo:o=>{if(faults.navigation){o.fail?.({});return;}pages[pages.length-1]={route:o.url.slice(1).split('?')[0]};o.success?.();}};
+ const wx={getDeviceInfo:()=>({platform}),getStorageSync:k=>store.get(k)||'',setStorageSync:(k,v)=>{if(faults.key===k)throw Error('storage unavailable');store.set(k,v);},removeStorageSync:k=>store.delete(k),nextTick:f=>f(),login:o=>{loginCalls++;o.success({code:'temporary-code'});},request:o=>requests.push(o),navigateTo:o=>{routes.push(o.url);faults.openFailed=o.fail;if(!faults.openNoop)pages.push({route:o.url.slice(1).split('?')[0]});},navigateBack:o=>{if(faults.backNoop){o.success?.();return;}if(faults.navigation){o.fail?.({});return;}pages.pop();pages.at(-1)?.onShow?.();o.success?.();},switchTab:o=>{pages=[{route:o.url.slice(1)}];o.success?.();},redirectTo:o=>{routes.push(o.url);if(faults.navigation){o.fail?.({});return;}pages[pages.length-1]={route:o.url.slice(1).split('?')[0]};o.success?.();}};
  const load=(file,requireFn)=>{const s={module:{exports:{}},wx,getCurrentPages:()=>pages,require:requireFn,setTimeout,Uint8Array,ArrayBuffer};vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../../miniprogram/utils/'+file+'.js'),'utf8'),s);return s.module.exports;};
  broker=load('auth-intent',()=>{});api=load('api',name=>name==='./auth-intent'?broker:{mode:'server',devLogin:false,devUser:'fixture-preview',apiBaseUrl});
  return {store,requests,routes,api,get broker(){return broker;},faults,cold(saved){pages=[{route:'pages/login/index'}];store.set('city_life_auth_intent_v1',saved);broker=load('auth-intent',()=>{});},get pages(){return pages;},get loginCalls(){return loginCalls;},answer(i,statusCode,data){requests[i].success({statusCode,data});},async accept(userId='owner-a'){const intent=broker.restore(),r=await api.completeLogin(intent.nonce,{consent:true});await broker.finish(intent.nonce,r);}};
@@ -44,6 +44,42 @@ test('login return signals onShow to preserve in-progress detail action, then cl
 });
 test('failed return navigation rejects both callers and allows an explicit cold retry without replaying the write',async()=>{
  const c=client(),p=c.api.request('POST','/mutation',{private:'must not dispatch'},true).catch(e=>e),intent=c.broker.restore();c.faults.navigation=true;const accepted=c.accept().catch(e=>e);await tick();c.answer(0,200,{userId:'owner-a',token:'realistic-session-token-0001'});assert.equal((await accepted).code,'AUTH_RETURN_FAILED');assert.equal((await p).code,'AUTH_RETURN_FAILED');assert.equal(c.requests.length,1);assert.equal(c.broker.restore(intent).route,'pages/detail/index');c.faults.navigation=false;const retry=c.accept();await tick();c.answer(1,200,{userId:'owner-a',token:'realistic-session-token-0002'});await retry;assert.equal(c.requests.length,2);assert.equal(c.pages.at(-1).route,'pages/detail/index');
+});
+test('a late login navigation failure neither reopens login nor interrupts a later attempt',async()=>{
+ const c=client(),p=c.api.login();
+ const lateFailure=c.faults.openFailed;
+ c.broker.restore();
+ lateFailure();
+ assert.equal(c.routes.length,1);
+ const accepted=c.accept();
+ await tick();c.answer(0,200,{userId:'owner-a',token:'realistic-session-token-0001'});
+ await accepted;await p;
+ lateFailure();
+ assert.equal(c.pages.at(-1).route,'pages/detail/index');
+ const next=c.api.login({force:true}).catch(e=>e);
+ lateFailure();
+ assert.equal(c.routes.length,2);
+ c.broker.cancel();
+ assert.equal((await next).code,'AUTH_CANCELLED');
+});
+test('an actual failure to open login still uses the redirect fallback',async()=>{
+ const c=client();
+ c.faults.openNoop=true;
+ const p=c.api.login().catch(e=>e);
+ c.faults.openFailed();
+ assert.equal(c.routes.length,2);
+ assert.equal(c.pages.at(-1).route,'pages/login/index');
+ c.broker.cancel();
+ assert.equal((await p).code,'AUTH_CANCELLED');
+});
+test('a navigation success without returning to the original page falls back to its saved URL',async()=>{
+ const c=client();c.pages[0].options={applicationId:'owned-application',noticeId:'owned-notice'};
+ c.faults.backNoop=true;
+ const p=c.api.login(),accepting=c.accept();
+ await tick();c.answer(0,200,{userId:'owner-a',token:'realistic-session-token-0001'});
+ await accepting;await p;
+ assert.equal(c.pages.at(-1).route,'pages/detail/index');
+ assert.equal(c.routes.at(-1),'/pages/detail/index?applicationId=owned-application&noticeId=owned-notice');
 });
 test('returning as another account refreshes the source page instead of preserving old private form state',async()=>{
  const c=client();c.store.set('city_life_user_id','owner-a');c.store.set('city_life_v2_auth_token','expired-session-token-0001');let preserved;c.pages[0].onShow=()=>{preserved=c.broker.isReturning('pages/detail/index');};const p=c.api.request('POST','/mutation',{},true).catch(e=>e);c.answer(0,401,{error:'SESSION_EXPIRED'});await tick();const accepted=c.accept('owner-b');await tick();c.answer(1,200,{userId:'owner-b',token:'realistic-session-token-0002'});await accepted;assert.equal((await p).code,'ACCOUNT_CHANGED');assert.equal(preserved,false);

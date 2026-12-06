@@ -7,6 +7,10 @@ const publicBusinesses=`
    SELECT s.id,s.title,s.district,s.price,'service'::text AS type,'service'::text AS kind,s.is_test,s.created_at,ARRAY(SELECT '/api/v1/media/'||i.id::text FROM content_images i WHERE i.id=ANY(s.image_ids) AND m.status='active' ORDER BY array_position(s.image_ids,i.id)) AS images,(m.status='active') IS TRUE AS publisher_verified,length(s.description)>30 AS complete FROM service_catalog s LEFT JOIN verified_merchants m ON m.id=s.merchant_id WHERE s.status='published' AND public_service_source_ok(s.id) AND (s.merchant_id IS NULL OR m.status='active')
    UNION ALL SELECT m.id,m.name,m.district,''::varchar,'merchant','merchant',m.is_test,m.created_at,ARRAY[]::text[],true,true FROM verified_merchants m WHERE merchant_subject_current(m.id)
 `;
+const sourceNames=`
+ SELECT id,'merchant'::text AS kind,name AS title,district FROM verified_merchants WHERE NOT is_test
+ UNION ALL
+ SELECT id,'service'::text AS kind,title,district FROM service_catalog WHERE NOT is_test`;
 const mapColumns=`item_id AS id,kind,city_code AS "cityCode",district_code AS "districtCode",
  latitude,longitude,precision,approved,verification_note AS "verificationNote",category_id AS "categoryId",
  updated_at AS "updatedAt",updated_at::text AS version`;
@@ -19,20 +23,46 @@ async function lockLocation(client,id,version){
  return current;
 }
 function attachGeoRepository(repo,pool){
- repo.adminMapTargets=async({q,kind,page})=>{
-  const {rows}=await pool.query(`WITH eligible AS (
-   SELECT c.id,c.title,c.kind,c.district FROM (${publicBusinesses}) c
-    JOIN service_regions r ON r.name=c.district AND r.enabled WHERE NOT c.is_test
+ const eligible=`
+  SELECT c.id,c.title,c.kind,c.district FROM (${publicBusinesses}) c
+  JOIN service_regions r ON r.name=c.district AND r.enabled WHERE NOT c.is_test`;
+ repo.adminMapOverview=async cityCode=>{
+  const {rows:[data]}=await pool.query(`
+   WITH eligible AS (${eligible}), registered AS (
+    SELECT l.kind,l.approved AND e.id IS NOT NULL AND l.city_code=$1 AS visible,
+     e.id IS NOT NULL AS eligible,l.latitude,l.longitude,e.title,l.item_id
+    FROM public_map_locations l LEFT JOIN eligible e ON l.item_id=e.id AND l.kind=e.kind
+   )
+   SELECT (SELECT count(*)::int FROM registered) AS total,
+    (SELECT count(*)::int FROM eligible e WHERE NOT EXISTS(SELECT 1 FROM public_map_locations l WHERE l.item_id=e.id)) AS awaiting,
+    (SELECT count(*)::int FROM registered WHERE visible) AS visible,
+    (SELECT count(*)::int FROM registered WHERE NOT eligible) AS detached,
+    (SELECT coalesce(jsonb_object_agg(kind,count),'{}'::jsonb) FROM (
+     SELECT kind,count(*)::int FROM registered WHERE visible GROUP BY kind) t) AS kinds,
+    (SELECT coalesce(jsonb_agg(visible_points),'[]'::jsonb) FROM (
+     SELECT item_id AS id,title,kind,latitude,longitude FROM registered WHERE visible ORDER BY item_id LIMIT 120) visible_points) AS points`,[cityCode]);
+  return {...data,points:data.points.map(point=>({...point,title:redact(point.title)}))};
+ };
+ repo.adminMapTargets=async({q,kind,page,status='',district=''})=>{
+  const {rows}=await pool.query(`WITH eligible AS (${eligible}), records AS (
+   SELECT COALESCE(e.id,l.item_id) AS id,COALESCE(e.title,s.title,'原内容已停止公开') AS title,
+    COALESCE(e.kind,l.kind) AS kind,COALESCE(e.district,s.district) AS district,
+    e.id IS NOT NULL AS eligible,l.approved,l.updated_at AS "updatedAt",
+    CASE WHEN e.id IS NULL THEN 'detached' WHEN l.approved THEN 'published'
+     WHEN l.approved IS FALSE THEN 'withdrawn' ELSE 'awaiting' END AS status
+   FROM eligible e FULL JOIN public_map_locations l ON l.item_id=e.id AND l.kind=e.kind
+   LEFT JOIN (${sourceNames}) s ON s.id=l.item_id AND s.kind=l.kind
   )
-  SELECT COALESCE(e.id,l.item_id) AS id, COALESCE(e.title,'原内容已停止公开') AS title,
-   COALESCE(e.kind,l.kind) AS kind,e.district,e.id IS NOT NULL AS eligible,l.approved
-  FROM eligible e FULL JOIN public_map_locations l ON l.item_id=e.id
-  WHERE ($1='' OR COALESCE(e.kind,l.kind)=$1) AND
-   CASE WHEN $2::uuid IS NOT NULL THEN COALESCE(e.id,l.item_id)=$2
-        ELSE ($3='%%' OR e.title ILIKE $3) END
-  ORDER BY COALESCE(e.title,''),COALESCE(e.id,l.item_id) LIMIT 21 OFFSET $4`,
-   [kind,uuid(q)?q:null,literalSearchPattern(q),(page-1)*20]);
+  SELECT * FROM records
+  WHERE ($1='' OR kind=$1) AND ($4='' OR status=$4) AND ($5='' OR district=$5)
+   AND CASE WHEN $2::uuid IS NOT NULL THEN id=$2 ELSE title ILIKE $3 END
+  ORDER BY title,id LIMIT 21 OFFSET $6`,
+   [kind,uuid(q)?q:null,literalSearchPattern(q),status,district,(page-1)*20]);
   return {items:rows.slice(0,20).map(row=>({...row,title:redact(row.title)})),hasMore:rows.length>20};
+ };
+ repo.adminMapSource=async(id,kind)=>{
+  const {rows:[row]}=await pool.query(`SELECT title,district FROM (${sourceNames}) s WHERE id=$1 AND kind=$2`,[id,kind]);
+  return row?{...row,title:redact(row.title)}:null;
  };
  repo.adminMapLocation=async id=>{
   const {rows}=await pool.query('SELECT '+mapColumns+' FROM public_map_locations WHERE item_id=$1',[id]);

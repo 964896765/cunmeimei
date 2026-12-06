@@ -13,6 +13,8 @@ test('business progress and linked booking enforce ownership, mutual decisions, 
   const act=(uid,row,action,extra={})=>repo.actBusinessCase(uid,row.id,{action,revision:row.revision,body:'隔离边界测试，已核对原始业务记录',clientKey:'act_'+ticket(),...extra});
   await t.test('only both parties access source, case and private history; old resident kind is preserved',async()=>{
    const s=await contact(),row=await make(s);assert.equal(row.kind,'exchange');assert.equal(await repo.ownBusinessCase(other,row.id),null);await assert.rejects(()=>repo.businessCaseForSource(other,'contact',s.contact),e=>e.code==='NOT_FOUND');await assert.rejects(()=>act(other,row,'note'),e=>e.code==='NOT_FOUND');
+   for(const uid of [owner,reader])assert.equal((await repo.contactRequests(uid,{id:s.contact}))[0].businessCaseId,row.id);
+   assert.equal((await repo.contactRequests(other,{id:s.contact})).length,0);
    await act(owner,row,'note');const exported=await repo.exportOwnData(reader,'business_case_events');assert.ok(exported.items.every(x=>x.action!=='note'));const own=(await repo.exportOwnData(reader,'business_cases')).items.find(x=>x.id===row.id);assert.ok(!('request'in own.snapshot)&&!('acceptedResponse'in own.snapshot));await assert.rejects(()=>pool.query('DELETE FROM business_case_events WHERE case_id=$1',[row.id]),e=>e.code==='23514');
   });
   await t.test('self confirmation, stale revision, reused key and double feedback cannot change outcomes',async()=>{

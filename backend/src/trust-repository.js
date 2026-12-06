@@ -27,7 +27,13 @@ async function guard(c,uid,action,value={},options={}){
  }
  return {risk,newUser:new Date(account.created_at).valueOf()>Date.now()-7*86400e3,localTest:local};
 }
-async function audit(c,uid,action,reason,role){const r=(await c.query('INSERT INTO trust_actions(user_id,action,reason,actor_role) VALUES($1,$2,$3,$4) RETURNING id',[uid,action,reason,role])).rows[0];await c.query('INSERT INTO admin_audit_events(action,target_type,target_id,notes) VALUES($1,$2,$3,$4)',[action,'account',uid,role+': '+reason]);return r.id;}
+async function audit(c,uid,action,reason,role,adminAccountId=null){
+ const {rows:[record]}=await c.query('INSERT INTO trust_actions(user_id,action,reason,actor_role,admin_account_id) VALUES($1,$2,$3,$4,$5) RETURNING id',
+  [uid,action,reason,role,adminAccountId]);
+ await c.query('INSERT INTO admin_audit_events(action,target_type,target_id,notes,admin_account_id) VALUES($1,$2,$3,$4,$5)',
+  [action,'account',uid,role+': '+reason,adminAccountId]);
+ return record.id;
+}
 function attachTrustRepository(repo,pool){require('./trust-pagination').attachTrustPagination(repo,pool);
  repo.qualificationFor=async(uid,scope)=>(await pool.query('SELECT id,user_id AS "userId",scope,status,revision,valid_until AS "validUntil" FROM qualification_checks WHERE user_id=$1 AND scope=$2',[uid,scope])).rows[0]||null;
  const tx=async fn=>{const c=await pool.connect();try{await c.query('BEGIN');const result=await fn(c);await c.query('COMMIT');return result;}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}};
@@ -103,9 +109,94 @@ function attachTrustRepository(repo,pool){require('./trust-pagination').attachTr
   await c.query('UPDATE publication_contact_settings SET public_phone=false,phone_revision=NULL,consent_at=NULL WHERE publication_id IN (SELECT id FROM publications WHERE user_id=$1)',[uid]);
  });
  repo.qualify=(uid,v,role)=>tx(async c=>{if(!hasRole(role,'verifier'))fail(403,'VERIFIER_REQUIRED','需要资质核验权限');await c.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE',[uid]);if(v.manuallyVerified!==true)fail(400,'VERIFICATION_CONFIRMATION_REQUIRED','必须完成材料核查');let publicationRevision=null;if(v.scope.startsWith('publication:')){const p=(await c.query('SELECT revision FROM publications WHERE id=$1 AND user_id=$2 FOR SHARE',[v.scope.slice(12),uid])).rows[0];if(!p)fail(400,'QUALIFICATION_SCOPE_MISMATCH','材料核验必须绑定该账号的对应信息');publicationRevision=p.revision;}const old=(await c.query('SELECT revision FROM qualification_checks WHERE user_id=$1 AND scope=$2',[uid,v.scope])).rows[0];if((old?.revision||0)!==v.revision)fail(409,'QUALIFICATION_CHANGED','材料核验状态已变化');await c.query("INSERT INTO qualification_checks(user_id,scope,reference,status,valid_until,publication_revision) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(user_id,scope) DO UPDATE SET reference=$3,status=$4,valid_until=$5,publication_revision=$6,revision=qualification_checks.revision+1",[uid,v.scope,policy.reference(v.reference),v.status,policy.future(v.validUntil),publicationRevision]);await audit(c,uid,'qualification_'+v.status,policy.note(v.reason),role);});
- repo.changeRisk=(uid,v,role)=>tx(async c=>{await c.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE',[uid]);const old=(await c.query('SELECT revision FROM account_trust WHERE user_id=$1',[uid])).rows[0];if((old?.revision||0)!==v.revision)fail(409,'TRUST_CHANGED','状态已更新');const until=v.level==='normal'?null:policy.future(v.until,90);if(v.level==='severe'&&v.confirmed!==true)fail(400,'HUMAN_REVIEW_REQUIRED','严重处置须人工核实');await c.query('INSERT INTO account_trust(user_id,risk_level,risk_until,restrict_publish,restrict_contact) VALUES($1,$2,$3,$4,$5) ON CONFLICT(user_id) DO UPDATE SET risk_level=$2,risk_until=$3,restrict_publish=$4,restrict_contact=$5,revision=account_trust.revision+1,updated_at=now()',[uid,v.level,until,v.level==='severe'&&v.restrictPublish===true,v.level==='severe'&&v.restrictContact===true]);const id=await audit(c,uid,'risk_'+v.level,policy.note(v.reason),role);await c.query('UPDATE account_trust SET last_risk_action=$2 WHERE user_id=$1',[uid,id]);if(v.level==='severe'&&v.removePublished===true)await c.query("UPDATE publications SET status='closed' WHERE user_id=$1 AND status='published'",[uid]);return {id};});
- repo.appeal=(uid,actionId,reason)=>tx(async c=>{if(!(await c.query("SELECT 1 FROM trust_actions WHERE id=$1 AND user_id=$2 AND action IN ('risk_severe','risk_suspicious','identity_revoked','qualification_revoked')",[actionId,uid])).rows.length)fail(404,'ACTION_UNAVAILABLE','处置记录不属于当前账号');return (await c.query("INSERT INTO trust_appeals(user_id,action_id,reason) VALUES($1,$2,$3) ON CONFLICT(user_id,action_id) WHERE status='pending' DO UPDATE SET reason=EXCLUDED.reason RETURNING id,status",[uid,actionId,policy.note(reason)])).rows[0];});
- repo.reviewAppeal=(id,v,role)=>tx(async c=>{const a=(await c.query('SELECT user_id,action_id FROM trust_appeals WHERE id=$1',[id])).rows[0];if(!a)fail(404,'NOT_FOUND','申诉不存在');await c.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE',[a.user_id]);const r=await c.query("UPDATE trust_appeals SET status=$2,response=$3,revision=revision+1 WHERE id=$1 AND revision=$4 AND status='pending' RETURNING user_id",[id,v.status,policy.note(v.response),v.revision]);if(!r.rowCount)fail(409,'APPEAL_CHANGED','申诉状态已变化');if(v.status==='accepted')await c.query("UPDATE account_trust SET risk_level='normal',risk_until=NULL,restrict_publish=false,restrict_contact=false,revision=revision+1 WHERE user_id=$1 AND last_risk_action=$2",[a.user_id,a.action_id]);await audit(c,a.user_id,'appeal_'+v.status,policy.note(v.response),role);});
+ repo.changeRisk=(uid,v,role,accountId=null)=>tx(async c=>{
+  const {rows:[account]}=await c.query('SELECT status FROM app_users WHERE id=$1 FOR NO KEY UPDATE',[uid]);
+  if(!account)fail(404,'NOT_FOUND','该用户不存在');
+  if(account.status==='closed')fail(409,'ACCOUNT_CLOSED','账号已注销，处置记录仅可查阅');
+  const {rows:[old]}=await c.query('SELECT revision FROM account_trust WHERE user_id=$1',[uid]);
+  if((old?.revision||0)!==v.revision)fail(409,'TRUST_CHANGED','状态已更新');
+  const severe=v.level==='severe',until=v.level==='normal'?null:policy.future(v.until,90);
+  if(severe&&v.confirmed!==true)fail(400,'HUMAN_REVIEW_REQUIRED','严重处置须人工核实');
+  const reason=policy.note(v.reason);
+  const effect={until,restrictPublish:severe&&v.restrictPublish===true,restrictContact:severe&&v.restrictContact===true,
+   publicationsClosed:0,industryApplicationsEnded:0,industryConversationsEnded:0};
+  await c.query(`INSERT INTO account_trust(user_id,risk_level,risk_until,restrict_publish,restrict_contact)
+   VALUES($1,$2,$3,$4,$5) ON CONFLICT(user_id) DO UPDATE
+   SET risk_level=$2,risk_until=$3,restrict_publish=$4,restrict_contact=$5,revision=account_trust.revision+1,updated_at=now()`,
+   [uid,v.level,until,effect.restrictPublish,effect.restrictContact]);
+  const id=await audit(c,uid,'risk_'+v.level,reason,role,accountId);
+  await c.query('UPDATE account_trust SET last_risk_action=$2 WHERE user_id=$1',[uid,id]);
+  if(severe&&v.removePublished===true){
+   const removalNote='平台因账号处置停止展示，可在站内消息查看处置及申诉。';
+   const entries=(await c.query(`SELECT e.id,e.user_id FROM industry_entries e JOIN publications p ON p.id=e.id
+    WHERE e.user_id=$1 AND p.user_id=$1 AND (e.status='published' OR p.status='published')
+    ORDER BY e.id FOR UPDATE OF e`,[uid])).rows;
+   for(const entry of entries){
+    const result=await require('./industry').removeReportedIndustry(c,entry,removalNote);
+    effect.industryApplicationsEnded+=result.applicationsEnded;
+    effect.industryConversationsEnded+=result.conversationsEnded;
+   }
+   const ordinary=await c.query(`UPDATE publications p SET status='closed',moderation_reason=$2,
+    reviewed_at=now(),updated_at=now(),revision=revision+1 WHERE p.user_id=$1 AND p.status='published'
+    AND NOT EXISTS(SELECT 1 FROM industry_entries e WHERE e.id=p.id)`,[uid,removalNote]);
+   effect.publicationsClosed=ordinary.rowCount+entries.length;
+  }
+  await c.query('UPDATE trust_actions SET risk_effect=$2 WHERE id=$1',[id,effect]);
+  await c.query(`INSERT INTO user_notifications(user_id,title,body,target_kind,target_id)
+   VALUES($1,$2,'可查看处置原因、实际影响及适用的申诉入口。','trust-action',$3)`,
+   [uid,v.level==='normal'?'账号行为限制已更新':'账号处置结果',id]);
+  return {id,effect};
+ });
+ repo.ownTrustAction=async(uid,id)=>{
+  const {rows:[item]}=await pool.query(`SELECT a.id,a.action,a.reason,a.created_at AS "createdAt",a.risk_effect AS effect,
+   coalesce(a.id=t.last_risk_action AND t.risk_until>now(),false) AS active,
+   CASE WHEN t.risk_until>now() THEN jsonb_build_object('publish',t.restrict_publish,'contact',t.restrict_contact,'until',t.risk_until)
+    END AS "currentRestriction",
+   appeal.id AS "appealId",appeal.status AS "appealStatus"
+   FROM trust_actions a LEFT JOIN account_trust t ON t.user_id=a.user_id
+   LEFT JOIN LATERAL(SELECT id,status FROM trust_appeals WHERE user_id=a.user_id AND action_id=a.id
+    ORDER BY (status='pending') DESC,created_at DESC,id DESC LIMIT 1) appeal ON true
+   WHERE a.user_id=$1 AND a.id=$2 AND a.action IN ('risk_normal','risk_severe','risk_suspicious','identity_revoked','qualification_revoked')`,[uid,id]);
+  if(!item)fail(404,'NOT_FOUND','未找到该账号的处置记录');
+  return {...item,reason:policy.redact(item.reason)};
+ };
+ repo.appeal=(uid,actionId,reason)=>tx(async c=>{if(!(await c.query("SELECT 1 FROM trust_actions WHERE id=$1 AND user_id=$2 AND action IN ('risk_severe','risk_suspicious','identity_revoked','qualification_revoked')",[actionId,uid])).rows.length)fail(404,'ACTION_UNAVAILABLE','处置记录不属于当前账号');return (await c.query("INSERT INTO trust_appeals(user_id,action_id,reason) VALUES($1,$2,$3) ON CONFLICT(user_id,action_id) WHERE status='pending' DO UPDATE SET reason=EXCLUDED.reason, revision=trust_appeals.revision+CASE WHEN trust_appeals.reason<>EXCLUDED.reason THEN 1 ELSE 0 END RETURNING id,status",[uid,actionId,policy.note(reason)])).rows[0];});
+ repo.ownAppealDetail=async(uid,id)=>{
+  const {reviewer,_cursorTime,...item}=await repo.accountAppealDetail(uid,id);
+  return item;
+ };
+ repo.reviewAppeal=(id,v,role,accountId=null)=>tx(async c=>{
+  const {rows:[a]}=await c.query(`SELECT r.user_id,r.action_id,original.action FROM trust_appeals r
+   JOIN trust_actions original ON original.id=r.action_id AND original.user_id=r.user_id WHERE r.id=$1`,[id]);
+  if(!a)fail(404,'NOT_FOUND','申诉不存在');
+  const {rows:[account]}=await c.query('SELECT status FROM app_users WHERE id=$1 FOR NO KEY UPDATE',[a.user_id]);
+  const response=policy.note(v.response);
+  const r=await c.query(`UPDATE trust_appeals SET status=$2,response=$3,revision=revision+1
+   WHERE id=$1 AND revision=$4 AND status='pending' RETURNING user_id`,[id,v.status,response,v.revision]);
+  if(!r.rowCount)fail(409,'APPEAL_CHANGED','申诉状态已变化');
+  let effect='upheld';
+  if(v.status==='accepted'){
+   if(!['risk_severe','risk_suspicious'].includes(a.action))effect='reverification_required';
+   else {
+    const {rows:[state]}=await c.query(`SELECT last_risk_action,risk_until>now() AS active
+     FROM account_trust WHERE user_id=$1`,[a.user_id]);
+    effect='already_ended';
+    if(account?.status==='active'&&state?.active){
+     if(state.last_risk_action===a.action_id){
+      await c.query(`UPDATE account_trust SET risk_level='normal',risk_until=NULL,
+       restrict_publish=false,restrict_contact=false,revision=revision+1,updated_at=now() WHERE user_id=$1`,[a.user_id]);
+      effect='lifted';
+     }else effect='different_action';
+    }
+   }
+  }
+  const reviewId=await audit(c,a.user_id,'appeal_'+v.status,response,role,accountId);
+  await c.query('UPDATE trust_appeals SET review_action_id=$2,review_effect=$3 WHERE id=$1',[id,reviewId,effect]);
+  await c.query(`INSERT INTO user_notifications(user_id,title,body,target_kind,target_id)
+   VALUES($1,'处置申诉已复核',$2,'trust-appeal',$3)`,
+   [a.user_id,v.status==='accepted'?'申诉已获支持，请查看复核结果和实际影响。':'申诉未获支持，请查看复核结果。',id]);
+  return {effect};
+ });
  repo.trustDashboard=async()=>({users:(await pool.query(`SELECT u.id,u.display_name AS name,'unavailable' AS "identityStatus",EXISTS(SELECT 1 FROM app_identities i WHERE i.user_id=u.id AND i.provider='wechat_miniapp') AS "wechatLinked",ph.verified_until>now() AS "phoneVerified",t.revision,ph.masked_number AS "maskedPhone",t.risk_level AS "riskLevel",t.risk_until AS "riskUntil",t.restrict_publish AS "restrictPublish",t.restrict_contact AS "restrictContact" FROM app_users u LEFT JOIN account_trust t ON t.user_id=u.id LEFT JOIN verified_phones ph ON ph.user_id=u.id ORDER BY u.created_at DESC LIMIT 100`)).rows,qualifications:(await pool.query('SELECT id,user_id AS "userId",scope,status,revision,valid_until AS "validUntil" FROM qualification_checks ORDER BY created_at DESC LIMIT 100')).rows,risks:(await pool.query(`SELECT id,user_id AS "userId",target_type AS "targetType",target_id AS "targetId",signals,status FROM risk_cases WHERE status='pending' ORDER BY created_at DESC LIMIT 100`)).rows,appeals:(await pool.query(`SELECT id,user_id AS "userId",reason,status,revision FROM trust_appeals WHERE status='pending' ORDER BY created_at LIMIT 100`)).rows,audit:(await pool.query('SELECT id,user_id AS "userId",action,actor_role AS "actorRole",reason,created_at AS "createdAt" FROM trust_actions ORDER BY created_at DESC LIMIT 100')).rows});
  repo.recordContentChecks=(id,v,role)=>pool.query('INSERT INTO admin_audit_events(action,target_type,target_id,notes) VALUES($1,$2,$3,$4)',['content_checks_confirmed','publication',id,JSON.stringify({textReviewed:v.textReviewed===true,imagesReviewed:v.imagesReviewed===true,role})]);
  repo.isLocalTestUser=async uid=>!!repo.trustOptions.allowLocalTest&&!!(await pool.query("SELECT 1 FROM app_identities WHERE user_id=$1 AND provider='dev_local' AND NOT EXISTS(SELECT 1 FROM app_identities WHERE user_id=$1 AND provider='wechat_miniapp')",[uid])).rows.length;
@@ -113,7 +204,30 @@ function attachTrustRepository(repo,pool){require('./trust-pagination').attachTr
  repo.maskMerchantQueue=async(items,role)=>hasRole(role,'verifier')?items:items.map(({registrationCode,licenseHolder,evidenceReference,licenseFileId,...safe})=>({...safe,evidenceRestricted:true}));
  repo.assertContentReview=async(id,v)=>{const p=(await pool.query('SELECT user_id,type,attributes,image_ids,revision FROM publications WHERE id=$1',[id])).rows[0];if(!p)return;require('./publication-records').assertReview(require('./publication-records').reviewRule(p),v);const g=await repo.assertTrust(p.user_id,'publish',{type:p.type,attributes:p.attributes});if(!g.localTest&&(!Number.isInteger(v.expectedRevision)||v.expectedRevision!==p.revision))fail(409,'STALE_REVIEW','信息已修改或缺少当前版本，请重新读取并审核');if(!g.localTest&&p.type==='housing'&&!(await pool.query("SELECT 1 FROM qualification_checks WHERE user_id=$1 AND scope=$2 AND status='verified' AND valid_until>now() AND publication_revision=$3",[p.user_id,'publication:'+id,p.revision])).rows.length)fail(403,'PROPERTY_EVIDENCE_REQUIRED','本条房源必须单独完成材料核验，不能继承账号发布资格');if(!g.localTest&&(v.textReviewed!==true||p.image_ids.length&&v.imagesReviewed!==true))fail(400,'CONTENT_CHECK_REQUIRED','必须实际完成文字、图片及业务材料的人工审核');};
  repo.riskEvidence=(id,role)=>tx(async c=>{const r=(await c.query('SELECT target_type,target_id FROM risk_cases WHERE id=$1',[id])).rows[0];if(!r)fail(404,'NOT_FOUND','风险记录不存在');await c.query('INSERT INTO admin_audit_events(action,target_type,target_id,notes) VALUES($1,$2,$3,$4)',['risk_evidence_read','risk',id,role]);if(r.target_type==='message')return (await c.query('SELECT body,status FROM contact_messages WHERE id=$1',[r.target_id])).rows[0]||{};if(r.target_type==='publication')return (await c.query('SELECT title,description AS body,image_ids AS "imageIds" FROM publications WHERE id=$1',[r.target_id])).rows[0]||{};return {};});
- repo.resolveRisk=(id,reason,role,release=false)=>tx(async c=>{const r=await c.query("UPDATE risk_cases SET status='resolved',resolution=$2 WHERE id=$1 AND status='pending' RETURNING user_id,target_type,target_id",[id,policy.note(reason)]);if(!r.rowCount)fail(409,'RISK_CHANGED','风险记录已处理');if(release&&r.rows[0].target_type==='message'){const x=r.rows[0];await guard(c,x.user_id,'contact',{},repo.trustOptions);await c.query("UPDATE contact_messages m SET status='visible' FROM contact_requests c WHERE m.id=$1 AND m.contact_id=c.id AND c.status='accepted' AND c.ended_at IS NULL AND m.status='held' AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.user_id=c.owner_id AND b.blocked_user_id=c.requester_id) OR (b.user_id=c.requester_id AND b.blocked_user_id=c.owner_id))",[x.target_id]);}await audit(c,r.rows[0].user_id,'risk_case_reviewed',policy.note(reason),role);});
+ repo.resolveRisk=(id,reason,role,release=false,adminAccountId=null)=>tx(async c=>{
+  const note=policy.note(reason);
+  const {rows:[risk]}=await c.query("UPDATE risk_cases SET status='resolved',resolution=$2 WHERE id=$1 AND status='pending' RETURNING user_id,target_type,target_id",[id,note]);
+  if(!risk)fail(409,'RISK_CHANGED','风险记录已处理');
+  if(release){
+   if(risk.target_type!=='message')fail(400,'INVALID_REVIEW','仅可放行暂缓的站内消息');
+   await guard(c,risk.user_id,'contact',{},repo.trustOptions);
+   // Serialize with blocking and closure before checking the recipient and conversation state.
+   await c.query(`SELECT r.id FROM contact_requests r JOIN contact_messages m ON m.contact_id=r.id
+    WHERE m.id=$1 FOR UPDATE OF r`,[risk.target_id]);
+   const {rows:[message]}=await c.query(`UPDATE contact_messages m SET status='visible'
+    FROM contact_requests r WHERE m.id=$1 AND m.sender_id=$2 AND m.contact_id=r.id
+     AND r.status='accepted' AND r.ended_at IS NULL AND m.status='held'
+     AND NOT EXISTS(SELECT 1 FROM user_blocks b
+      WHERE (b.user_id=r.owner_id AND b.blocked_user_id=r.requester_id)
+       OR (b.user_id=r.requester_id AND b.blocked_user_id=r.owner_id))
+    RETURNING r.id,CASE WHEN m.sender_id=r.owner_id THEN r.requester_id ELSE r.owner_id END AS recipient`,
+   [risk.target_id,risk.user_id]);
+   if(!message)fail(409,'CHAT_RELEASE_UNAVAILABLE','消息或会话已变化，请核对后记录复核结果');
+   await c.query(`INSERT INTO user_notifications(user_id,title,body,target_kind,target_id)
+    VALUES($1,'收到站内消息','收到一条站内消息，请查看会话。','contact',$2)`,[message.recipient,message.id]);
+  }
+  await audit(c,risk.user_id,release?'risk_message_released':'risk_case_reviewed',note,role,adminAccountId);
+ });
  repo.publicTrust=async(item)=>{
   if(!item)return item;const row=(await pool.query(`SELECT p.user_id,p.revision,p.status,p.title,p.description,p.price,p.district,s.public_phone,s.allow_messages,s.phone_revision,ph.revision AS current_phone_revision,ph.verified_until,t.identity_status,t.identity_until,u.display_name, $2::boolean AND ${conflictingPhone('ph')} AS phone_conflict FROM publications p JOIN app_users u ON u.id=p.user_id LEFT JOIN publication_contact_settings s ON s.publication_id=p.id LEFT JOIN verified_phones ph ON ph.user_id=p.user_id LEFT JOIN account_trust t ON t.user_id=p.user_id WHERE p.id=$1`,[item.id,repo.trustOptions.production===true])).rows[0];if(!row)return item;
   const phoneVerified=!!row.verified_until&&!row.phone_conflict&&new Date(row.verified_until)>new Date();

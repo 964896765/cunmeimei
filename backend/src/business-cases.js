@@ -8,9 +8,33 @@ function schedule(value){if(typeof value!=='string'||!/(?:Z|[+-]\d{2}:\d{2})$/.t
 async function accounts(c,ids){for(const id of [...new Set(ids)].sort()){if(!(await c.query("SELECT 1 FROM app_users WHERE id=$1 AND status='active' FOR NO KEY UPDATE",[id])).rows.length)fail('ACCOUNT_INACTIVE','相关账号已关闭或受限',403);}}
 const notify=(c,uid,id,title)=>c.query("INSERT INTO user_notifications(user_id,title,body,target_kind,target_id) VALUES($1,$3,'请查看本人业务进度，核对后再操作。','businesscase',$2)",[uid,id,title]);
 async function notifyBoth(c,row,title){for(const uid of [row.owner_id,row.applicant_id])await notify(c,uid,row.id,title);}
-async function event(c,row,uid,action,v,body,detail={}){key(v.clientKey);return (await c.query('INSERT INTO business_case_events(case_id,actor_id,actor_scope,action,client_key,request_hash,body,detail) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *',[row.id,uid,uid?'user:'+uid:'operator',action,v.clientKey,digest([row.id,action,v]),body,detail])).rows[0];}
-async function replay(c,uid,id,action,v){key(v.clientKey);const old=(await c.query('SELECT * FROM business_case_events WHERE actor_scope=$1 AND client_key=$2',[uid?'user:'+uid:'operator',v.clientKey])).rows[0];if(!old)return false;if(old.case_id!==id||old.request_hash!==digest([id,action,v]))fail('REQUEST_KEY_REUSED','操作编号已用于不同内容');return true;}
-async function finishBooking(c,row,outcome){if(row.source_kind!=='booking')return;const booking=(await c.query('SELECT status FROM booking_requests WHERE id=$1 FOR UPDATE',[row.booking_id])).rows[0];if(!booking)fail('CASE_BOOKING_CHANGED','原预约记录不存在');if(booking.status==='confirmed'){await c.query('UPDATE booking_requests SET status=$2,updated_at=now() WHERE id=$1',[row.booking_id,outcome]);await c.query("INSERT INTO admin_audit_events(action,target_type,target_id,notes) VALUES('business_case_booking_sync','booking',$1,$2)",[row.booking_id,'双方业务记录 '+row.id+' 已确认：'+outcome]);}else if(!['completed','cancelled'].includes(booking.status))fail('CASE_BOOKING_CHANGED','原预约已变化，请核对原记录');}
+async function event(c,row,uid,action,v,body,detail={},accountId=null){
+ key(v.clientKey);
+ return (await c.query(`INSERT INTO business_case_events(case_id,actor_id,actor_scope,action,client_key,request_hash,body,detail,admin_account_id)
+  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+  [row.id,uid,uid?'user:'+uid:'operator',action,v.clientKey,digest([row.id,action,v]),body,detail,accountId])).rows[0];
+}
+async function replay(c,uid,id,action,v,accountId=null){
+ key(v.clientKey);
+ const old=(await c.query('SELECT * FROM business_case_events WHERE actor_scope=$1 AND client_key=$2',[uid?'user:'+uid:'operator',v.clientKey])).rows[0];
+ if(!old)return false;
+ if(old.case_id!==id||old.request_hash!==digest([id,action,v])||old.admin_account_id&&old.admin_account_id!==accountId)
+  fail('REQUEST_KEY_REUSED','操作编号已用于其他处理');
+ return true;
+}
+const outcomesFor=bookingStatus=>bookingStatus==='confirmed'?['completed','cancelled']:
+ ['completed','cancelled'].includes(bookingStatus)?[bookingStatus]:[];
+async function finishBooking(c,row,outcome,accountId=null){
+ if(row.source_kind!=='booking')return;
+ const booking=(await c.query('SELECT status FROM booking_requests WHERE id=$1 FOR UPDATE',[row.booking_id])).rows[0];
+ if(!outcomesFor(booking?.status).includes(outcome))
+  fail('CASE_BOOKING_CHANGED','原预约状态与本次结论不一致，请核对原单并重新读取业务进度');
+ if(booking.status===outcome)return;
+ await c.query('UPDATE booking_requests SET status=$2,updated_at=now() WHERE id=$1',[row.booking_id,outcome]);
+ await c.query(`INSERT INTO admin_audit_events(action,target_type,target_id,notes,admin_account_id)
+  VALUES('business_case_booking_sync','booking',$1,$2,$3)`,
+  [row.booking_id,'双方业务记录 '+row.id+' 已确认：'+outcome,accountId]);
+}
 async function finishContact(c,row,outcome){if(row.source_kind!=='contact')return;await c.query('UPDATE contact_requests SET ended_at=coalesce(ended_at,now()),updated_at=now() WHERE id=$1',[row.source_id]);await c.query("UPDATE industry_responses SET status='ended',response=$2,revision=revision+1 WHERE id=$1 AND status='accepted'",[row.source_id,outcome==='completed'?'双方业务进度已确认完成，原始申请与处理记录保留':'双方已确认取消，原始申请与处理记录保留']);}
 async function source(c,kind,id,uid){
  if(kind==='contact'){
@@ -42,7 +66,9 @@ function attachBusinessCases(repo,pool){
   await event(c,row,uid,'created',v,'已核对原始记录，建立双方私密业务进度',{sourceKind:v.sourceKind,sourceId:v.sourceId});await notifyBoth(c,row,'双方业务进度已建立');return row;
  });
  repo.businessCases=async(uid,offset=0,filter='all')=>{if(!['all','active','closed','disputed'].includes(filter))fail('CASE_FILTER_INVALID','业务进度筛选无效',400);return (await pool.query(`SELECT b.*,b.owner_id=$1 AS is_owner FROM business_cases b WHERE (b.owner_id=$1 OR b.applicant_id=$1) AND ($3='all' OR $3='active' AND b.status NOT IN ('completed','cancelled','resolved') OR $3='closed' AND b.status IN ('completed','cancelled','resolved') OR $3='disputed' AND b.status='disputed') ORDER BY b.updated_at DESC,b.id DESC LIMIT 21 OFFSET $2`,[uid,offset,filter])).rows;};
- repo.ownBusinessCase=async(uid,id)=>{const row=(await pool.query('SELECT *,owner_id=$2 AS is_owner FROM business_cases WHERE id=$1 AND (owner_id=$2 OR applicant_id=$2)',[id,uid])).rows[0];if(!row)return null;const events=(await pool.query('SELECT id,actor_id=$2 AS mine,action,body,detail,created_at FROM business_case_events WHERE case_id=$1 ORDER BY created_at,id',[id,uid])).rows;return {...row,events};};
+ repo.ownBusinessCase=async(uid,id)=>{const row=(await pool.query(`SELECT b.*,b.owner_id=$2 AS is_owner,r.status AS "bookingStatus"
+  FROM business_cases b LEFT JOIN booking_requests r ON r.id=b.booking_id
+  WHERE b.id=$1 AND (b.owner_id=$2 OR b.applicant_id=$2)`,[id,uid])).rows[0];if(!row)return null;const events=(await pool.query('SELECT id,actor_id=$2 AS mine,action,body,detail,created_at FROM business_case_events WHERE case_id=$1 ORDER BY created_at,id',[id,uid])).rows;return {...row,events};};
  repo.actBusinessCase=(uid,id,v)=>transaction(pool,async c=>{
   const row=(await c.query('SELECT * FROM business_cases WHERE id=$1 AND (owner_id=$2 OR applicant_id=$2) FOR UPDATE',[id,uid])).rows[0];if(!row)fail('NOT_FOUND','本人业务记录不存在',404);await accounts(c,[uid]);const action=v.action;
   if(await replay(c,uid,id,action,v))return {...row,replayed:true};if(!Number.isSafeInteger(v.revision)||v.revision!==row.revision)fail('CASE_CHANGED','业务状态已变化，请重新读取后核对');
@@ -79,8 +105,48 @@ function attachBusinessCases(repo,pool){
   const changed=(await c.query('UPDATE business_cases SET status=$2,scheduled_at=$3,proposed_at=$4,proposed_by=$5,requested_by=$6,previous_status=$7,revision=revision+1,updated_at=now() WHERE id=$1 RETURNING *',[id,next.status,next.scheduled_at,next.proposed_at,next.proposed_by,next.requested_by,next.previous_status])).rows[0];await event(c,row,uid,action,v,body,detail);await notifyBoth(c,row,'双方业务进度有更新');return changed;
  });
  repo.businessCaseDisputes=async(offset=0)=>(await pool.query("SELECT * FROM business_cases WHERE status='disputed' ORDER BY updated_at,id LIMIT 21 OFFSET $1",[offset])).rows;
- repo.adminBusinessCase=async id=>{const row=(await pool.query('SELECT * FROM business_cases WHERE id=$1',[id])).rows[0];if(!row)return null;return {...row,events:(await pool.query('SELECT id,action,body,detail,created_at FROM business_case_events WHERE case_id=$1 ORDER BY created_at,id',[id])).rows};};
- repo.resolveBusinessCase=(id,v,actor)=>transaction(pool,async c=>{if(!hasRole(actor,'operator'))fail('OPERATOR_REQUIRED','需要运营处理角色',403);const row=(await c.query('SELECT * FROM business_cases WHERE id=$1 FOR UPDATE',[id])).rows[0];if(!row)fail('NOT_FOUND','争议记录不存在',404);if(await replay(c,null,id,'resolve_dispute',v))return {...row,replayed:true};if(v.confirmed!==true||!['completed','cancelled'].includes(v.outcome)||row.status!=='disputed'||row.revision!==v.revision)fail('CASE_REVIEW_INVALID','请核对双方原始记录、证据和当前版本');const body=note(v.body);await finishBooking(c,row,v.outcome);await finishContact(c,row,v.outcome);const changed=(await c.query("UPDATE business_cases SET status='resolved',resolution_outcome=$2,resolution=$3,requested_by=NULL,proposed_at=NULL,proposed_by=NULL,revision=revision+1,updated_at=now() WHERE id=$1 RETURNING *",[id,v.outcome,body])).rows[0];await event(c,row,null,'resolve_dispute',v,body,{outcome:v.outcome});await c.query("INSERT INTO admin_audit_events(action,target_type,target_id,notes) VALUES('business_case_resolved','businesscase',$1,$2)",[id,body]);await notifyBoth(c,row,'业务争议已有处理结果');return changed;});
+ repo.adminBusinessCase=async(id,{client=pool,accountId=null}={})=>{
+  const {rows:[row]}=await client.query(`SELECT b.*,booking.status AS "bookingStatus",booking.requested_at AS "bookingRequestedAt"
+   FROM business_cases b LEFT JOIN booking_requests booking ON booking.id=b.booking_id WHERE b.id=$1`,[id]);
+  if(!row)return null;
+  const {rows:events}=await client.query(`SELECT e.id,e.action,e.body,e.detail,e.created_at,
+   CASE WHEN e.actor_id=b.owner_id THEN 'owner' WHEN e.actor_id=b.applicant_id THEN 'applicant' ELSE 'platform' END AS "actorSide",
+   a.display_name AS "adminName"
+   FROM business_case_events e JOIN business_cases b ON b.id=e.case_id
+   LEFT JOIN admin_accounts a ON a.id=e.admin_account_id
+   WHERE e.case_id=$1 ORDER BY e.created_at,e.id`,[id]);
+  const {rows:receipts}=await client.query(`SELECT n.id,n.title,n.created_at AS "createdAt",n.read_at AS "readAt",
+    CASE WHEN n.user_id=$2 THEN 'owner' ELSE 'applicant' END AS "recipientSide"
+   FROM user_notifications n WHERE n.target_id=$1 AND n.target_kind='businesscase' AND n.user_id IN ($2,$3)
+    AND n.title='业务争议已有处理结果' ORDER BY n.created_at DESC,n.id DESC LIMIT 20`,
+   [id,row.owner_id,row.applicant_id]);
+  await client.query(`INSERT INTO admin_audit_events(action,target_type,target_id,notes,admin_account_id)
+   VALUES('business_case_read','businesscase',$1,'读取双方业务原单与事件',$2)`,[id,accountId]);
+  const allowedOutcomes=row.status!=='disputed'?[]:row.source_kind==='booking'?outcomesFor(row.bookingStatus):['completed','cancelled'];
+  return {...row,events,receipts,allowedOutcomes};
+ };
+ repo.resolveBusinessCase=(id,v,actor,{accountId=null,accountRevision=null}={})=>transaction(pool,async c=>{
+  if(!hasRole(actor,'operator'))fail('OPERATOR_REQUIRED','需要运营处理角色',403);
+  if(accountId&&!(await c.query(`SELECT 1 FROM admin_accounts
+   WHERE id=$1 AND revision=$2 AND active AND role IN ('operator','superadmin') FOR SHARE`,[accountId,accountRevision])).rowCount)
+   fail('ADMIN_FORBIDDEN','管理员授权已变化，请重新登录',403);
+  const {rows:[row]}=await c.query('SELECT * FROM business_cases WHERE id=$1 FOR UPDATE',[id]);
+  if(!row)fail('NOT_FOUND','争议记录不存在',404);
+  if(await replay(c,null,id,'resolve_dispute',v,accountId))return {...row,replayed:true};
+  if(v.confirmed!==true||!['completed','cancelled'].includes(v.outcome)||row.status!=='disputed'||row.revision!==v.revision)
+   fail('CASE_REVIEW_INVALID','请核对双方原始记录、证据和当前版本');
+  const body=note(v.body);
+  await finishBooking(c,row,v.outcome,accountId);
+  await finishContact(c,row,v.outcome);
+  const {rows:[changed]}=await c.query(`UPDATE business_cases SET status='resolved',resolution_outcome=$2,resolution=$3,
+   requested_by=NULL,proposed_at=NULL,proposed_by=NULL,revision=revision+1,updated_at=now()
+   WHERE id=$1 RETURNING *`,[id,v.outcome,body]);
+  await event(c,row,null,'resolve_dispute',v,body,{outcome:v.outcome},accountId);
+  await c.query(`INSERT INTO admin_audit_events(action,target_type,target_id,notes,admin_account_id)
+   VALUES('business_case_resolved','businesscase',$1,$2,$3)`,[id,body,accountId]);
+  await notifyBoth(c,row,'业务争议已有处理结果');
+  return changed;
+ });
  async function decorateSources(rows,kind,uid){if(!Array.isArray(rows)||!rows.length)return rows;const cases=(await pool.query('SELECT id,source_id FROM business_cases WHERE source_kind=$1 AND source_id=ANY($2::uuid[])',[kind,rows.map(x=>x.id)])).rows,ids=new Map(cases.map(x=>[x.source_id,x.id]));let eligible=new Set();if(kind==='booking'){const allowed=(await pool.query("SELECT b.id FROM booking_requests b JOIN service_catalog s ON s.id=b.service_id JOIN merchant_members mm ON mm.merchant_id=s.merchant_id AND mm.role='owner' AND mm.status='active' JOIN verified_merchants m ON m.id=s.merchant_id AND m.status='active' WHERE b.id=ANY($1::uuid[]) AND b.status IN ('confirmed','completed') AND b.user_id<>mm.user_id AND (b.user_id=$2 OR mm.user_id=$2)",[rows.map(x=>x.id),uid])).rows;eligible=new Set(allowed.map(x=>x.id));}return rows.map(x=>({...x,businessCaseId:ids.get(x.id)||'',businessEligible:eligible.has(x.id)}));}
  for(const name of ['contactRequests','industryResponses']){const original=repo[name];if(original)repo[name]=async(...args)=>decorateSources(await original(...args),'contact',args[0]);}
  for(const name of ['myBookings','myMerchantBookings']){const original=repo[name];if(original)repo[name]=async(...args)=>decorateSources(await original(...args),'booking',args[0]);}

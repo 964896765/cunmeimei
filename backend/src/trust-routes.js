@@ -25,6 +25,14 @@ async function trustRoutes({req,res,p,m,url,repo,user,admin,body,json,phoneVerif
   await repo.verifyPhone(uid,number,'wechat_phone','wechat-phone-api',{sessionHash:tokenHash(req),disallowReplacement:production});
   return json(res,200,{ok:true}),true;
  }
+ const record=m==='GET'&&/^\/api\/v1\/me\/trust\/(actions|appeals)\/([0-9a-f-]{36})$/i.exec(p);
+ if(record){
+  const uid=await user(req),[,kind,id]=record;
+  if(!uuid(id))fail('INVALID_RECORD','处置或申诉编号无效');
+  const read=kind.toLowerCase()==='actions'?repo.ownTrustAction:repo.ownAppealDetail;
+  if(!read)fail('DATABASE_REQUIRED','处置与申诉详情需要持久化数据库',503);
+  return json(res,200,{item:await read(uid,id)}),true;
+ }
  if(p==='/api/v1/me/trust/appeals'&&m==='POST'){const uid=await user(req),v=await body(req);if(!uuid(v.actionId))fail('INVALID_ACTION','处置编号无效');return json(res,201,{appeal:await repo.appeal(uid,v.actionId,v.reason)}),true;}
  if(/^\/api\/v1\/me\/publications\/[0-9a-f-]{36}\/contact-settings$/i.test(p)&&['GET','PUT'].includes(m)){const uid=await user(req);return json(res,200,m==='GET'?await repo.ownContactSettings(uid,p.split('/')[5]):await repo.saveContactSettings(uid,p.split('/')[5],await body(req))),true;}
  if(/^\/api\/v1\/items\/[0-9a-f-]{36}\/phone$/i.test(p)&&m==='POST'){const uid=await user(req);const phone=await repo.accessPhone(uid,p.split('/')[4]);return json(res,200,{phone}),true;}
@@ -59,14 +67,32 @@ async function trustRoutes({req,res,p,m,url,repo,user,admin,body,json,phoneVerif
   const s=admin(req),paged=url.searchParams.has('limit')||url.searchParams.has('cursor'),section=url.searchParams.get('section')||'';
   if(section&&['risks','appeals','audit'].includes(section)&&!s.permissions.includes('operations'))fail('ADMIN_FORBIDDEN','没有读取此管理列表的权限',403);
   if(paged&&!repo.trustPages)fail('PAGING_UNAVAILABLE','当前存储模式不支持此列表分页',503);
-  const query=text(url.searchParams.get('q')||'',80),status=url.searchParams.get('status')||'';
-  if((query||status)&&(!paged||section!=='users')||status&&!['active','blocked','closed'].includes(status))fail('INVALID_USER_FILTER','用户筛选条件无效');
-  const dashboard=paged?await repo.trustPages({...require('./cursor-page').options(url),query,status},section):await repo.trustDashboard();
+  const query=text(url.searchParams.get('q')||'',80),status=url.searchParams.get('status')||'',phone=url.searchParams.get('phone')||'';
+  if((query||status||phone)&&(!paged||section!=='users')||status&&!['active','blocked','closed'].includes(status)||phone&&!['verified','unverified'].includes(phone))fail('INVALID_USER_FILTER','用户筛选条件无效');
+  const dashboard=paged?await repo.trustPages({...require('./cursor-page').options(url),query,status,phone},section):await repo.trustDashboard();
   if(!s.permissions.includes('operations')){
    dashboard.users=dashboard.users.map(({riskLevel,riskUntil,restrictPublish,restrictContact,...safe})=>safe);
    dashboard.risks=[];dashboard.appeals=[];dashboard.audit=[];
   }
   return json(res,200,{...dashboard,role:s.role,permissions:s.permissions,imageCheck:'manual_review_required',textCheck:'rule_signals_and_manual_review'}),true;
+ }
+ if(m==='GET'&&/^\/admin\/api\/trust\/users\/[0-9a-f-]{36}\/governance$/i.test(p)){
+  admin(req,false,'operator');
+  const uid=p.split('/')[5],view=url.searchParams.get('view')||'actions',status=url.searchParams.get('status')||'';
+  if(!uuid(uid)||!['actions','appeals'].includes(view)||!['','pending','accepted','rejected'].includes(status)||view==='actions'&&status)
+   fail('INVALID_ACCOUNT_GOVERNANCE_FILTER','请选择有效的档案和筛选项');
+  if(!repo.accountGovernanceHistory)fail('DATABASE_REQUIRED','处置记录需要持久化数据库',503);
+  const appealId=url.searchParams.get('appealId');
+  if(appealId!==null){
+   if(view!=='appeals'||status||!uuid(appealId))fail('INVALID_APPEAL','申诉编号无效');
+   return json(res,200,{item:await repo.accountAppealDetail(uid,appealId)}),true;
+  }
+  const actionId=url.searchParams.get('actionId');
+  if(actionId!==null){
+   if(view!=='actions'||!uuid(actionId))fail('INVALID_RECORD','处置编号无效');
+   return json(res,200,{item:await repo.ownTrustAction(uid,actionId)}),true;
+  }
+  return json(res,200,await repo.accountGovernanceHistory(uid,view,status,require('./cursor-page').options(url)),true);
  }
  if(m==='GET'&&/^\/admin\/api\/trust\/users\/[0-9a-f-]{36}$/i.test(p)){
   const session=admin(req),id=p.split('/').at(-1);
@@ -84,12 +110,12 @@ async function trustRoutes({req,res,p,m,url,repo,user,admin,body,json,phoneVerif
   if(kind==='identity'){if(!['verified','revoked'].includes(v.status)||!Number.isInteger(v.revision)||v.revision<0)fail('INVALID_REVIEW','核验参数无效');await repo.reviewIdentity(uid,v,session.role);}
   if(kind==='phone')fail('PHONE_PROVIDER_REQUIRED','手机号必须通过微信授权验证，不接受人工勾选认证',503);
   if(kind==='qualification'){if(!['verified','revoked'].includes(v.status)||!Number.isInteger(v.revision)||v.revision<0||!(v.scope==='housing'||(typeof v.scope==='string'&&v.scope.startsWith('publication:')&&uuid(v.scope.slice(12)))||require('../../miniprogram/utils/classification-contract').find(v.scope)))fail('INVALID_SCOPE','资质范围无效');await repo.qualify(uid,v,session.role);}
-  if(kind==='risk'){if(!['normal','suspicious','severe'].includes(v.level)||!Number.isInteger(v.revision)||v.revision<0)fail('INVALID_RISK','风险处置参数无效');for(const field of ['restrictPublish','restrictContact','removePublished'])if(v[field]!==undefined&&typeof v[field]!=='boolean')fail('INVALID_RISK','处置开关无效');await repo.changeRisk(uid,v,session.role);}
+  if(kind==='risk'){if(!['normal','suspicious','severe'].includes(v.level)||!Number.isInteger(v.revision)||v.revision<0)fail('INVALID_RISK','风险处置参数无效');for(const field of ['restrictPublish','restrictContact','removePublished'])if(v[field]!==undefined&&typeof v[field]!=='boolean')fail('INVALID_RISK','处置开关无效');const record=await repo.changeRisk(uid,v,session.role,session.accountId||null);return json(res,200,{ok:true,...record}),true;}
   return json(res,200,{ok:true}),true;
  }
  if(/^\/admin\/api\/trust\/risks\/[0-9a-f-]{36}\/evidence$/i.test(p)&&m==='GET'){const session=admin(req);return json(res,200,await repo.riskEvidence(p.split('/')[5],session.role)),true;}
- if(/^\/admin\/api\/trust\/risks\/[0-9a-f-]{36}$/i.test(p)&&m==='POST'){const s=admin(req,true),v=await body(req);await repo.resolveRisk(p.split('/').at(-1),v.reason,s.role,v.releaseMessage===true);return json(res,200,{ok:true}),true;}
- if(/^\/admin\/api\/trust\/appeals\/[0-9a-f-]{36}$/i.test(p)&&m==='POST'){const s=admin(req,true),v=await body(req);if(!['accepted','rejected'].includes(v.status)||!Number.isInteger(v.revision))fail('INVALID_APPEAL','申诉处理参数无效');await repo.reviewAppeal(p.split('/').at(-1),v,s.role);return json(res,200,{ok:true}),true;}
+ if(/^\/admin\/api\/trust\/risks\/[0-9a-f-]{36}$/i.test(p)&&m==='POST'){const s=admin(req,true),v=await body(req);await repo.resolveRisk(p.split('/').at(-1),v.reason,s.role,v.releaseMessage===true,s.accountId||null);return json(res,200,{ok:true}),true;}
+ if(/^\/admin\/api\/trust\/appeals\/[0-9a-f-]{36}$/i.test(p)&&m==='POST'){const s=admin(req,true),v=await body(req);if(!['accepted','rejected'].includes(v.status)||!Number.isInteger(v.revision))fail('INVALID_APPEAL','申诉处理参数无效');const result=await repo.reviewAppeal(p.split('/').at(-1),v,s.role,s.accountId||null);return json(res,200,{ok:true,...result}),true;}
  if(/^\/admin\/api\/reports\/[0-9a-f-]{36}\/evidence$/i.test(p)&&m==='GET'){const s=admin(req);return json(res,200,await repo.reportEvidence(p.split('/')[4],s.role)),true;}
  return false;
 }

@@ -114,6 +114,7 @@ function attachProductRepository(repo,pool){
  repo.editMerchantService=async(uid,mid,id,v)=>tx(async c=>{
   const rights=await c.query("SELECT mm.role FROM merchant_members mm JOIN verified_merchants vm ON vm.id=mm.merchant_id WHERE mm.user_id=$1 AND mm.merchant_id=$2 AND mm.status='active' AND mm.role='owner' AND vm.status='active' FOR SHARE OF mm,vm",[uid,mid]);
   if(!rights.rows.length)return null;
+  await require('./platform-settings').submissionSettings(c,'pauseMerchantServices');
   await requireCurrentMerchantSubject(c,mid);
   const current=(await c.query("SELECT image_ids FROM service_catalog WHERE id=$1 AND merchant_id=$2 AND status IN ('published','draft','pending_review') FOR UPDATE",[id,mid])).rows[0];
   if(!current)return false;
@@ -208,13 +209,16 @@ function attachProductRepository(repo,pool){
  repo.notifications=async(uid,offset)=>{const rows=(await query('SELECT id,title,body,target_kind AS "targetKind",target_id AS "targetId",read_at AS "readAt",created_at AS "createdAt" FROM user_notifications WHERE user_id=$1 ORDER BY created_at DESC,id DESC LIMIT 21 OFFSET $2',[uid,offset])).rows;return {items:rows.slice(0,20),hasMore:rows.length>20,unread:(await one('SELECT count(*)::int AS n FROM user_notifications WHERE user_id=$1 AND read_at IS NULL',[uid])).n};};
  repo.ownNotification=(uid,id)=>one('SELECT id,title,body,target_kind AS "targetKind",target_id AS "targetId",read_at AS "readAt",created_at AS "createdAt" FROM user_notifications WHERE user_id=$1 AND id=$2',[uid,id]);
  repo.readNotification=async(uid,id)=>!!(await query('UPDATE user_notifications SET read_at=coalesce(read_at,now()) WHERE user_id=$1 AND ($2::uuid IS NULL OR id=$2) RETURNING id',[uid,id])).rowCount;
- repo.contactRequests=async(uid,{offset=0,limit=100}={})=>(await query(`
+ repo.contactRequests=async(uid,{offset=0,limit=100,id=null}={})=>(await query(`
   SELECT c.id,c.publication_id AS "publicationId",p.title,p.type,c.message,c.response,c.status,c.ended_at AS "endedAt",
    CASE WHEN NOT p.is_test AND ${visible} THEN '/api/v1/media/' || p.image_ids[1]::text END AS "coverPath",
    EXISTS(SELECT 1 FROM user_blocks b WHERE b.user_id=c.owner_id AND b.blocked_user_id=c.requester_id) AS blocked,
-   c.requester_id=$1 AS outgoing,c.created_at AS "createdAt"
+   c.requester_id=$1 AS outgoing,c.created_at AS "createdAt",bcase.id AS "businessCaseId"
   FROM contact_requests c JOIN publications p ON p.id=c.publication_id
-  WHERE c.requester_id=$1 OR c.owner_id=$1 ORDER BY c.created_at DESC,c.id DESC LIMIT $2 OFFSET $3`,[uid,limit,offset])).rows;
+  LEFT JOIN business_cases bcase ON bcase.source_kind='contact' AND bcase.source_id=c.id
+   AND (bcase.owner_id=$1 OR bcase.applicant_id=$1)
+  WHERE (c.requester_id=$1 OR c.owner_id=$1) AND ($4::uuid IS NULL OR c.id=$4)
+  ORDER BY c.created_at DESC,c.id DESC LIMIT $2 OFFSET $3`,[uid,limit,offset,id])).rows;
  repo.pendingContactCount=async uid=>(await one("SELECT count(*)::int n FROM contact_requests c WHERE c.owner_id=$1 AND c.status='pending' AND c.ended_at IS NULL AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE b.user_id=c.owner_id AND b.blocked_user_id=c.requester_id)",[uid])).n;
  repo.requestContact=async(uid,id,message)=>tx(async c=>{
   const trust=await require('./trust-repository').guard(c,uid,'contact',{},repo.trustOptions||{});
@@ -233,7 +237,7 @@ function attachProductRepository(repo,pool){
  });
  repo.respondContact=async(uid,id,action,response)=>tx(async c=>{
   if(action==='accept'){await require('./trust-repository').guard(c,uid,'contact',{},repo.trustOptions||{});const valid=await c.query(`SELECT 1 FROM contact_requests c JOIN publications p ON p.id=c.publication_id WHERE c.id=$1 AND ${visible} AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE b.user_id=c.owner_id AND b.blocked_user_id=c.requester_id) FOR SHARE OF p`,[id]);if(!valid.rows.length)return false;}
-  const q=action==='withdraw'?"UPDATE contact_requests SET status='withdrawn',updated_at=now() WHERE id=$1 AND requester_id=$2 AND status='pending' RETURNING *":"UPDATE contact_requests SET status=$3,response=$4,updated_at=now() WHERE id=$1 AND owner_id=$2 AND status='pending' RETURNING *";
+  const q=action==='withdraw'?"UPDATE contact_requests SET status='withdrawn',updated_at=now() WHERE id=$1 AND requester_id=$2 AND status='pending' AND ended_at IS NULL RETURNING *":"UPDATE contact_requests SET status=$3,response=$4,updated_at=now() WHERE id=$1 AND owner_id=$2 AND status='pending' AND ended_at IS NULL RETURNING *";
   const row=(await c.query(q,action==='withdraw'?[id,uid]:[id,uid,action==='accept'?'accepted':'rejected',action==='accept'?response:''])).rows[0];if(!row)return false;
   if(action!=='withdraw')await c.query("INSERT INTO user_notifications(user_id,title,body,target_kind,target_id) VALUES($1,'联系申请有新结果','发布者已处理你的联系申请，请查看详情。','contact',$2)",[row.requester_id,id]);return true;
  });

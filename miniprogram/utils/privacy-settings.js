@@ -1,5 +1,6 @@
 const api=require('./api'),theme=require('./theme'),tabs=require('./tab-bar');
 const kinds=['access','correction','deletion','closure'],labels={access:'数据访问',correction:'数据更正',deletion:'数据删除',closure:'账号注销'},status={pending:'待受理',reviewing:'处理中',responded:'已答复',rejected:'未受理',cancelled:'已撤回'};
+const present=x=>({...x,kindLabel:labels[x.kind],statusLabel:status[x.status]});
 const live=(page,owner,version)=>!page.disposed&&owner===tabs.context()&&page.settingsVersion===version&&page.data.mode==='privacy';
 async function loadBlocks(page,owner,version){
  page.setData({blocksBusy:true,blocksError:''});
@@ -17,7 +18,7 @@ module.exports={
   const signedIn=api.hasSession();
   const owner=tabs.context(),version=this.settingsVersion=(this.settingsVersion||0)+1;
   this.privacyOwner=owner;
-  this.setData({mode:'privacy',hasSession:signedIn,settingsSection:section,settingsTitle:{privacy:'隐私与显示',notifications:'消息与通知',data:'个人数据信息'}[section],privacyFocusId:focusId,settingsBusy:signedIn,settingsError:'',preferencesReady:!signedIn,privacyItems:[],blockedItems:[],blocksBusy:false,blocksError:'',requestText:''});
+  this.setData({mode:'privacy',hasSession:signedIn,settingsSection:section,settingsTitle:{privacy:'隐私与显示',notifications:'消息与通知',data:'个人数据信息'}[section],privacyFocusId:focusId,settingsBusy:signedIn,settingsError:'',preferencesReady:!signedIn,privacyItems:[],privacyCursor:'',privacyMoreBusy:false,privacyMoreError:'',blockedItems:[],blocksBusy:false,blocksError:'',requestText:''});
   if(!signedIn){this.setData({preferences:theme.current()});return;}
   if(section==='privacy')loadBlocks(this,owner,version);
   try{
@@ -28,9 +29,24 @@ module.exports={
    ]);
    if(!live(this,owner,version))return;
    const records=focusId?(r.item?.id===focusId?[r.item]:[]):r.items||[];
-   theme.store(prefs);theme.apply(this);this.setData({preferences:prefs,preferencesReady:true,privacyItems:records.map(x=>({...x,kindLabel:labels[x.kind],statusLabel:status[x.status]}))});
+   theme.store(prefs);theme.apply(this);this.setData({preferences:prefs,preferencesReady:true,privacyItems:records.map(present),privacyCursor:focusId?'':r.nextCursor||''});
   }catch(e){if(live(this,owner,version))this.setData({settingsError:e.message});}
   finally{if(live(this,owner,version))this.setData({settingsBusy:false});}
+ },
+ async morePrivacyRequests(){
+  const {settingsBusy,settingsSection,privacyFocusId,privacyCursor,privacyMoreBusy}=this.data;
+  if(settingsBusy||settingsSection!=='data'||privacyFocusId||!privacyCursor||privacyMoreBusy||!api.hasSession())return;
+  const owner=tabs.context(),version=this.settingsVersion;
+  if(owner!==this.privacyOwner)return;
+  this.setData({privacyMoreBusy:true,privacyMoreError:''});
+  try{
+   const data=await api.request('GET','/api/v1/me/privacy-requests?cursor='+encodeURIComponent(privacyCursor),null,true,owner.split(':')[0]);
+   if(!live(this,owner,version))return;
+   const records=new Map(this.data.privacyItems.map(item=>[item.id,item]));
+   for(const item of data.items)records.set(item.id,present(item));
+   this.setData({privacyItems:[...records.values()],privacyCursor:data.nextCursor||''});
+  }catch(e){if(live(this,owner,version))this.setData({privacyMoreError:e.message});}
+  finally{if(live(this,owner,version))this.setData({privacyMoreBusy:false});}
  },
  changePreference(e){const field=e.currentTarget.dataset.field;if(this.data.preferencesReady&&!this.data.settingsBusy&&['largeText','reduceMotion','notificationPreview','allowContacts'].includes(field))this.setData({['preferences.'+field]:e.detail.value});},
  selectTheme(e){

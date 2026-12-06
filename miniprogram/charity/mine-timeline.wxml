@@ -24,6 +24,7 @@
      <view class="notice"><text selectable="true">办理编号 {{item.id}}</text> <button class="link" data-id="{{item.id}}" bindtap="copyRecordNumber">复制</button></view>
      <view class="body-copy">{{item.details.description||item.label}}</view>
      <view wx:if="{{item.details.supportDetail}}" class="notice">{{item.details.supportDetail}}</view>
+     <view wx:if="{{item.projectTitle&&item.details.title}}" class="notice">受理项目：{{item.projectTitle}}</view>
      <view wx:if="{{item.response}}" class="charity-response"><text class="field-label">处理答复</text><text>{{item.response}}</text></view>
      <view wx:for="{{item.timeline}}" wx:for-item="event" wx:key="id" class="notice">{{event.date}} · {{event.label}}{{event.note?' · '+event.note:''}}</view>
      <view wx:if="{{item.status==='supplement_required'||item.status==='fulfilled'}}" class="aid-text-block">

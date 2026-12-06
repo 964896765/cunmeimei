@@ -46,7 +46,7 @@ const checkSource=(session,kind,id)=>{
 };
 const fields='kind,target_id AS "targetId",status,revision,reason,result,updated_at AS "updatedAt"';
 const allowedKinds=session=>Object.keys(sources).filter(kind=>session.permissions.includes(taskPermission(kind)));
-const inboxKinds=session=>session.permissions.includes('system')?[...allowedKinds(session),'systemalert']:allowedKinds(session);
+const inboxKinds=session=>['announcement',...allowedKinds(session),...(session.permissions.includes('system')?['systemalert']:[])];
 async function sendAdminNotification(client,accountId,event,kind,id){
  await client.query('INSERT INTO admin_notifications(account_id,event,kind,target_id) VALUES($1,$2,$3,$4)',[accountId,event,kind,id]);
 }
@@ -103,8 +103,9 @@ function attachAdminFollowups(repo,pool){
   person(session);
   const kinds=inboxKinds(session),params=[session.accountId,kinds];
   const [list,count]=await Promise.all([
-   pool.query(`SELECT n.id,n.event,n.kind,n.target_id AS "targetId",n.created_at AS "createdAt",n.read_at AS "readAt",o.job_name AS job
+   pool.query(`SELECT n.id,n.event,n.kind,n.target_id AS "targetId",n.created_at AS "createdAt",n.read_at AS "readAt",o.job_name AS job,a.title,a.body
     FROM admin_notifications n LEFT JOIN operational_alerts o ON n.kind='systemalert' AND o.id=n.target_id
+    LEFT JOIN platform_announcements a ON n.kind='announcement' AND a.id=n.target_id AND a.published_at IS NOT NULL
     WHERE n.account_id=$1 AND n.kind=ANY($2) AND (NOT $3::boolean OR n.read_at IS NULL)
     ORDER BY n.created_at DESC,n.id DESC LIMIT 21 OFFSET $4`,[...params,unreadOnly,offset]),
    pool.query('SELECT count(*)::int AS count FROM admin_notifications WHERE account_id=$1 AND kind=ANY($2) AND read_at IS NULL',params)

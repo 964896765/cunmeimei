@@ -53,13 +53,35 @@ async function loadAdminAccounts(actorId) {
   const {items}=await api('/admin/api/accounts');
   const root=el('admin-accounts-body');
   if(el('admin-accounts').hidden||currentAdminAccount?.id!==actorId)return;
-  root.replaceChildren();
-  const create=cell('details',null,'card');
-  create.append(cell('summary','新增管理员'),accountEditor(null,actorId));
-  root.append(create);
-  for(const account of items){
-    const details=cell('details',null,'card');
-    details.append(cell('summary',account.displayName+' · '+account.username+' · '+adminRoleLabels[account.role]+' · '+(account.active?'启用':'停用')),accountEditor(account,actorId));
-    root.append(details);
+  const header=cell('div','','dash-card-head'),list=cell('div'),details=cell('div','','account-edit-pane');
+  const form=cell('form','','task-filters'),keyword=accountField(form,'关键词',cell('input'));
+  keyword.type='search';keyword.placeholder='账号或姓名';
+  const role=accountField(form,'职责',cell('select')),status=accountField(form,'状态',cell('select'));
+  role.append(new Option('全部职责',''),...Object.entries(adminRoleLabels).map(([key,label])=>new Option(label,key)));
+  status.append(new Option('全部状态',''),new Option('启用','active'),new Option('停用','disabled'));
+  const submit=cell('button','查询');submit.type='submit';form.append(submit);
+  function edit(account){
+   const bar=cell('div','','dash-card-head');
+   bar.append(cell('h3',account?'编辑管理员 · '+account.displayName:'新增管理员'),
+    button('关闭',()=>details.replaceChildren()));
+   details.replaceChildren(bar,accountEditor(account,actorId));
+   details.scrollIntoView({block:'nearest'});
   }
+  header.append(cell('h2','管理员列表'),button('新增管理员',()=>edit(null)));
+  root.replaceChildren(header,form,list,details);
+  function render(){
+   const key=keyword.value.trim().toLowerCase();
+   const records=items.filter(x=>(!key||[x.username,x.displayName,adminRoleLabels[x.role]].some(value=>value?.toLowerCase().includes(key)))&&
+    (!role.value||x.role===role.value)&&(!status.value||x.active===(status.value==='active')));
+   list.replaceChildren();
+   if(records.length)table(list,['姓名 / 账号','职责','附加授权','状态','操作'],records,x=>{
+    const identity=cell('div','','queue-target');
+    identity.append(cell('strong',x.displayName),cell('small',x.username,'muted'));
+    return [identity,adminRoleLabels[x.role],x.grants?.length||0,stateChip(x.active?'启用':'停用',x.active?'good':'info'),button('编辑',()=>edit(x))];
+   });
+   else workspaceNotice(list,'暂无符合条件的管理员。');
+   list.append(cell('p','共 '+records.length+' 条','table-total'));
+  }
+  form.addEventListener('submit',event=>{event.preventDefault();render();});
+  render();
 }
