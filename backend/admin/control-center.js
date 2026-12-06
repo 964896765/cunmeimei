@@ -36,8 +36,10 @@ function table(root,columns,items,format){
  }
  for(const item of items){
   const row=body.insertRow();
-  for(const value of format(item)){
+  const values=format(item);
+  for(const [index,value] of values.entries()){
    const column=row.insertCell();
+   column.dataset.label=columns[index];
    if(value instanceof Node)column.append(value);
    else column.textContent=value??'—';
   }

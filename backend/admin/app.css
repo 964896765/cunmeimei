@@ -793,7 +793,7 @@ button.dashboard-metric:hover { border-color:#ad99ed; background:var(--metric-ti
  .workspace-canvas[data-group=places]:has(>#workspace-preview:not([hidden])) {
   grid-template-columns:minmax(210px,.92fr) minmax(0,1.45fr) minmax(190px,.72fr);
  }
- .workspace-canvas:has(.master-detail>.detail-pane:not(:empty),.directory-detail:not(:empty),.account-edit-pane:not(:empty),.records-detail:not(:empty)) {
+ .workspace-canvas:has(>#workspace-aside:not([hidden]),>#workspace-preview:not([hidden])):has(.master-detail>.detail-pane:not(:empty),.directory-detail:not(:empty),.account-edit-pane:not(:empty),.records-detail:not(:empty)) {
   grid-template-columns:minmax(0,1fr);
  }
  .workspace-canvas:has(.master-detail>.detail-pane:not(:empty),.directory-detail:not(:empty),.account-edit-pane:not(:empty),.records-detail:not(:empty)) > aside:not([hidden]) { display:none; }
@@ -803,6 +803,10 @@ button.dashboard-metric:hover { border-color:#ad99ed; background:var(--metric-ti
   grid-template-columns:minmax(0,1fr) minmax(400px,1.25fr);
   align-items:start;
  }
+ .directory-content:has(>.directory-detail:not(:empty)) .directory-list .admin-table :is(th,td):last-child {
+  position:sticky; right:0; border-left:1px solid var(--border); background:var(--surface);
+ }
+ #report-directory .directory-list .admin-table td:nth-child(3) { min-width:62px; }
 }
 @media (max-width:929px) {
  .analysis-dashboard { grid-template-columns:1fr; }
@@ -863,6 +867,13 @@ button.dashboard-metric:hover { border-color:#ad99ed; background:var(--metric-ti
 @media (max-width:620px) {
  .directory-search label { flex:1 1 128px; min-width:0; }
  .workspace-canvas .directory-search :is(input,select) { width:100%; }
+ .directory-list .table-scroll { overflow:visible; }
+ .directory-list .admin-table,.directory-list .admin-table tbody { display:block; }
+ .directory-list .admin-table thead { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden; }
+ .directory-list .admin-table tbody tr { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px 12px; padding:9px 10px; border-bottom:1px solid var(--border); }
+ .directory-list .admin-table tbody tr:last-child { border-bottom:0; }
+ .workspace-canvas .directory-list .admin-table td { height:auto; border:0; padding:0; min-width:0; overflow-wrap:anywhere; }
+ .directory-list .admin-table td::before { content:attr(data-label); display:block; color:var(--muted); font-size:11px; }
  .directory-detail:not(:empty),.review-dialog { padding:12px; }
  .directory-detail .actions button,.records-detail .actions button,.detail-pane .actions button { min-height:36px; white-space:normal; }
 }
